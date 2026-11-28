@@ -1,0 +1,462 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router';
+import { useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
+import { useChatStore } from '../store/useChatStore';
+import { streamChatResponse } from '../lib/stream';
+import { normalizeTurnUsage } from '../lib/inspector';
+import { createId } from '../lib/messages';
+import { writeTurnToCache } from '../lib/sessionCache';
+
+/**
+ * Owns the streaming turn lifecycle for a chat view: optimistic messages,
+ * SSE handling, abort, edit/regenerate/retry, and query-cache synchronization.
+ */
+export const useChatTurn = ({ sessionId, activeSpaceId, authenticated }) => {
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+
+  const startTurn = useChatStore((state) => state.startTurn);
+  const appendToken = useChatStore((state) => state.appendToken);
+  const addToolStart = useChatStore((state) => state.addToolStart);
+  const addToolEnd = useChatStore((state) => state.addToolEnd);
+  const addImage = useChatStore((state) => state.addImage);
+  const setCurrentUsage = useChatStore((state) => state.setCurrentUsage);
+  const setAbortController = useChatStore((state) => state.setAbortController);
+  const resetTurn = useChatStore((state) => state.resetTurn);
+  const getTurnSnapshot = useChatStore((state) => state.getTurnSnapshot);
+  const setPrompt = useChatStore((state) => state.setPrompt);
+  const selectedModel = useChatStore((state) => state.selectedModel);
+
+  const [messages, setMessages] = useState(() => {
+    const store = useChatStore.getState();
+    if (store.isStreaming && store.activePrompt) {
+      return [
+        {
+          id: createId(),
+          role: 'user',
+          content: store.activePrompt,
+          attachments: store.activeAttachments || [],
+          tools: [],
+          images: [],
+          createdAt: new Date().toISOString()
+        }
+      ];
+    }
+    return [];
+  });
+  const [turnError, setTurnError] = useState(null);
+
+  const previousSessionRef = useRef(sessionId);
+  const activeTurnRef = useRef(null);
+  const failedTurnRef = useRef(null);
+
+  useEffect(() => {
+    if (previousSessionRef.current === sessionId) return;
+
+    const store = useChatStore.getState();
+    const createdDuringStream =
+      store.isStreaming &&
+      (!previousSessionRef.current || store.activeSessionId === sessionId);
+
+    if (!createdDuringStream) {
+      if (store.isStreaming) {
+        activeTurnRef.current = null;
+        store.abortStream();
+        store.resetTurn();
+      }
+      setMessages([]);
+      setTurnError(null);
+      failedTurnRef.current = null;
+    }
+
+    previousSessionRef.current = sessionId;
+  }, [sessionId]);
+
+  useEffect(
+    () => () => {
+      const store = useChatStore.getState();
+      const isNavigatingToActiveSession =
+        store.isStreaming &&
+        store.activeSessionId &&
+        typeof window !== 'undefined' &&
+        window.location.pathname.includes(store.activeSessionId);
+      if (!isNavigatingToActiveSession) {
+        activeTurnRef.current = null;
+        if (store.isStreaming) {
+          store.abortStream();
+          store.resetTurn();
+        }
+      }
+    },
+    []
+  );
+
+  const runTurn = useCallback(
+    async (
+      text,
+      attachmentsOrFile = [],
+      turnId,
+      userMsgId,
+      overrideSpaceId = null,
+      options = {}
+    ) => {
+      const { truncateFromMessageId = null, skipSaveUserMessage = false } = options;
+      let currentSessionId = sessionId;
+      let resolvedUserMsgId = userMsgId;
+      let resolvedModelMsgId = null;
+      const targetSpaceId = overrideSpaceId || activeSpaceId;
+      let completed = false;
+      let duration = null;
+      const isActive = () => activeTurnRef.current === turnId;
+
+      const normalizedAttachments = Array.isArray(attachmentsOrFile)
+        ? attachmentsOrFile
+        : attachmentsOrFile
+          ? [
+              {
+                file: attachmentsOrFile,
+                name: attachmentsOrFile.name,
+                size: attachmentsOrFile.size,
+                isImage: attachmentsOrFile.type?.startsWith('image/')
+              }
+            ]
+          : [];
+
+      const attachmentMetas = normalizedAttachments.map((att) => ({
+        filename: att.name || att.file?.name || 'file',
+        name: att.name || att.file?.name || 'file',
+        size: att.size ?? att.file?.size ?? null,
+        is_image: Boolean(
+          att.isImage ?? att.is_image ?? att.file?.type?.startsWith('image/')
+        ),
+        isImage: Boolean(
+          att.isImage ?? att.is_image ?? att.file?.type?.startsWith('image/')
+        )
+      }));
+
+      const controller = new AbortController();
+      startTurn(text, attachmentMetas);
+      setAbortController(controller);
+
+      try {
+        const activeModel = useChatStore.getState().selectedModel;
+        // Guests can never run a temporary chat; the backend also forces false.
+        const isTemporary = authenticated && useChatStore.getState().isTemporaryChat;
+        const result = await streamChatResponse({
+          prompt: text,
+          sessionId: currentSessionId,
+          spaceId: currentSessionId ? null : targetSpaceId,
+          model: activeModel,
+          attachments: normalizedAttachments,
+          isTemporary,
+          truncateFromMessageId,
+          skipSaveUserMessage,
+          signal: controller.signal,
+          onEvent: (event) => {
+            if (!isActive()) return;
+
+            if (event.type === 'session_init') {
+              currentSessionId = event.session_id;
+              if (event.user_message_id && event.user_message_id !== resolvedUserMsgId) {
+                const serverUserMsgId = event.user_message_id;
+                const prevClientMsgId = resolvedUserMsgId;
+                resolvedUserMsgId = serverUserMsgId;
+                setMessages((previous) =>
+                  previous.map((m) =>
+                    m.id === prevClientMsgId ? { ...m, id: serverUserMsgId } : m
+                  )
+                );
+              }
+              useChatStore.getState().setActiveSessionId(event.session_id);
+              if (!sessionId) {
+                const targetPath = authenticated
+                  ? `/c/${event.session_id}`
+                  : `/uc/${event.session_id}`;
+                navigate(targetPath, { replace: true });
+                queryClient.invalidateQueries({ queryKey: ['sessions'] });
+              }
+            } else if (event.type === 'memory_context') {
+              useChatStore.getState().setCurrentMemoriesUsed(event.memories || []);
+            } else if (event.type === 'memory_updated') {
+              const isRemoved = event.result?.status === 'DEACTIVATED';
+              toast.success(isRemoved ? 'Memory removed.' : 'Memory updated.');
+              queryClient.invalidateQueries({ queryKey: ['memories'] });
+            } else if (event.type === 'tool_start') {
+              addToolStart({ tool: event.tool, args: event.args });
+            } else if (event.type === 'tool_end') {
+              addToolEnd({
+                tool: event.tool,
+                engine: event.engine,
+                result: event.result,
+                duration_ms: event.duration_ms,
+                error: event.error
+              });
+              if (event.tool === 'remember_fact' || event.tool === 'forget_fact') {
+                queryClient.invalidateQueries({ queryKey: ['memories'] });
+              }
+            } else if (event.type === 'token') {
+              appendToken(event.text || '');
+            } else if (
+              event.type === 'artifact' &&
+              event.artifact_type === 'image' &&
+              event.url
+            ) {
+              addImage(event.url);
+            } else if (event.type === 'usage' && event.usage) {
+              setCurrentUsage(event.usage);
+            } else if (event.type === 'done') {
+              completed = true;
+              duration = event.duration_ms ?? null;
+              if (event.message_id) resolvedModelMsgId = event.message_id;
+              if (event.usage) setCurrentUsage(event.usage);
+            } else if (event.type === 'error') {
+              setTurnError(event.message || 'The agent encountered an error.');
+            }
+          }
+        });
+
+        if (result.completed) completed = true;
+      } catch (error) {
+        if (error.name !== 'AbortError' && isActive()) {
+          setTurnError(error.message || 'The request failed.');
+        }
+      } finally {
+        const currentTurn = activeTurnRef.current;
+        const isCurrent = currentTurn === turnId;
+        const shouldReset = isCurrent || currentTurn === null;
+        const snapshot = isCurrent ? getTurnSnapshot() : null;
+        const hasContent = Boolean(
+          snapshot &&
+            (snapshot.content.trim() || snapshot.tools.length || snapshot.images.length)
+        );
+
+        if (isCurrent) {
+          if (completed && hasContent) {
+            failedTurnRef.current = null;
+            const newMsg = {
+              id: resolvedModelMsgId || createId(),
+              role: 'model',
+              content: snapshot.content,
+              tools: snapshot.tools,
+              images: snapshot.images,
+              usage: normalizeTurnUsage({
+                rawUsage: snapshot.usage || null,
+                runningInputChars: text.length + 1200,
+                outputChars: (snapshot.content || '').length,
+                modelId: selectedModel,
+                isLive: false
+              }),
+              createdAt: new Date().toISOString(),
+              duration_ms: duration,
+              interrupted: false,
+              model: selectedModel
+            };
+            setMessages((previous) => [...previous, newMsg]);
+
+            writeTurnToCache({
+              queryClient,
+              sessionId: currentSessionId,
+              newMsg,
+              text,
+              attachmentMetas,
+              userMsgId: resolvedUserMsgId,
+              snapshot,
+              truncateFromMessageId,
+              skipSaveUserMessage
+            });
+
+            if (currentSessionId) {
+              queryClient.invalidateQueries({ queryKey: ['session', currentSessionId] });
+            }
+            queryClient.invalidateQueries({ queryKey: ['usage'] });
+          } else {
+            // If the answer never arrived, remember this exact turn so Retry
+            // resends it instead of an older message.
+            failedTurnRef.current = { text, attachments: normalizedAttachments };
+            setPrompt(text);
+            if (!completed) {
+              toast.info('Generation stopped.');
+            } else {
+              toast.error('No answer received.');
+            }
+          }
+
+          queryClient.invalidateQueries({ queryKey: ['sessions'] });
+          if (targetSpaceId) {
+            queryClient.invalidateQueries({ queryKey: ['spaces'] });
+            queryClient.invalidateQueries({ queryKey: ['space', targetSpaceId] });
+          }
+          activeTurnRef.current = null;
+        }
+
+        if (shouldReset) {
+          resetTurn();
+          setAbortController(null);
+        }
+      }
+    },
+    [
+      activeSpaceId,
+      addImage,
+      addToolEnd,
+      addToolStart,
+      appendToken,
+      authenticated,
+      getTurnSnapshot,
+      navigate,
+      queryClient,
+      resetTurn,
+      selectedModel,
+      sessionId,
+      setAbortController,
+      setCurrentUsage,
+      setPrompt,
+      startTurn
+    ]
+  );
+
+  const handleSend = useCallback(
+    (text, attachmentsOrFile = []) => {
+      if (useChatStore.getState().isStreaming) return false;
+
+      const normalizedAtts = Array.isArray(attachmentsOrFile)
+        ? attachmentsOrFile
+        : attachmentsOrFile
+          ? [attachmentsOrFile]
+          : [];
+      const displayAtts = normalizedAtts.map((att) => ({
+        filename: att.name || att.file?.name || 'file',
+        size: att.size ?? att.file?.size ?? null,
+        is_image: Boolean(
+          att.isImage ?? att.is_image ?? att.file?.type?.startsWith('image/')
+        ),
+        url: att.previewUrl || att.url || null
+      }));
+
+      setTurnError(null);
+      const userMsgId = createId();
+      setMessages((previous) => [
+        ...previous,
+        {
+          id: userMsgId,
+          role: 'user',
+          content: text,
+          attachments: displayAtts,
+          tools: [],
+          images: [],
+          createdAt: new Date().toISOString()
+        }
+      ]);
+
+      const turnId = createId();
+      activeTurnRef.current = turnId;
+      void runTurn(text, attachmentsOrFile, turnId, userMsgId);
+      return true;
+    },
+    [runTurn]
+  );
+
+  const handleEditPrompt = useCallback(
+    (messageId, nextContent) => {
+      if (useChatStore.getState().isStreaming) return;
+      const trimmed = (nextContent || '').trim();
+      if (!trimmed) return;
+
+      const targetIdx = messages.findIndex((m) => m.id === messageId);
+      if (targetIdx < 0) return;
+
+      const originalMsg = messages[targetIdx];
+      const newUserMsgId = createId();
+      setTurnError(null);
+      setMessages((previous) => [
+        ...previous.slice(0, targetIdx),
+        {
+          id: newUserMsgId,
+          role: 'user',
+          content: trimmed,
+          attachments: originalMsg.attachments || [],
+          tools: [],
+          images: [],
+          createdAt: new Date().toISOString()
+        }
+      ]);
+
+      const turnId = createId();
+      activeTurnRef.current = turnId;
+      void runTurn(trimmed, [], turnId, newUserMsgId, null, {
+        truncateFromMessageId: messageId,
+        skipSaveUserMessage: false
+      });
+    },
+    [messages, runTurn]
+  );
+
+  const lastUserMessage = useMemo(
+    () => [...messages].reverse().find((message) => message.role === 'user'),
+    [messages]
+  );
+
+  const handleRegenerate = useCallback(() => {
+    if (useChatStore.getState().isStreaming || !lastUserMessage) return;
+    const lastIdx = messages.length - 1;
+    const lastMsg = messages[lastIdx];
+    const isLastModel = lastMsg && lastMsg.role === 'model';
+
+    setTurnError(null);
+    if (isLastModel) {
+      setMessages((previous) => previous.slice(0, lastIdx));
+    }
+
+    const turnId = createId();
+    activeTurnRef.current = turnId;
+    void runTurn(
+      lastUserMessage.rawContent || lastUserMessage.content,
+      [],
+      turnId,
+      lastUserMessage.id,
+      null,
+      {
+        truncateFromMessageId: isLastModel ? lastMsg.id : null,
+        skipSaveUserMessage: true
+      }
+    );
+  }, [lastUserMessage, messages, runTurn]);
+
+  const handleRetry = useCallback(() => {
+    setTurnError(null);
+    const failedTurn = failedTurnRef.current;
+    if (failedTurn?.text || (failedTurn?.attachments && failedTurn.attachments.length > 0)) {
+      failedTurnRef.current = null;
+      // If the composer still contains the restored failed prompt, clear it
+      if (useChatStore.getState().prompt === failedTurn.text) {
+        setPrompt('');
+      }
+      handleSend(failedTurn.text, failedTurn.attachments || []);
+      return;
+    }
+
+    // Fallback: send the current composer text, else resend the last user turn
+    const currentPrompt = useChatStore.getState().prompt.trim();
+    if (currentPrompt) {
+      setPrompt('');
+      handleSend(currentPrompt);
+    } else if (lastUserMessage?.content) {
+      handleSend(lastUserMessage.content);
+    }
+  }, [handleSend, lastUserMessage, setPrompt]);
+
+  return {
+    messages,
+    setMessages,
+    turnError,
+    setTurnError,
+    failedTurnRef,
+    lastUserMessage,
+    runTurn,
+    handleSend,
+    handleEditPrompt,
+    handleRegenerate,
+    handleRetry
+  };
+};

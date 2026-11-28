@@ -1,0 +1,314 @@
+import uuid
+from typing import List, Optional
+from datetime import datetime, timezone
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select, desc
+
+from app.db.database import get_db
+from app.db.models import UserMemory, User, Space, MemoryConflict
+from app.api.auth import get_current_user
+from app.core.embeddings import get_embedding
+from app.services.memory_service import (
+    save_fact_with_arbitration,
+    delete_memory_with_tombstone,
+    _mark_profile_dirty,
+    _sync_active_flag,
+)
+
+router = APIRouter(prefix="/memory", tags=["memory"])
+
+
+async def _owned_space_uuid(space_id: Optional[str], user_id, db: AsyncSession):
+    if space_id is None:
+        return None
+    try:
+        space_uuid = uuid.UUID(space_id)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid space ID")
+    owned = await db.scalar(
+        select(Space.id).where((Space.id == space_uuid) & (Space.user_id == user_id))
+    )
+    if owned is None:
+        raise HTTPException(status_code=404, detail="Space not found")
+    return space_uuid
+
+class CreateMemoryRequest(BaseModel):
+    fact: str = Field(..., min_length=1, max_length=500)
+    category: str = Field(default="preference")
+    space_id: Optional[str] = None
+    ttl_days: Optional[int] = None
+    is_locked: bool = True
+
+class UpdateMemoryRequest(BaseModel):
+    fact: Optional[str] = Field(default=None, min_length=1, max_length=500)
+    category: Optional[str] = None
+    is_locked: Optional[bool] = None
+    space_id: Optional[str] = None  # None can promote space -> global if explicitly indicated
+    promote_to_global: Optional[bool] = False
+
+class MemorySettingsRequest(BaseModel):
+    memory_enabled: bool
+
+class ResolveConflictRequest(BaseModel):
+    action: str = Field(..., description="'accept' to adopt proposed fact, 'dismiss' to discard")
+    lock_adopted: bool = True
+
+@router.get("")
+@router.get("/")
+async def get_memories(
+    space_id: Optional[str] = Query(None),
+    scope: str = Query("all", description="'all', 'global', or 'space'"),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db)
+):
+    """Returns active memories for the authenticated user, filterable by Space or Scope."""
+    stmt = (
+        select(UserMemory, Space.name.label("space_name"))
+        .outerjoin(Space, UserMemory.space_id == Space.id)
+        .where(
+            (UserMemory.user_id == current_user.id) &
+            (UserMemory.status == "active") &
+            (UserMemory.is_active == True) &
+            ((UserMemory.expires_at.is_(None)) | (UserMemory.expires_at > datetime.now(timezone.utc)))
+        )
+    )
+
+    if scope == "global":
+        stmt = stmt.where(UserMemory.space_id.is_(None))
+    elif scope == "space":
+        if space_id:
+            try:
+                sp_uuid = uuid.UUID(space_id)
+                stmt = stmt.where(UserMemory.space_id == sp_uuid)
+            except ValueError:
+                return []
+        else:
+            stmt = stmt.where(UserMemory.space_id.isnot(None))
+    elif space_id:
+        try:
+            sp_uuid = uuid.UUID(space_id)
+            stmt = stmt.where((UserMemory.space_id == sp_uuid) | (UserMemory.space_id.is_(None)))
+        except ValueError:
+            pass
+
+    stmt = stmt.order_by(desc(UserMemory.is_locked), desc(UserMemory.updated_at))
+    res = await db.execute(stmt)
+    rows = res.all()
+
+    return [
+        {
+            "id": str(m.id),
+            "fact": m.fact_content,
+            "category": m.category,
+            "space_id": str(m.space_id) if m.space_id else None,
+            "space_name": space_name,
+            "source_type": m.source_type,
+            "source_session_id": str(m.source_session_id) if m.source_session_id else None,
+            "is_locked": bool(m.is_locked),
+            "evidence_count": m.evidence_count,
+            "expires_at": m.expires_at.isoformat() if m.expires_at else None,
+            "last_confirmed_at": m.last_confirmed_at.isoformat() if m.last_confirmed_at else None,
+            "created_at": m.created_at.isoformat(),
+            "updated_at": m.updated_at.isoformat()
+        }
+        for m, space_name in rows
+    ]
+
+@router.post("")
+@router.post("/")
+async def create_memory(
+    req: CreateMemoryRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db)
+):
+    """Explicitly adds a memory fact with user lock protection."""
+    space_uuid = await _owned_space_uuid(req.space_id, current_user.id, db)
+    res = await save_fact_with_arbitration(
+        db=db,
+        user_id=current_user.id,
+        fact=req.fact,
+        category=req.category,
+        space_id=space_uuid,
+        source_type="explicit",
+        is_locked=req.is_locked,
+        ttl_days=req.ttl_days
+    )
+    if res.get("status") == "INVALID_SCOPE":
+        raise HTTPException(status_code=404, detail=res.get("error", "Space not found"))
+    await db.commit()
+    return res
+
+@router.patch("/{memory_id}")
+async def update_memory(
+    memory_id: str,
+    req: UpdateMemoryRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db)
+):
+    """Updates fact text, lock status, category, or promotes space memory to global."""
+    try:
+        mid = uuid.UUID(memory_id)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid memory ID")
+
+    stmt = select(UserMemory).where((UserMemory.id == mid) & (UserMemory.user_id == current_user.id))
+    mem = (await db.execute(stmt)).scalar_one_or_none()
+    if not mem:
+        raise HTTPException(status_code=404, detail="Memory not found")
+
+    old_space_id = mem.space_id
+    target_space_id = None
+    if not req.promote_to_global and req.space_id is not None:
+        target_space_id = await _owned_space_uuid(req.space_id, current_user.id, db)
+    if req.fact is not None and req.fact.strip():
+        clean_fact = req.fact.strip()
+        if clean_fact != mem.fact_content:
+            mem.fact_content = clean_fact
+            mem.embedding = await get_embedding(clean_fact)
+            mem.source_type = "explicit"
+            mem.source_session_id = None
+    if req.category is not None:
+        mem.category = req.category
+    if req.is_locked is not None:
+        mem.is_locked = req.is_locked
+    if req.promote_to_global:
+        mem.space_id = None
+    elif req.space_id is not None:
+        mem.space_id = target_space_id
+
+    mem.updated_at = datetime.now(timezone.utc)
+    # Fix #11: ensure is_active always reflects status (guards against prior drift)
+    _sync_active_flag(mem)
+    await _mark_profile_dirty(db, current_user.id, old_space_id)
+    if mem.space_id:
+        await _mark_profile_dirty(db, current_user.id, mem.space_id)
+
+    await db.commit()
+    return {
+        "status": "UPDATED",
+        "id": str(mem.id),
+        "fact": mem.fact_content,
+        "category": mem.category,
+        "is_locked": mem.is_locked,
+        "space_id": str(mem.space_id) if mem.space_id else None
+    }
+
+@router.delete("/{memory_id}")
+async def delete_memory(
+    memory_id: str,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db)
+):
+    """Permanently erases this memory and its supporting evidence."""
+    success = await delete_memory_with_tombstone(db, current_user.id, memory_id)
+    if not success:
+        raise HTTPException(status_code=404, detail="Memory not found")
+    await db.commit()
+    return {"status": "ERASED", "id": memory_id}
+
+@router.get("/settings")
+async def get_memory_settings(
+    current_user: User = Depends(get_current_user)
+):
+    return {
+        "memory_enabled": getattr(current_user, "memory_enabled", True),
+        "compiled_memory_profile": getattr(current_user, "compiled_memory_profile", ""),
+        "profile_compiled_at": (
+            current_user.profile_compiled_at.isoformat()
+            if getattr(current_user, "profile_compiled_at", None)
+            else None
+        )
+    }
+
+@router.patch("/settings")
+async def update_memory_settings(
+    req: MemorySettingsRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db)
+):
+    current_user.memory_enabled = req.memory_enabled
+    await db.commit()
+    return {"status": "UPDATED", "memory_enabled": current_user.memory_enabled}
+
+@router.get("/conflicts")
+async def get_memory_conflicts(
+    space_id: Optional[str] = Query(None),
+    scope: Optional[str] = Query(None),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db)
+):
+    """Lists pending memory conflicts where auto-extraction disagreed with locked explicit memories."""
+    stmt = (
+        select(MemoryConflict, UserMemory.fact_content.label("existing_fact"), UserMemory.category.label("existing_category"))
+        .join(UserMemory, MemoryConflict.existing_memory_id == UserMemory.id)
+        .where(
+            (MemoryConflict.user_id == current_user.id) &
+            (MemoryConflict.status == "pending")
+        )
+    )
+    if scope == "global":
+        stmt = stmt.where(MemoryConflict.proposed_space_id.is_(None) & UserMemory.space_id.is_(None))
+    elif space_id:
+        try:
+            sp_uuid = uuid.UUID(space_id)
+            stmt = stmt.where((MemoryConflict.proposed_space_id == sp_uuid) | (UserMemory.space_id == sp_uuid))
+        except ValueError:
+            return []
+    elif scope == "space":
+        stmt = stmt.where((MemoryConflict.proposed_space_id.isnot(None)) | (UserMemory.space_id.isnot(None)))
+
+    stmt = stmt.order_by(desc(MemoryConflict.created_at))
+    rows = (await db.execute(stmt)).all()
+    return [
+        {
+            "id": str(c.id),
+            "existing_memory_id": str(c.existing_memory_id),
+            "existing_fact": existing_fact,
+            "existing_category": existing_category,
+            "proposed_fact": c.proposed_fact,
+            "proposed_category": c.proposed_category,
+            "proposed_space_id": str(c.proposed_space_id) if c.proposed_space_id else None,
+            "created_at": c.created_at.isoformat()
+        }
+        for c, existing_fact, existing_category in rows
+    ]
+
+@router.post("/conflicts/{conflict_id}/resolve")
+async def resolve_memory_conflict(
+    conflict_id: str,
+    req: ResolveConflictRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db)
+):
+    try:
+        cid = uuid.UUID(conflict_id)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid conflict ID")
+
+    stmt = select(MemoryConflict).where((MemoryConflict.id == cid) & (MemoryConflict.user_id == current_user.id))
+    conflict = (await db.execute(stmt)).scalar_one_or_none()
+    if not conflict:
+        raise HTTPException(status_code=404, detail="Conflict not found")
+
+    if req.action == "accept":
+        # Supersede existing locked fact with the proposed fact
+        res = await save_fact_with_arbitration(
+            db=db,
+            user_id=current_user.id,
+            fact=conflict.proposed_fact,
+            category=conflict.proposed_category,
+            space_id=conflict.proposed_space_id,
+            source_type="explicit",
+            is_locked=req.lock_adopted
+        )
+        if res.get("status") == "INVALID_SCOPE":
+            raise HTTPException(status_code=404, detail=res.get("error", "Space not found"))
+        conflict.status = "accepted"
+        await db.commit()
+        return {"status": "RESOLVED", "action": "accepted", "result": res}
+    else:
+        conflict.status = "dismissed"
+        await db.commit()
+        return {"status": "RESOLVED", "action": "dismissed"}

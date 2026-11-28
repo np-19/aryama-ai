@@ -1,0 +1,210 @@
+import json
+import base64
+from typing import AsyncGenerator, List, Optional, Dict, Any
+import httpx
+
+from app.providers.base import BaseLLMProvider
+from app.providers.models import LLMMessage, LLMToolDeclaration, LLMChunk, LLMChunkType, Role
+
+class OpenAICompatibleProvider(BaseLLMProvider):
+    """
+    Universal provider adapter for OpenAI-compatible chat completion APIs,
+    including NVIDIA NIM, Groq, Together, vLLM, and OpenAI.
+    """
+    def __init__(
+        self,
+        model_id: str,
+        model_name: str,
+        api_key: Optional[str] = None,
+        base_url: Optional[str] = None
+    ):
+        super().__init__(
+            model_id=model_id,
+            model_name=model_name,
+            api_key=api_key or "not-needed",
+            base_url=(base_url or "https://api.openai.com/v1").rstrip("/")
+        )
+
+    async def stream_chat(
+        self,
+        messages: List[LLMMessage],
+        system_instruction: str,
+        tools: Optional[List[LLMToolDeclaration]] = None,
+        temperature: float = 0.2
+    ) -> AsyncGenerator[LLMChunk, None]:
+        url = f"{self.base_url}/chat/completions"
+        headers = {
+            "Authorization": f"Bearer {self.api_key}",
+            "Content-Type": "application/json",
+            "Accept": "text/event-stream"
+        }
+
+        openai_messages: List[Dict[str, Any]] = []
+        if system_instruction:
+            openai_messages.append({"role": "system", "content": system_instruction})
+
+        for msg in messages:
+            if msg.role == Role.USER:
+                att_list = list(msg.attachments or [])
+                if not att_list and msg.image_bytes and msg.image_mime:
+                    att_list = [{"bytes": msg.image_bytes, "mime_type": msg.image_mime}]
+                if att_list:
+                    content_parts = [{"type": "text", "text": msg.content}]
+                    for att in att_list:
+                        if att.get("bytes") and att.get("mime_type"):
+                            b64_data = base64.b64encode(att["bytes"]).decode("utf-8")
+                            content_parts.append({
+                                "type": "image_url",
+                                "image_url": {"url": f"data:{att['mime_type']};base64,{b64_data}"}
+                            })
+                    openai_messages.append({"role": "user", "content": content_parts})
+                else:
+                    openai_messages.append({"role": "user", "content": msg.content})
+            elif msg.role == Role.ASSISTANT:
+                openai_messages.append({"role": "assistant", "content": msg.content})
+            elif msg.role == Role.TOOL:
+                openai_messages.append({
+                    "role": "tool",
+                    "tool_call_id": msg.tool_call_id or "call_0",
+                    "name": msg.name or "tool",
+                    "content": msg.content
+                })
+
+        payload: Dict[str, Any] = {
+            "model": self.model_name,
+            "messages": openai_messages,
+            "stream": True,
+            "stream_options": {"include_usage": True},
+            "temperature": temperature
+        }
+
+        if tools:
+            payload["tools"] = [t.to_openai_schema() for t in tools]
+            payload["tool_choice"] = "auto"
+
+        approx_input_chars = sum(
+            len(m["content"]) if isinstance(m.get("content"), str) else len(json.dumps(m.get("content", "")))
+            for m in openai_messages
+        )
+        output_chars = 0
+        last_usage: Optional[Dict[str, Any]] = None
+
+        # Accumulator for tool calls across streaming chunks
+        accumulated_tools: Dict[int, Dict[str, Any]] = {}
+
+        try:
+            timeout = httpx.Timeout(60.0, connect=15.0)
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                for attempt_include_usage in (True, False):
+                    if not attempt_include_usage:
+                        payload.pop("stream_options", None)
+
+                    async with client.stream("POST", url, headers=headers, json=payload) as response:
+                        if response.status_code != 200:
+                            err_body = await response.aread()
+                            err_text = err_body.decode("utf-8", errors="replace")
+                            if attempt_include_usage and response.status_code == 400 and "stream_options" in err_text:
+                                continue
+                            yield LLMChunk(
+                                type=LLMChunkType.ERROR,
+                                error=f"Provider {self.model_id} returned status {response.status_code}: {err_text}"
+                            )
+                            return
+
+                        async for line in response.aiter_lines():
+                            line = line.strip()
+                            if not line:
+                                continue
+                            if line == "data: [DONE]":
+                                break
+                            if not line.startswith("data:"):
+                                continue
+
+                            raw_json = line[len("data:"):].strip()
+                            try:
+                                chunk = json.loads(raw_json)
+                            except Exception:
+                                continue
+
+                            usage_obj = chunk.get("usage")
+                            if isinstance(usage_obj, dict) and (
+                                usage_obj.get("prompt_tokens") is not None or usage_obj.get("total_tokens") is not None
+                            ):
+                                p_tok = int(usage_obj.get("prompt_tokens") or 0)
+                                c_tok = int(usage_obj.get("completion_tokens") or 0)
+                                details = usage_obj.get("prompt_tokens_details") or {}
+                                cached_tok = int(details.get("cached_tokens") or 0) if isinstance(details, dict) else 0
+                                t_tok = int(usage_obj.get("total_tokens") or (p_tok + c_tok))
+                                last_usage = {
+                                    "input_tokens": p_tok,
+                                    "output_tokens": c_tok,
+                                    "cached_tokens": cached_tok,
+                                    "total_tokens": t_tok,
+                                    "estimated": False,
+                                }
+
+                            choices = chunk.get("choices", [])
+                            if not choices:
+                                continue
+
+                            delta = choices[0].get("delta", {})
+
+                            # 1. Text token
+                            text_token = delta.get("content")
+                            if text_token:
+                                output_chars += len(text_token)
+                                yield LLMChunk(type=LLMChunkType.TOKEN, text=text_token)
+
+                            # 2. Tool calls delta
+                            tool_calls_delta = delta.get("tool_calls", [])
+                            for tc in tool_calls_delta:
+                                idx = tc.get("index", 0)
+                                if idx not in accumulated_tools:
+                                    accumulated_tools[idx] = {
+                                        "id": tc.get("id", f"call_{idx}"),
+                                        "name": "",
+                                        "arguments": ""
+                                    }
+                                if tc.get("id"):
+                                    accumulated_tools[idx]["id"] = tc["id"]
+                                func = tc.get("function", {})
+                                if func.get("name"):
+                                    accumulated_tools[idx]["name"] += func["name"]
+                                if func.get("arguments"):
+                                    output_chars += len(func["arguments"])
+                                    accumulated_tools[idx]["arguments"] += func["arguments"]
+                        break
+
+            # Emit accumulated tool calls once stream completes
+            for idx, call_data in sorted(accumulated_tools.items()):
+                name = call_data["name"]
+                args_str = call_data["arguments"]
+                try:
+                    args = json.loads(args_str) if args_str else {}
+                except Exception:
+                    args = {"raw_arguments": args_str}
+
+                yield LLMChunk(
+                    type=LLMChunkType.TOOL_CALL,
+                    tool_call={
+                        "id": call_data["id"],
+                        "name": name,
+                        "args": args
+                    }
+                )
+
+            if last_usage is None:
+                est_in = max(1, approx_input_chars // 4) if approx_input_chars else 0
+                est_out = max(1, output_chars // 4) if output_chars else 0
+                last_usage = {
+                    "input_tokens": est_in,
+                    "output_tokens": est_out,
+                    "cached_tokens": 0,
+                    "total_tokens": est_in + est_out,
+                    "estimated": True,
+                }
+            yield LLMChunk(type=LLMChunkType.USAGE, usage=last_usage)
+            yield LLMChunk(type=LLMChunkType.DONE)
+
+        except Exception as ex:
+            yield LLMChunk(type=LLMChunkType.ERROR, error=f"HTTP Stream Error from {self.model_id}: {str(ex)}")

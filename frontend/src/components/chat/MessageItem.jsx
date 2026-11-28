@@ -1,0 +1,326 @@
+import { useState } from 'react';
+import { Check, Copy, FileText, Pencil, RotateCw, UserRound, X } from 'lucide-react';
+import { toast } from 'sonner';
+import { BenchMark } from '../ui/BenchMark';
+import { Button } from '../ui/Button';
+import { ToolTrace } from './ToolTrace';
+import { Markdown } from './Markdown';
+import { useUIStore } from '../../store/useUIStore';
+import { useChatStore } from '../../store/useChatStore';
+import { assetUrl } from '../../lib/api';
+import { formatBytes, formatTime, formatModelLabel, formatTokens } from '../../lib/format';
+import { isUtilityTool, toolLabel } from '../../lib/constants';
+import { cn } from '../../lib/cn';
+
+const ActionButton = ({ icon, label, onClick, disabled }) => (
+  <button
+    type="button"
+    onClick={onClick}
+    disabled={disabled}
+    className="flex h-6 items-center gap-1 px-1.5 font-mono text-caption uppercase tracking-[0.08em] text-muted transition-colors hover:bg-hover hover:text-ink disabled:opacity-40"
+  >
+    {icon}
+    {label}
+  </button>
+);
+
+export const MessageItem = ({ message, onEditPrompt, onRegenerate }) => {
+  const [copied, setCopied] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [editDraft, setEditDraft] = useState('');
+  const setLightboxUrl = useUIStore((state) => state.setLightboxUrl);
+  const showTurnTokens = useUIStore((state) => state.showTurnTokens);
+  const openSettings = useUIStore((state) => state.openSettings);
+  const activeAttachments = useChatStore((state) => state.activeAttachments);
+  const isUser = message.role === 'user';
+  const isStreaming = Boolean(message.isStreaming);
+  const tools = message.tools || [];
+  const images = message.images || [];
+  const attachments = message.attachments || [];
+  const usage = message.usage || null;
+  const visibleTools = tools.filter((tool) => !isUtilityTool(tool.name));
+  const runningTool = visibleTools.find((tool) => tool.status === 'running');
+
+  const startEdit = () => {
+    setEditDraft(message.content || '');
+    setEditing(true);
+  };
+
+  const submitEdit = () => {
+    const trimmed = editDraft.trim();
+    if (!trimmed) return;
+    setEditing(false);
+    onEditPrompt?.(message.id, trimmed);
+  };
+
+  const copyMessage = async () => {
+    try {
+      await navigator.clipboard.writeText(message.content || '');
+      setCopied(true);
+      toast.success('Message copied.');
+      window.setTimeout(() => setCopied(false), 1600);
+    } catch {
+      toast.error('Could not copy message.');
+    }
+  };
+
+  return (
+    <article className="group border-t border-line py-5 first:border-t-0 sm:py-6">
+      <header className="mb-3 flex items-center justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-2">
+          <span
+            className={cn(
+              'flex size-5 shrink-0 items-center justify-center border',
+              isUser
+                ? 'border-line-strong bg-raised text-muted'
+                : 'border-ink bg-inverse text-inverse-ink'
+            )}
+          >
+            {isUser ? (
+              <UserRound className="size-3" />
+            ) : (
+              <BenchMark className="size-3" />
+            )}
+          </span>
+          <span className="font-mono text-caption font-medium uppercase tracking-[0.14em] text-ink">
+            {isUser ? 'You' : 'Bench'}
+          </span>
+          {!isUser && message.model && (
+            <>
+              <span className="text-caption text-note select-none">|</span>
+              <span className="font-mono text-caption tracking-wide text-muted">
+                {formatModelLabel(message.model)}
+              </span>
+            </>
+          )}
+          <span className="text-caption text-note select-none">|</span>
+          <span className="font-mono text-caption text-note">
+            {formatTime(message.createdAt)}
+          </span>
+          {message.interrupted && (
+            <span className="border border-dashed border-ink px-1.5 py-0.5 font-mono text-caption uppercase tracking-[0.1em] text-muted">
+              Interrupted
+            </span>
+          )}
+        </div>
+
+        {!isStreaming && !editing && (
+          <div className="flex shrink-0 items-center gap-1 opacity-100 transition-opacity md:opacity-0 md:group-focus-within:opacity-100 md:group-hover:opacity-100">
+            {isUser ? (
+              onEditPrompt && (
+                <ActionButton
+                  icon={<Pencil className="size-3" />}
+                  label="Edit"
+                  onClick={startEdit}
+                />
+              )
+            ) : (
+              <>
+                <ActionButton
+                  icon={
+                    copied ? (
+                      <Check className="size-3" />
+                    ) : (
+                      <Copy className="size-3" />
+                    )
+                  }
+                  label={copied ? 'Copied' : 'Copy'}
+                  onClick={copyMessage}
+                />
+                {onRegenerate && (
+                  <ActionButton
+                    icon={<RotateCw className="size-3" />}
+                    label="Re-run"
+                    onClick={onRegenerate}
+                  />
+                )}
+              </>
+            )}
+          </div>
+        )}
+      </header>
+
+      {isUser ? (
+        <div className="border border-line bg-raised px-4 py-3 text-body leading-7 text-ink">
+          {attachments.length > 0 && (
+            <div className="mb-2.5 flex flex-wrap gap-2">
+              {attachments.map((att, idx) => {
+                const isImg = Boolean(att.is_image || att.isImage);
+                const rawUrl = att.url || att.previewUrl;
+                const resolvedUrl = rawUrl ? assetUrl(rawUrl) : null;
+                const name = att.filename || att.name || 'Attachment';
+                if (isImg && resolvedUrl) {
+                  return (
+                    <button
+                      key={`${name}-${idx}`}
+                      type="button"
+                      onClick={() => setLightboxUrl(resolvedUrl)}
+                      className="group/att flex items-center gap-2 border border-line bg-panel p-1 pr-2 text-left transition-colors hover:border-ink"
+                      title={`Preview ${name}`}
+                    >
+                      <img
+                        src={resolvedUrl}
+                        alt={name}
+                        className="size-8 shrink-0 border border-line object-cover"
+                      />
+                      <span className="max-w-[160px] truncate font-mono text-caption text-ink">
+                        {name}
+                      </span>
+                    </button>
+                  );
+                }
+                return (
+                  <div
+                    key={`${name}-${idx}`}
+                    className="flex items-center gap-2 border border-line bg-panel px-2.5 py-1.5"
+                    title={name}
+                  >
+                    <FileText className="size-3.5 shrink-0 text-muted" />
+                    <span className="max-w-[180px] truncate font-mono text-caption text-ink">
+                      {name}
+                    </span>
+                    {att.size ? (
+                      <span className="meta text-caption text-note">
+                        {formatBytes(att.size)}
+                      </span>
+                    ) : null}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {editing ? (
+            <div className="space-y-2.5">
+              <textarea
+                rows={3}
+                autoFocus
+                value={editDraft}
+                onChange={(e) => setEditDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    e.preventDefault();
+                    setEditing(false);
+                  } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey || !e.shiftKey)) {
+                    e.preventDefault();
+                    submitEdit();
+                  }
+                }}
+                className="w-full resize-y border border-line-strong bg-panel p-2.5 text-body leading-6 text-ink focus:border-ink focus:outline-none"
+              />
+              <div className="flex items-center justify-between gap-2">
+                <span className="meta text-caption text-note">
+                  Editing replaces turns after this message
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="ghost"
+                    onClick={() => setEditing(false)}
+                  >
+                    <X className="size-3" />
+                    Cancel
+                  </Button>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="primary"
+                    onClick={submitEdit}
+                    disabled={!editDraft.trim()}
+                  >
+                    <Check className="size-3" />
+                    Save &amp; Submit
+                  </Button>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <p className="whitespace-pre-wrap">{message.content}</p>
+          )}
+        </div>
+      ) : (
+        <div className="min-w-0">
+          {tools.length > 0 && (
+            <ToolTrace tools={tools} isStreaming={isStreaming} />
+          )}
+
+          {images.length > 0 && (
+            <div className="my-3 space-y-3">
+              {images.map((image, index) => {
+                const url = assetUrl(image);
+                return (
+                  <figure
+                    key={`${url}-${index}`}
+                    className="aspect-[4/3] overflow-hidden border border-line bg-raised"
+                  >
+                    <img
+                      src={url}
+                      alt="Generated artifact"
+                      loading="lazy"
+                      onClick={() => setLightboxUrl(url)}
+                      className="h-full w-full cursor-zoom-in object-contain"
+                    />
+                    <figcaption className="flex items-center justify-between border-t border-line px-2.5 py-1.5">
+                      <span className="font-mono text-caption uppercase tracking-[0.12em] text-note">
+                        Artifact {String(index + 1).padStart(2, '0')} / Image
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setLightboxUrl(url)}
+                        className="font-mono text-caption uppercase tracking-[0.1em] text-muted hover:text-ink"
+                      >
+                        Open
+                      </button>
+                    </figcaption>
+                  </figure>
+                );
+              })}
+            </div>
+          )}
+
+          {message.content ? (
+            <>
+              <Markdown tools={tools}>{message.content}</Markdown>
+              {isStreaming && <span className="stream-caret" aria-hidden="true" />}
+            </>
+          ) : isStreaming ? (
+            <div className="flex items-center gap-2 py-1 font-mono text-caption uppercase tracking-[0.12em] text-muted">
+              <span className="size-1.5 animate-pulse bg-ink" />
+              {runningTool
+                ? `${toolLabel(runningTool.name)} running`
+                : activeAttachments.length > 0
+                  ? `Reading ${activeAttachments.length} ${activeAttachments.length === 1 ? 'file' : 'files'}`
+                  : 'Generating'}
+            </div>
+          ) : (
+            <p className="font-mono text-caption uppercase tracking-[0.1em] text-note">
+              No content
+            </p>
+          )}
+
+          {showTurnTokens && usage && !isStreaming && (
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2 font-mono text-caption text-muted">
+              <span>
+                {usage.estimated ? '~' : ''}
+                {usage.inputTokens.toLocaleString()} in · {usage.estimated ? '~' : ''}
+                {usage.outputTokens.toLocaleString()} out · {usage.estimated ? '~' : ''}
+                {formatTokens(usage.totalTokens)} tok
+                {usage.estimated ? ' (est.)' : ''}
+              </span>
+              <button
+                type="button"
+                onClick={() => openSettings('usage')}
+                className="text-caption uppercase tracking-[0.1em] text-note hover:text-ink"
+                title="Open Usage settings"
+              >
+                Ctx {usage.estimated ? '~' : ''}
+                {formatTokens(usage.contextTokens)}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+    </article>
+  );
+};

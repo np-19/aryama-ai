@@ -1,0 +1,18 @@
+{
+  "name": "aryama-ai",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "./dev.sh",
+    "prod": "./prod.sh",
+    "start": "./prod.sh",
+    "dev:backend": "cd backend && PYTHONPATH=. .venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload",
+    "dev:frontend": "cd frontend && npm run dev",
+    "prod:backend": "cd backend && PYTHONPATH=. .venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000",
+    "prod:frontend": "cd frontend && npm run preview -- --host 0.0.0.0 --port 5173",
+    "build": "cd frontend && npm run build",
+    "test": "cd backend && PYTHONPATH=. .venv/bin/pytest evals/test_suite.py",
+    "lint": "cd frontend && npm run lint"
+  }
+}

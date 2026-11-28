@@ -1,0 +1,187 @@
+import { lazy, Suspense } from 'react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+import { ArrowUpRight, BookOpen } from 'lucide-react';
+import { useUIStore } from '../../store/useUIStore';
+import { assetUrl } from '../../lib/api';
+
+// The syntax highlighter is the heaviest dependency in the transcript; keep it
+// out of the initial chat bundle and load it on the first fenced code block.
+const CodeBlock = lazy(() =>
+  import('./CodeBlock').then((module) => ({ default: module.CodeBlock }))
+);
+
+const CITATION_REGEX = /\[Document:\s*([^,\]]+?)\s*,\s*Page:\s*(\d+)\s*\]/gi;
+
+const linkifyCitations = (text) => {
+  if (typeof text !== 'string' || !text.includes('[Document:')) return text;
+  return text.replace(CITATION_REGEX, (_, docName, pageNum) => {
+    const cleanDoc = docName.trim();
+    const shortDoc = cleanDoc.length > 32 ? `${cleanDoc.slice(0, 29)}...` : cleanDoc;
+    const params = new URLSearchParams({ doc: cleanDoc, page: pageNum });
+    return `[${shortDoc} · p.${pageNum}](#cite:${params.toString()})`;
+  });
+};
+
+const findSourceChunk = (tools, docName, pageNum) => {
+  if (!Array.isArray(tools)) return null;
+  const targetDoc = (docName || '').toLowerCase();
+  const targetPage = Number(pageNum);
+  for (const tool of tools) {
+    if (tool?.name !== 'search_knowledge_base') continue;
+    const items = Array.isArray(tool.result)
+      ? tool.result
+      : Array.isArray(tool.result?.results)
+        ? tool.result.results
+        : [];
+    const exact = items.find(
+      (item) =>
+        item?.document?.toLowerCase() === targetDoc &&
+        Number(item?.page) === targetPage
+    );
+    if (exact) return exact;
+    const byDoc = items.find(
+      (item) => item?.document?.toLowerCase().includes(targetDoc)
+    );
+    if (byDoc) return byDoc;
+  }
+  return null;
+};
+
+const extractText = (node) => {
+  if (node === null || node === undefined) return '';
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map(extractText).join('');
+  if (typeof node === 'object' && node.props) return extractText(node.props.children);
+  return '';
+};
+
+export const Markdown = ({ children, tools = [] }) => {
+  const setLightboxUrl = useUIStore((state) => state.setLightboxUrl);
+  const setActiveSource = useUIStore((state) => state.setActiveSource);
+  const processedContent = linkifyCitations(children);
+
+  const components = {
+    pre({ children }) {
+      const child = Array.isArray(children) ? children[0] : children;
+      const className = child?.props?.className || '';
+      const match = /language-([\w-]+)/.exec(className);
+      const code = extractText(child?.props?.children).replace(/\n$/, '');
+
+      if (!child?.props) {
+        return <pre className="my-4 overflow-x-auto border border-line bg-code-bg p-3 text-code-ink">{children}</pre>;
+      }
+
+      return (
+        <Suspense
+          fallback={
+            <pre className="my-4 overflow-x-auto border border-code-line bg-code-bg p-3 font-mono text-small leading-6 text-code-ink">
+              {code}
+            </pre>
+          }
+        >
+          <CodeBlock language={match?.[1]}>{code}</CodeBlock>
+        </Suspense>
+      );
+    },
+    code({ children, ...props }) {
+      return (
+        <code
+          className="rounded-bench border border-line bg-panel px-1.5 py-0.5 font-mono text-small text-ink"
+          {...props}
+        >
+          {children}
+        </code>
+      );
+    },
+    a({ href = '', children, ...props }) {
+      if (href.startsWith('#cite:')) {
+        const params = new URLSearchParams(href.slice(6));
+        const docName = params.get('doc') || 'Document';
+        const pageNum = params.get('page');
+        return (
+          <button
+            type="button"
+            onClick={() => {
+              const matched = findSourceChunk(tools, docName, pageNum);
+              setActiveSource({
+                id: `cite-${docName}-${pageNum}`,
+                kind: 'rag',
+                badge: 'RAG',
+                title: matched?.document || docName,
+                subtitle: pageNum ? `Page ${pageNum}` : 'Citation',
+                page: matched?.page ?? (pageNum ? Number(pageNum) : null),
+                content:
+                  matched?.content ||
+                  'Cited in assistant response. Open "All sources" to browse all retrieved chunks.',
+                score: matched?.score ?? null,
+                turnNumber: 1
+              });
+            }}
+            title={`Open ${docName} (Page ${pageNum}) in Inspector`}
+            className="mx-0.5 inline-flex items-center gap-1 border border-line-strong bg-raised px-1.5 py-0.5 align-baseline font-mono text-caption font-medium text-ink transition-colors hover:border-ink hover:bg-hover"
+          >
+            <BookOpen className="size-2.5 text-muted" />
+            <span>{children}</span>
+          </button>
+        );
+      }
+
+      const isInternal = href.startsWith('#') || href.startsWith('/');
+      const isHttp = /^https?:\/\//i.test(href);
+      const isMailto = /^mailto:/i.test(href);
+      const isSafe = isInternal || isHttp || isMailto;
+
+      if (!isSafe) {
+        return (
+          <span className="inline items-baseline text-muted underline decoration-dotted" title="Untrusted or unsafe link protocol">
+            {children}
+          </span>
+        );
+      }
+
+      const external = isHttp;
+      return (
+        <a
+          href={href}
+          target={external ? '_blank' : undefined}
+          rel={external ? 'noreferrer noopener' : undefined}
+          className="inline items-baseline text-ink underline underline-offset-2 transition-colors hover:text-muted"
+          {...props}
+        >
+          {children}
+          {external && (
+            <ArrowUpRight className="ml-0.5 inline size-3 align-baseline text-note" />
+          )}
+        </a>
+      );
+    },
+    img({ src = '', alt = '' }) {
+      const url = assetUrl(src);
+      return (
+        <img
+          src={url}
+          alt={alt}
+          loading="lazy"
+          onClick={() => setLightboxUrl(url)}
+          className="my-3 h-auto max-h-80 max-w-full cursor-zoom-in border border-line bg-raised object-contain"
+        />
+      );
+    },
+    table({ children }) {
+      return (
+        <div className="my-4 overflow-x-auto border border-line">
+          <table>{children}</table>
+        </div>
+      );
+    }
+  };
+
+  return (
+    <div className="md">
+      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
+        {processedContent}
+      </ReactMarkdown>
+    </div>
+  );
+};

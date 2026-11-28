@@ -1,0 +1,52 @@
+# Dependencies
+node_modules/
+.venv/
+venv/
+ENV/
+env/
+
+# Build and Production Artifacts
+dist/
+build/
+*.pyc
+__pycache__/
+.pytest_cache/
+*.egg-info/
+
+# Environment Variables & Secrets (CRITICAL: NEVER COMMIT)
+.env
+.env.*
+!.env.example
+*.local
+
+# Runtime & Sandbox Storage
+backend/media/uploads/*
+!backend/media/uploads/.gitkeep
+backend/media/generated/*
+!backend/media/generated/.gitkeep
+backend/media/plots/*
+!backend/media/plots/.gitkeep
+.playwright-mcp/
+*.log
+
+# Personal Notes, Interview Prep & Private Docs
+docs/
+*INTERVIEW*
+*interview*
+*.pdf
+prep/
+notes/
+study/
+cheatsheet*
+interview_prep*
+scratch*
+*.tmp
+
+# OS & Editor Files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.*.swp
+.vscode/
+.idea/

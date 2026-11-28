@@ -1,0 +1,37 @@
+# Core Framework & Server
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+pydantic>=2.10.0
+pydantic-settings>=2.6.0
+
+# Database & ORM
+sqlalchemy>=2.0.36
+asyncpg>=0.30.0
+alembic>=1.14.0
+pgvector>=0.3.6
+motor>=3.7.0
+redis>=5.0.0
+
+# Authentication & Security
+pyjwt>=2.10.0
+passlib[bcrypt]>=1.7.4
+bcrypt>=4.2.1
+python-multipart>=0.0.19
+
+# LLM SDK
+google-genai>=1.16.0
+
+# Tools & Data Processing
+duckduckgo-search>=7.1.0
+trafilatura>=2.0.0
+pint>=0.24.4
+sympy>=1.13.3
+pypdf>=5.1.0
+python-docx>=1.1.2
+pandas>=2.2.3
+matplotlib>=3.10.0
+httpx>=0.28.1
+
+# Quality & Testing
+pytest>=8.3.4
+pytest-asyncio>=0.24.0
