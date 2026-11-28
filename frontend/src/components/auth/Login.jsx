@@ -83,7 +83,7 @@ export const Login = () => {
       footer={
         <div className="space-y-4">
           <p className="text-center text-small text-muted">
-            New to Bench?{' '}
+            New to Aryama?{' '}
             <Link
               to="/register"
               state={{ from }}

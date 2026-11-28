@@ -35,7 +35,7 @@ async def lifespan(app: FastAPI):
     await engine.dispose()
 
 app = FastAPI(
-    title="Autonomous AI Agent & Tool Governance API",
+    title="Aryama AI — Agent & Tool Governance API",
     description="Production-grade AI agent with tool orchestration, multi-layer memory, and security guardrails.",
     version="1.0.0",
     lifespan=lifespan

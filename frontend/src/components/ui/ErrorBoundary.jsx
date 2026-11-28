@@ -13,7 +13,7 @@ export class ErrorBoundary extends Component {
   }
 
   componentDidCatch(error, info) {
-    console.error('Bench UI error:', error, info);
+    console.error('Aryama UI error:', error, info);
   }
 
   render() {

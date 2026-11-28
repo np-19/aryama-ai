@@ -409,7 +409,7 @@ export const SettingsModal = () => {
       </div>
 
       <footer className="flex h-10 shrink-0 items-center justify-between border-t border-line bg-raised px-4 font-mono text-caption uppercase tracking-[0.14em] text-note">
-        <span>Bench / Preferences</span>
+        <span>Aryama / Preferences</span>
         <span>ESC to close</span>
       </footer>
     </Modal>

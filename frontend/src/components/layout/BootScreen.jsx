@@ -21,7 +21,7 @@ export const BootScreen = () => (
       </div>
     </main>
     <footer className="flex h-10 items-center justify-between border-t border-line px-4 font-mono text-caption uppercase tracking-[0.14em] text-note">
-      <span>Bench / Agent workspace</span>
+      <span>Aryama / Agent workspace</span>
       <span>Local API</span>
     </footer>
   </div>

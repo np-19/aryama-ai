@@ -206,7 +206,7 @@ export const EmptySession = ({ onPickPrompt, space = null }) => {
             Start with a task.
           </h1>
           <p className="mt-2.5 max-w-lg text-body leading-6 text-muted">
-            Bench runs tools, reads your documents, and keeps context across
+            Aryama runs tools, reads your documents, and keeps context across
             sessions. Pick a starting point or describe the work directly.
           </p>
 
@@ -214,7 +214,7 @@ export const EmptySession = ({ onPickPrompt, space = null }) => {
             <div className="mt-4 flex items-center justify-between border border-warning/40 bg-warning/10 px-3.5 py-2.5 text-small text-warning">
               <div className="flex items-center gap-2">
                 <Ghost className="size-4 shrink-0" />
-                <span>Temporary Chat active: Bench will not read or store memories for this session.</span>
+                <span>Temporary Chat active: Aryama will not read or store memories for this session.</span>
               </div>
               <button
                 type="button"

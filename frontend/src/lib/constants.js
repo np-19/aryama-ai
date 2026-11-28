@@ -1,4 +1,4 @@
-export const APP_NAME = 'Bench';
+export const APP_NAME = 'Aryama';
 export const APP_TAGLINE = 'Agent workspace';
 
 export const TOOL_META = {

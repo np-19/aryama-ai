@@ -88,7 +88,7 @@ export const AuthLayout = ({
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-4 font-mono text-caption uppercase tracking-[0.14em] text-note">
-          <span>Bench / Agent workspace</span>
+          <span>Aryama / Agent workspace</span>
           <span>Tools · RAG · Memory</span>
         </div>
       </section>

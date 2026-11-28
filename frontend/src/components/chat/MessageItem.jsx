@@ -83,7 +83,7 @@ export const MessageItem = ({ message, onEditPrompt, onRegenerate }) => {
             )}
           </span>
           <span className="font-mono text-caption font-medium uppercase tracking-[0.14em] text-ink">
-            {isUser ? 'You' : 'Bench'}
+            {isUser ? 'You' : 'Aryama'}
           </span>
           {!isUser && message.model && (
             <>

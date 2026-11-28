@@ -1,4 +1,4 @@
-# Autonomous AI Agent & Tool Governance Platform
+# Aryama AI — Backend
 
 Production-grade Autonomous AI Agent backend built with **Python 3.12**, **FastAPI**, and **PostgreSQL (pgvector)**, featuring native multi-tool orchestration, multi-layer memory (like ChatGPT / Mem0), real-time Server-Sent Events (SSE) streaming, and strict security governance sentinels.
 

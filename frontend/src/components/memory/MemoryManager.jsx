@@ -370,7 +370,7 @@ export const MemoryManager = ({ active = true, spaceId = null, spaceName = null 
               <p className="mt-1 text-small text-note">
                 {isSpaceMode
                   ? 'Facts specific to this Space appear here as you chat inside it, or you can add rules above.'
-                  : 'Bench learns your global preferences and identity across chats, or you can add them above.'}
+                  : 'Aryama learns your global preferences and identity across chats, or you can add them above.'}
               </p>
             </div>
           ) : (
