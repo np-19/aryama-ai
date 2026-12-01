@@ -101,7 +101,11 @@ export const useChatTurn = ({ sessionId, activeSpaceId, authenticated }) => {
       overrideSpaceId = null,
       options = {}
     ) => {
-      const { truncateFromMessageId = null, skipSaveUserMessage = false } = options;
+      const {
+        truncateFromMessageId = null,
+        skipSaveUserMessage = false,
+        replyTo = null
+      } = options;
       let currentSessionId = sessionId;
       let resolvedUserMsgId = userMsgId;
       let resolvedModelMsgId = null;
@@ -152,6 +156,7 @@ export const useChatTurn = ({ sessionId, activeSpaceId, authenticated }) => {
           isTemporary,
           truncateFromMessageId,
           skipSaveUserMessage,
+          replyTo,
           signal: controller.signal,
           onEvent: (event) => {
             if (!isActive()) return;
@@ -263,7 +268,8 @@ export const useChatTurn = ({ sessionId, activeSpaceId, authenticated }) => {
               userMsgId: resolvedUserMsgId,
               snapshot,
               truncateFromMessageId,
-              skipSaveUserMessage
+              skipSaveUserMessage,
+              replyTo
             });
 
             if (currentSessionId) {
@@ -273,8 +279,9 @@ export const useChatTurn = ({ sessionId, activeSpaceId, authenticated }) => {
           } else {
             // If the answer never arrived, remember this exact turn so Retry
             // resends it instead of an older message.
-            failedTurnRef.current = { text, attachments: normalizedAttachments };
-            setPrompt(text);
+            failedTurnRef.current = { text, attachments: normalizedAttachments, replyTo };
+            // A block answer isn't something the user typed, so it stays out of the composer.
+            if (!replyTo) setPrompt(text);
             if (!completed) {
               toast.info('Generation stopped.');
             } else {
@@ -316,8 +323,11 @@ export const useChatTurn = ({ sessionId, activeSpaceId, authenticated }) => {
     ]
   );
 
+  // options.replyTo = {message_id, block_index, kind} when the turn answers a
+  // choices/form block (see render/blocks/ChoicesBlock, FormBlock).
   const handleSend = useCallback(
-    (text, attachmentsOrFile = []) => {
+    (text, attachmentsOrFile = [], options = {}) => {
+      const replyTo = options.replyTo || null;
       if (useChatStore.getState().isStreaming) return false;
 
       const normalizedAtts = Array.isArray(attachmentsOrFile)
@@ -343,6 +353,7 @@ export const useChatTurn = ({ sessionId, activeSpaceId, authenticated }) => {
           role: 'user',
           content: text,
           attachments: displayAtts,
+          replyTo,
           tools: [],
           images: [],
           createdAt: new Date().toISOString()
@@ -351,7 +362,7 @@ export const useChatTurn = ({ sessionId, activeSpaceId, authenticated }) => {
 
       const turnId = createId();
       activeTurnRef.current = turnId;
-      void runTurn(text, attachmentsOrFile, turnId, userMsgId);
+      void runTurn(text, attachmentsOrFile, turnId, userMsgId, null, { replyTo });
       return true;
     },
     [runTurn]
@@ -432,7 +443,9 @@ export const useChatTurn = ({ sessionId, activeSpaceId, authenticated }) => {
       if (useChatStore.getState().prompt === failedTurn.text) {
         setPrompt('');
       }
-      handleSend(failedTurn.text, failedTurn.attachments || []);
+      handleSend(failedTurn.text, failedTurn.attachments || [], {
+        replyTo: failedTurn.replyTo || null
+      });
       return;
     }
 

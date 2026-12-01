@@ -1,15 +1,16 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown } from 'lucide-react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { MessageItem } from './MessageItem';
 import { ChatColumn } from '../layout/ChatColumn';
 import { ErrorBoundary } from '../ui/ErrorBoundary';
+import { blockMode, collectBlockReplies, latestModelIndex } from '../../render/replies';
 
 // Below this many turns the DOM cost is negligible and native scrolling is
 // smoother. Above it, windowing keeps long transcripts responsive.
 const VIRTUALIZE_THRESHOLD = 25;
 
-const renderMessage = (message, index, messages, isStreaming, onEditPrompt, onRegenerate) => (
+const renderMessage = (message, index, messages, isStreaming, onEditPrompt, onRegenerate, blocks) => (
   <MessageItem
     key={message.id || index}
     message={message}
@@ -19,15 +20,35 @@ const renderMessage = (message, index, messages, isStreaming, onEditPrompt, onRe
         ? onRegenerate
         : undefined
     }
+    blockReplies={message.role === 'model' ? blocks.replies.get(message.id) || null : null}
+    blockMode={blockMode({ isLatest: index === blocks.latest, isStreaming })}
+    onBlockReply={blocks.onBlockReply}
   />
 );
 
-export const MessageList = ({ messages, isStreaming, onEditPrompt, onRegenerate }) => {
+export const MessageList = ({
+  messages,
+  isStreaming,
+  onEditPrompt,
+  onRegenerate,
+  onBlockReply = null
+}) => {
   const scrollerRef = useRef(null);
   const autoScrollRef = useRef(true);
   const [showJump, setShowJump] = useState(false);
 
   const shouldVirtualize = messages.length > VIRTUALIZE_THRESHOLD;
+
+  // Choices/forms: answered state comes from later user turns' replyTo; only the
+  // latest assistant reply can still be answered.
+  const blocks = useMemo(
+    () => ({
+      replies: collectBlockReplies(messages),
+      latest: latestModelIndex(messages),
+      onBlockReply
+    }),
+    [messages, onBlockReply]
+  );
 
   const virtualizer = useVirtualizer({
     count: messages.length,
@@ -111,7 +132,8 @@ export const MessageList = ({ messages, isStreaming, onEditPrompt, onRegenerate 
                         messages,
                         isStreaming,
                         onEditPrompt,
-                        onRegenerate
+                        onRegenerate,
+                        blocks
                       )}
                     </ChatColumn>
                   </div>
@@ -121,7 +143,15 @@ export const MessageList = ({ messages, isStreaming, onEditPrompt, onRegenerate 
           ) : (
             <ChatColumn className="pb-6 pt-2">
               {messages.map((message, index) =>
-                renderMessage(message, index, messages, isStreaming, onEditPrompt, onRegenerate)
+                renderMessage(
+                  message,
+                  index,
+                  messages,
+                  isStreaming,
+                  onEditPrompt,
+                  onRegenerate,
+                  blocks
+                )
               )}
             </ChatColumn>
           )}

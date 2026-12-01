@@ -24,7 +24,16 @@ const ActionButton = ({ icon, label, onClick, disabled }) => (
   </button>
 );
 
-export const MessageItem = ({ message, onEditPrompt, onRegenerate }) => {
+const REPLY_LABEL = { choices: 'Choice', form: 'Form' };
+
+export const MessageItem = ({
+  message,
+  onEditPrompt,
+  onRegenerate,
+  blockReplies = null,
+  blockMode = 'locked',
+  onBlockReply = null
+}) => {
   const [copied, setCopied] = useState(false);
   const [editing, setEditing] = useState(false);
   const [editDraft, setEditDraft] = useState('');
@@ -40,6 +49,8 @@ export const MessageItem = ({ message, onEditPrompt, onRegenerate }) => {
   const usage = message.usage || null;
   const visibleTools = tools.filter((tool) => !isUtilityTool(tool.name));
   const runningTool = visibleTools.find((tool) => tool.status === 'running');
+  // A user turn that answers a choices/form block renders compactly in mono.
+  const replyLabel = isUser && message.replyTo ? REPLY_LABEL[message.replyTo.kind] || 'Reply' : null;
 
   const startEdit = () => {
     setEditDraft(message.content || '');
@@ -85,6 +96,17 @@ export const MessageItem = ({ message, onEditPrompt, onRegenerate }) => {
           <span className="font-mono text-caption font-medium uppercase tracking-[0.14em] text-ink">
             {isUser ? 'You' : 'Aryama'}
           </span>
+          {replyLabel && (
+            <>
+              <span className="text-caption text-note select-none">|</span>
+              <span
+                data-testid="reply-label"
+                className="font-mono text-caption uppercase tracking-[0.14em] text-muted"
+              >
+                {replyLabel}
+              </span>
+            </>
+          )}
           {!isUser && message.model && (
             <>
               <span className="text-caption text-note select-none">|</span>
@@ -141,7 +163,14 @@ export const MessageItem = ({ message, onEditPrompt, onRegenerate }) => {
       </header>
 
       {isUser ? (
-        <div className="border border-line bg-raised px-4 py-3 text-body leading-7 text-ink">
+        <div
+          className={cn(
+            'border border-line bg-raised text-ink',
+            replyLabel && !editing
+              ? 'px-3 py-2 font-mono text-[12.5px] leading-6'
+              : 'px-4 py-3 text-body leading-7'
+          )}
+        >
           {attachments.length > 0 && (
             <div className="mb-2.5 flex flex-wrap gap-2">
               {attachments.map((att, idx) => {
@@ -281,7 +310,15 @@ export const MessageItem = ({ message, onEditPrompt, onRegenerate }) => {
 
           {message.content ? (
             <>
-              <MessageContent content={message.content} tools={tools} isStreaming={isStreaming} />
+              <MessageContent
+                content={message.content}
+                tools={tools}
+                isStreaming={isStreaming}
+                messageId={isStreaming ? null : message.id}
+                blockReplies={blockReplies}
+                blockMode={blockMode}
+                onBlockReply={onBlockReply}
+              />
               {isStreaming && <span className="stream-caret" aria-hidden="true" />}
             </>
           ) : isStreaming ? (

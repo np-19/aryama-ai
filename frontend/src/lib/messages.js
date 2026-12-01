@@ -24,6 +24,14 @@ export const normalizeTool = (tool, index) => ({
   duration_ms: tool?.duration_ms ?? null
 });
 
+// meta.reply_to marks a user turn that answers a choices/form block.
+const replyToFrom = (meta) => {
+  const r = meta?.reply_to;
+  return r && typeof r === 'object' && r.message_id && Number.isInteger(r.block_index)
+    ? { message_id: String(r.message_id), block_index: r.block_index, kind: r.kind }
+    : null;
+};
+
 export const normalizeHistory = (messages = []) => {
   const result = [];
   let runningChars = 0;
@@ -46,6 +54,7 @@ export const normalizeHistory = (messages = []) => {
         content: userText,
         rawContent: current.content || userText,
         attachments: rawAtts,
+        replyTo: replyToFrom(userMeta),
         tools: [],
         images: [],
         createdAt: current.created_at || current.createdAt || null

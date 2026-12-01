@@ -6,6 +6,7 @@ import { BLOCK_RENDERERS } from './blocks';
 import { parseBlock } from './formats';
 import { fenceSource } from './fenceSource';
 import { splitFences } from './parseFences';
+import { INTERACTIVE_KINDS } from './replies';
 
 // Same lazy split as Markdown: the syntax highlighter loads on the first code block.
 const CodeBlock = lazy(() =>
@@ -30,40 +31,89 @@ const CodeSegment = memo(function CodeSegment({ lang, code }) {
   );
 });
 
-// Re-renders only when its source text or streaming state changes, so tokens
-// arriving after a finished block don't re-render it.
+// Re-renders only when its source text, streaming state or (for choices/form)
+// answer state changes, so tokens arriving after a finished block don't re-render it.
 const BlockSegment = memo(
-  function BlockSegment({ seg, source, streaming }) {
+  function BlockSegment({ seg, source, streaming, fenceIndex, messageId, reply, mode, onBlockReply }) {
     const Renderer = BLOCK_RENDERERS[seg.lang];
     const fallback = (
       <BlockFrame kind={seg.lang} source={source} origin="model" error />
     );
     const model = parseBlock(seg, { partial: streaming });
+    const interaction = INTERACTIVE_KINDS.includes(seg.lang)
+      ? {
+          mode,
+          reply,
+          onReply:
+            messageId && onBlockReply
+              ? (text) =>
+                  onBlockReply(text, [], {
+                    replyTo: { message_id: messageId, block_index: fenceIndex, kind: seg.lang }
+                  })
+              : undefined
+        }
+      : undefined;
     return (
       <ErrorBoundary fallback={fallback} resetKey={source}>
-        <Renderer model={model} seg={seg} source={source} streaming={streaming} />
+        <Renderer
+          model={model}
+          seg={seg}
+          source={source}
+          streaming={streaming}
+          interaction={interaction}
+        />
       </ErrorBoundary>
     );
   },
-  (a, b) => a.source === b.source && a.streaming === b.streaming
+  (a, b) =>
+    a.source === b.source &&
+    a.streaming === b.streaming &&
+    a.fenceIndex === b.fenceIndex &&
+    a.messageId === b.messageId &&
+    a.reply === b.reply &&
+    a.mode === b.mode &&
+    a.onBlockReply === b.onBlockReply
 );
 
-export const MessageContent = ({ content, tools = [], isStreaming = false }) => {
+// Interactive blocks (choices, form) need:
+//   messageId     the assistant message id (goes into reply_to.message_id)
+//   blockReplies  {[fence index]: reply text} for this message (render/replies.js)
+//   blockMode     'open' | 'locked' | 'expired' (only the latest reply can be answered)
+//   onBlockReply  (text, attachments, {replyTo}) → sends the answer as a user turn
+export const MessageContent = ({
+  content,
+  tools = [],
+  isStreaming = false,
+  messageId = null,
+  blockReplies = null,
+  blockMode = 'locked',
+  onBlockReply = null
+}) => {
   const segments = splitFences(content);
+  let fenceIndex = -1;
 
   return segments.map((seg, index) => {
     if (seg.t === 'md') {
       return <MdSegment key={index} text={seg.text} tools={tools} />;
     }
+    // Counts every fence, code included, so the index is stable for reply_to.
+    fenceIndex += 1;
     if (!BLOCK_RENDERERS[seg.lang]) {
       return <CodeSegment key={index} lang={seg.lang} code={seg.lines.join('\n')} />;
     }
+    const interactive = INTERACTIVE_KINDS.includes(seg.lang);
+    const reply = interactive ? (blockReplies?.[fenceIndex] ?? null) : null;
     return (
       <BlockSegment
         key={index}
         seg={seg}
         source={fenceSource(seg)}
         streaming={isStreaming && !seg.closed}
+        fenceIndex={fenceIndex}
+        messageId={interactive ? messageId : null}
+        reply={reply}
+        mode={interactive ? blockMode : null}
+        onBlockReply={interactive ? onBlockReply : null}
       />
     );
   });

@@ -35,6 +35,7 @@ export const streamChatResponse = async ({
   isTemporary = false,
   truncateFromMessageId = null,
   skipSaveUserMessage = false,
+  replyTo = null,
   signal,
   onEvent,
   _isRetry = false
@@ -53,6 +54,8 @@ export const streamChatResponse = async ({
   if (isTemporary) form.append('is_temporary', 'true');
   if (truncateFromMessageId) form.append('truncate_from_message_id', truncateFromMessageId);
   if (skipSaveUserMessage) form.append('skip_save_user_message', 'true');
+  // Marks this turn as the answer to a choices/form block: {message_id, block_index, kind}.
+  if (replyTo) form.append('reply_to', JSON.stringify(replyTo));
   if (Array.isArray(attachments) && attachments.length > 0) {
     attachments.forEach((item) => {
       const fileObj = item?.file || item;
@@ -99,6 +102,7 @@ export const streamChatResponse = async ({
             isTemporary,
             truncateFromMessageId,
             skipSaveUserMessage,
+            replyTo,
             signal,
             onEvent,
             _isRetry: true

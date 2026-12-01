@@ -11,7 +11,8 @@ export const writeTurnToCache = ({
   userMsgId,
   snapshot = {},
   truncateFromMessageId = null,
-  skipSaveUserMessage = false
+  skipSaveUserMessage = false,
+  replyTo = null
 }) => {
   if (!queryClient || !sessionId) return;
 
@@ -47,10 +48,12 @@ export const writeTurnToCache = ({
             id: userMsgId,
             role: 'user',
             content: text,
-            metadata:
-              attachmentMetas.length > 0
+            metadata: {
+              ...(attachmentMetas.length > 0
                 ? { attachment: attachmentMetas[0], attachments: attachmentMetas }
-                : {},
+                : {}),
+              ...(replyTo ? { reply_to: replyTo } : {})
+            },
             created_at: new Date().toISOString()
           },
           modelEntry

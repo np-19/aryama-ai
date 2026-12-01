@@ -36,6 +36,9 @@ export function Preview() {
   const [accent, setAccent] = useState(pick('accent', ['mono', 'soft', 'rich'], 'soft'));
   const [width, setWidth] = useState(pick('width', ['full', '400'], 'full'));
   const [stream, setStream] = useState(null); // {turn, length}
+  // Answers to choices/forms: {[turn]: {[fence index]: reply text}}. Every turn
+  // counts as the latest reply here, so each block can be tried; RESET clears it.
+  const [answers, setAnswers] = useState({});
   const timer = useRef(null);
 
   useEffect(() => {
@@ -73,6 +76,13 @@ export function Preview() {
         <Segmented label="Blocks" value={blocks} options={['mono', 'soft', 'rich']} onChange={setBlocks} />
         <Segmented label="Accent" value={accent} options={['mono', 'soft', 'rich']} onChange={setAccent} />
         <Segmented label="Width" value={width} options={['full', '400']} onChange={setWidth} />
+        <button
+          type="button"
+          onClick={() => setAnswers({})}
+          className="h-6 px-1.5 font-mono text-caption tracking-[0.08em] text-muted uppercase hover:bg-hover hover:text-ink"
+        >
+          Reset answers
+        </button>
       </div>
       <main
         className="mx-auto px-4 py-6"
@@ -94,8 +104,30 @@ export function Preview() {
                 </button>
               </div>
               <div className="text-body">
-                <MessageContent content={content} isStreaming={streaming} />
+                <MessageContent
+                  content={content}
+                  isStreaming={streaming}
+                  messageId={`preview-${i}`}
+                  blockReplies={answers[i] || null}
+                  blockMode={stream ? 'locked' : 'open'}
+                  onBlockReply={(text, _atts, { replyTo }) =>
+                    setAnswers((a) => ({
+                      ...a,
+                      [i]: { ...a[i], [replyTo.block_index]: text }
+                    }))
+                  }
+                />
               </div>
+              {Object.entries(answers[i] || {}).map(([k, text]) => (
+                <div key={k} className="mt-3">
+                  <p className="m-0 mb-1 font-mono text-caption tracking-[0.14em] text-muted uppercase">
+                    You | reply to block {k}
+                  </p>
+                  <p className="m-0 border border-line bg-raised px-3 py-2 font-mono text-[12.5px] leading-6 whitespace-pre-wrap">
+                    {text}
+                  </p>
+                </div>
+              ))}
             </section>
           );
         })}

@@ -1,18 +1,18 @@
 import { ChartBlock } from './ChartBlock';
+import { ChoicesBlock } from './ChoicesBlock';
 import { CompareBlock } from './CompareBlock';
-import { PlainTableBlock } from './PlainTableBlock';
+import { FormBlock } from './FormBlock';
 import { StatsBlock } from './StatsBlock';
 import { TimelineBlock } from './TimelineBlock';
 
 // Block kind → React component({model, source, seg, streaming}). The component
 // renders its own BlockFrame so it can add block-specific actions (TABLE/CHART …).
-// TEMPORARY: choices and form use PlainTableBlock until Task 5 registers their
-// real renderers; delete PlainTableBlock then.
+// Interactive kinds (choices, form) also get `interaction` (see MessageContent).
 export const BLOCK_RENDERERS = {
   chart: ChartBlock,
   compare: CompareBlock,
   stats: StatsBlock,
   timeline: TimelineBlock,
-  choices: PlainTableBlock,
-  form: PlainTableBlock,
+  choices: ChoicesBlock,
+  form: FormBlock,
 };

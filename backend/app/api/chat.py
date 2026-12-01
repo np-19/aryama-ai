@@ -1,4 +1,5 @@
 import os
+import json as _json
 import uuid
 import time
 import asyncio
@@ -743,6 +744,37 @@ def resolve_is_temporary(requested: Optional[bool], current_user: Optional[User]
     """
     return bool(requested) if current_user is not None else False
 
+REPLY_TO_MAX_BYTES = 1024
+REPLY_TO_KINDS = ("choices", "form")
+REPLY_TO_KEYS = {"message_id", "block_index", "kind"}
+
+def parse_reply_to(raw: Optional[str]) -> Optional[dict]:
+    """
+    Validate the optional `reply_to` form field sent when the user answers a
+    choices/form block: JSON `{message_id, block_index, kind}`, at most 1KB.
+    Returns the normalised dict, None when absent, or raises 400.
+    """
+    if raw is None or not raw.strip():
+        return None
+    if len(raw.encode("utf-8")) > REPLY_TO_MAX_BYTES:
+        raise HTTPException(status_code=400, detail="reply_to is too large.")
+    try:
+        data = _json.loads(raw)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="reply_to must be JSON.")
+    if not isinstance(data, dict) or set(data.keys()) != REPLY_TO_KEYS:
+        raise HTTPException(status_code=400, detail="reply_to must have message_id, block_index and kind.")
+    message_id = data["message_id"]
+    block_index = data["block_index"]
+    kind = data["kind"]
+    if not isinstance(message_id, str) or not message_id.strip() or len(message_id) > 100:
+        raise HTTPException(status_code=400, detail="reply_to.message_id is invalid.")
+    if isinstance(block_index, bool) or not isinstance(block_index, int) or not 0 <= block_index < 1000:
+        raise HTTPException(status_code=400, detail="reply_to.block_index is invalid.")
+    if kind not in REPLY_TO_KINDS:
+        raise HTTPException(status_code=400, detail="reply_to.kind must be choices or form.")
+    return {"message_id": message_id.strip(), "block_index": block_index, "kind": kind}
+
 def enforce_guest_rate_limit(client_ip: str) -> None:
     now = time.time()
     history = _guest_request_timestamps[client_ip]
@@ -770,10 +802,13 @@ async def chat_stream(
     is_temporary: Optional[bool] = Form(False),
     truncate_from_message_id: Optional[str] = Form(None),
     skip_save_user_message: Optional[bool] = Form(False),
+    reply_to: Optional[str] = Form(None),
     current_user: Optional[User] = Depends(get_current_user_optional),
     db: AsyncSession = Depends(get_db),
     response: Response = None
 ):
+    reply_to_meta = parse_reply_to(reply_to)
+
     # Guardrails for Unauthenticated / Guest Users
     if not current_user:
         # 0. Guests can never create a temporary / incognito chat.
@@ -1015,6 +1050,8 @@ async def chat_stream(
             if all_user_att_metas:
                 user_meta_payload["attachment"] = all_user_att_metas[0]
                 user_meta_payload["attachments"] = all_user_att_metas
+            if reply_to_meta:
+                user_meta_payload["reply_to"] = reply_to_meta
 
             last_seq_stmt = (
                 select(func.coalesce(func.max(Message.turn_seq), 0))
@@ -1095,6 +1132,8 @@ async def chat_stream(
             if all_user_att_metas:
                 guest_user_meta["attachment"] = all_user_att_metas[0]
                 guest_user_meta["attachments"] = all_user_att_metas
+            if reply_to_meta:
+                guest_user_meta["reply_to"] = reply_to_meta
             saved_user_msg_id = str(uuid.uuid4())
             guest_user_turn = {
                 "id": saved_user_msg_id,

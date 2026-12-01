@@ -1,0 +1,177 @@
+import { describe, expect, it, vi } from 'vitest';
+import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MessageContent } from '../MessageContent';
+import { CHOICES, FORM } from '../__fixtures__/samples';
+
+const F = '```';
+const status = (c) => c.querySelector('[data-testid="block-status"]')?.textContent;
+
+const renderReply = (content, props = {}) => {
+  const onBlockReply = vi.fn();
+  const utils = render(
+    <MessageContent
+      content={content}
+      messageId="m1"
+      blockMode="open"
+      onBlockReply={onBlockReply}
+      {...props}
+    />
+  );
+  return { ...utils, onBlockReply };
+};
+
+describe('ChoicesBlock', () => {
+  it('sends the picked label as a reply to its message and fence index', async () => {
+    // A code fence before it counts toward block_index.
+    const text = `${F}python\nx = 1\n${F}\n\nPick one:\n\n${CHOICES}`;
+    const { container, onBlockReply } = renderReply(text);
+    expect(status(container)).toBe('waiting for you');
+    expect(screen.getByText('Which one should I set up?')).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: /MongoDB Atlas/ }));
+    expect(onBlockReply).toHaveBeenCalledWith('MongoDB Atlas', [], {
+      replyTo: { message_id: 'm1', block_index: 1, kind: 'choices' }
+    });
+  });
+
+  it('shows the answer: PICKED, the rest disabled', () => {
+    const { container, onBlockReply } = renderReply(CHOICES, {
+      blockReplies: { 0: 'SQLite + sqlite-vec' }
+    });
+    expect(status(container)).toBe('answered');
+    const picked = screen.getByRole('button', { name: /SQLite \+ sqlite-vec/ });
+    expect(picked).toHaveAttribute('aria-pressed', 'true');
+    expect(within(picked).getByText('Picked')).toBeInTheDocument();
+    expect(picked.className).toContain('bg-pick-tint');
+    for (const b of screen.getAllByRole('button', { name: /Postgres|MongoDB|SQLite/ })) {
+      expect(b).toBeDisabled();
+    }
+    expect(onBlockReply).not.toHaveBeenCalled();
+  });
+
+  it('is expired in an older reply and locked while a turn streams', async () => {
+    const { container, unmount, onBlockReply } = renderReply(CHOICES, { blockMode: 'expired' });
+    expect(status(container)).toBe('expired');
+    const opt = screen.getByRole('button', { name: /MongoDB Atlas/ });
+    expect(opt).toBeDisabled();
+    await userEvent.click(opt);
+    expect(onBlockReply).not.toHaveBeenCalled();
+    unmount();
+
+    const locked = renderReply(CHOICES, { blockMode: 'locked' });
+    expect(status(locked.container)).toBeUndefined();
+    expect(screen.getByRole('button', { name: /MongoDB Atlas/ })).toBeDisabled();
+  });
+
+  it('an answered block in an older reply still shows its answer', () => {
+    const { container } = renderReply(CHOICES, {
+      blockMode: 'expired',
+      blockReplies: { 0: 'MongoDB Atlas' }
+    });
+    expect(status(container)).toBe('answered');
+    expect(screen.getByText('Picked')).toBeInTheDocument();
+  });
+
+  it('multi: checkboxes and SEND', async () => {
+    const text = `${F}choices\nquestion: Which features?\nmulti: yes\n- Search | full text\n- Tags\n- Sync\n${F}`;
+    const { onBlockReply } = renderReply(text);
+    const send = screen.getByRole('button', { name: 'Send' });
+    expect(send).toBeDisabled();
+
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Sync' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: /Search/ }));
+    expect(screen.getByText('2 selected')).toBeInTheDocument();
+    await userEvent.click(send);
+    // Spec order, one per line.
+    expect(onBlockReply).toHaveBeenCalledWith('Search\nSync', [], {
+      replyTo: { message_id: 'm1', block_index: 0, kind: 'choices' }
+    });
+  });
+
+  it('multi answered: picks checked and marked, no SEND', () => {
+    const text = `${F}choices multi\nquestion: Which?\n- Search\n- Tags\n- Sync\n${F}`;
+    renderReply(text, { blockReplies: { 0: 'Search\nSync' } });
+    expect(screen.queryByRole('button', { name: 'Send' })).not.toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: /Search/ })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: /Tags/ })).not.toBeChecked();
+    expect(screen.getByRole('checkbox', { name: /Sync/ })).toBeDisabled();
+    expect(screen.getAllByText('Picked')).toHaveLength(2);
+  });
+});
+
+describe('FormBlock', () => {
+  it('renders every field type with defaults and the submit label', () => {
+    const { container } = renderReply(FORM);
+    expect(status(container)).toBe('6 fields');
+    expect(screen.getByLabelText(/Database name/)).toHaveValue('notes');
+    expect(screen.getByLabelText(/Postgres version/)).toHaveValue('17');
+    expect(screen.getByLabelText(/Embedding size/)).toHaveValue(768);
+    expect(screen.getByRole('radio', { name: 'HNSW' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: /Keep SQLite as backup/ })).toBeChecked();
+    expect(screen.getByLabelText(/Notes/).tagName).toBe('TEXTAREA');
+    expect(screen.getByRole('button', { name: 'Prepare config' })).toBeEnabled();
+  });
+
+  it('focuses the first missing required field instead of sending', async () => {
+    const { onBlockReply } = renderReply(FORM);
+    const name = screen.getByLabelText(/Database name/);
+    const size = screen.getByLabelText(/Embedding size/);
+    await userEvent.clear(name);
+    await userEvent.clear(size);
+    await userEvent.click(screen.getByRole('button', { name: 'Prepare config' }));
+
+    expect(onBlockReply).not.toHaveBeenCalled();
+    expect(name).toHaveFocus();
+    expect(name).toHaveAttribute('aria-invalid', 'true');
+    expect(size).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByRole('alert')).toHaveTextContent('Fill in the required fields');
+  });
+
+  it('sends Form "<title>": with one Label: value per line', async () => {
+    const { onBlockReply } = renderReply(`Intro\n\n${FORM}`);
+    await userEvent.clear(screen.getByLabelText(/Database name/));
+    await userEvent.type(screen.getByLabelText(/Database name/), 'kb');
+    await userEvent.click(screen.getByRole('radio', { name: 'IVFFlat' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Prepare config' }));
+
+    expect(onBlockReply).toHaveBeenCalledWith(
+      [
+        'Form "Database settings":',
+        'Database name: kb',
+        'Postgres version: 17',
+        'Embedding size: 768',
+        'Index: IVFFlat',
+        'Keep SQLite as backup: yes',
+        'Notes: —'
+      ].join('\n'),
+      [],
+      { replyTo: { message_id: 'm1', block_index: 0, kind: 'form' } }
+    );
+  });
+
+  it('after sending: values from the reply, fields disabled, "sent"', () => {
+    const reply = 'Form "Database settings":\nDatabase name: kb\nIndex: IVFFlat\nKeep SQLite as backup: no';
+    const { container } = renderReply(FORM, { blockReplies: { 0: reply }, blockMode: 'expired' });
+    expect(status(container)).toBe('sent');
+    expect(screen.getByLabelText(/Database name/)).toHaveValue('kb');
+    expect(screen.getByLabelText(/Database name/)).toBeDisabled();
+    expect(screen.getByRole('radio', { name: 'IVFFlat' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: /Keep SQLite/ })).not.toBeChecked();
+    expect(screen.queryByRole('button', { name: 'Prepare config' })).not.toBeInTheDocument();
+    expect(screen.getByText('Sent to Aryama')).toBeInTheDocument();
+  });
+
+  it('is expired in an older reply', () => {
+    const { container } = renderReply(FORM, { blockMode: 'expired' });
+    expect(status(container)).toBe('expired');
+    expect(screen.getByLabelText(/Database name/)).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Prepare config' })).not.toBeInTheDocument();
+  });
+
+  it('is disabled while a turn streams', () => {
+    renderReply(FORM, { blockMode: 'locked' });
+    expect(screen.getByLabelText(/Database name/)).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Prepare config' })).toBeDisabled();
+  });
+});

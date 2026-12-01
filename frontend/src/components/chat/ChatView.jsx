@@ -274,6 +274,7 @@ export const ChatView = () => {
           isStreaming={isStreaming}
           onEditPrompt={handleEditPrompt}
           onRegenerate={handleRegenerate}
+          onBlockReply={handleSend}
         />
       )}
 
