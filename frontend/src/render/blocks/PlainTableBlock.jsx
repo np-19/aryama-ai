@@ -1,29 +1,12 @@
 import { BlockFrame } from '../BlockFrame';
 
-// TEMPORARY (Task 3): shows any parsed block as a plain table so the frame and the
-// message integration can be tested before the real blocks exist. Task 4 replaces
-// it with chart / compare / stats / timeline renderers.
+// TEMPORARY: shows choices and form as a plain table until Task 5 builds their
+// real renderers. Delete this file then.
 
 const str = (v) => (v === null || v === undefined ? '' : String(v));
 
 function tableFor(model) {
   switch (model?.kind) {
-    case 'chart':
-      return { head: model.columns || [], rows: model.rows || [] };
-    case 'compare':
-      return { head: ['', ...(model.criteria || [])], rows: model.rows || [] };
-    case 'stats':
-      return {
-        head: ['Label', 'Value', 'Note'],
-        rows: (model.items || []).map((i) => [i.label, i.value, i.note])
-      };
-    case 'timeline':
-      return {
-        head: ['When', 'What', 'Status'],
-        rows: (model.groups || []).flatMap((g) =>
-          (g.items || []).map((i) => [g.when, i.what, i.status])
-        )
-      };
     case 'choices':
       return {
         head: ['Option', 'Description'],

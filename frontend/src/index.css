@@ -584,6 +584,12 @@
   color: var(--muted);
 }
 
+/* Stats colour squares are left out in the Mono block palette. */
+:root:not([data-block-palette]) .stat-mark,
+[data-block-palette="mono"] .stat-mark {
+  display: none;
+}
+
 /* The expanded (EXPAND) view sits in a modal: no outer margin. */
 .ledger-block.ledger-block--expanded {
   margin-block: 0;

@@ -70,6 +70,7 @@ describe('MessageContent', () => {
     expect(actions.className).toContain('group-hover/blk:opacity-100');
     expect(actions.className).toContain('group-focus-within/blk:opacity-100');
     expect(within(actions).getAllByRole('button').map((b) => b.textContent)).toEqual([
+      'Table',
       'Source',
       'Copy',
       'Expand'
@@ -92,8 +93,8 @@ describe('MessageContent', () => {
     const { container } = render(<MessageContent content={cut} />);
     const sec = blocks(container)[0];
 
-    expect(within(sec).queryByTestId('block-status')).toBeNull();
-    expect(within(sec).getByText('34')).toBeInTheDocument();
+    // Not streaming, and the last row ("25, 34") is read.
+    expect(within(sec).getByTestId('block-status')).toHaveTextContent('1 point · 1 series');
   });
 
   it('does not re-render a finished block while later tokens stream in', () => {

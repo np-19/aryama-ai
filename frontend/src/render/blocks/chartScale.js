@@ -1,0 +1,35 @@
+// Y axis scale for ChartBlock (kept apart so the component file only exports components).
+
+// 3 × 0.2 = 0.6000000000000001: round off float noise.
+const clean = (v) => Number(v.toPrecision(12));
+
+function niceStep(v) {
+  const p = 10 ** Math.floor(Math.log10(v));
+  for (const m of [1, 2, 2.5, 5, 10]) if (m * p >= v) return m * p;
+  return 10 * p;
+}
+
+// Y axis range and ticks: round steps (1, 2, 2.5, 5 × 10^n), three to five of them.
+// All-positive data starts at 0; data with negatives crosses zero.
+export function yScale(values) {
+  const min = Math.min(0, ...values);
+  const max = Math.max(0, ...values);
+  if (min >= 0) {
+    const top = max || 1;
+    const step = niceStep(top / 5);
+    const hi = Math.ceil(top / step) * step;
+    const ticks = [];
+    for (let t = 0; t <= hi + step / 2; t += step) ticks.push(clean(Math.round(t / step) * step));
+    return { lo: 0, hi, ticks };
+  }
+  if (max <= 0) {
+    const { hi, ticks } = yScale(values.map((v) => -v));
+    return { lo: -hi, hi: 0, ticks: ticks.map((t) => (t ? -t : 0)).reverse() };
+  }
+  const step = niceStep((max - min) / 5);
+  const lo = Math.floor(min / step) * step;
+  const hi = Math.ceil(max / step) * step;
+  const ticks = [];
+  for (let t = lo; t <= hi + step / 2; t += step) ticks.push(clean(Math.round(t / step) * step));
+  return { lo, hi, ticks };
+}
