@@ -1,5 +1,6 @@
 import { BlockFrame } from '../BlockFrame';
 import { DataTable } from './DataTable';
+import { InlineText } from './InlineText';
 
 // ```compare — a DataTable with the `pick` row tinted (--pick-tint) and a PICK tag
 // in the accent colour. Optional note below.
@@ -28,7 +29,11 @@ export const CompareBlock = ({ model, source, streaming }) => {
       ) : (
         <p className="py-2 font-mono text-block text-note">No rows.</p>
       )}
-      {model.note ? <p className="mt-2.5 mb-0 text-aside text-muted">{model.note}</p> : null}
+      {model.note ? (
+        <p className="mt-2.5 mb-0 text-aside text-muted">
+          <InlineText text={model.note} />
+        </p>
+      ) : null}
     </BlockFrame>
   );
 };

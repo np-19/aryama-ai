@@ -2,10 +2,13 @@ import { num } from '../formats/common';
 
 // Display helpers shared by the display blocks.
 
-export const fmt = (n) =>
-  typeof n === 'number' && Number.isFinite(n)
-    ? n.toLocaleString('en-US', { maximumFractionDigits: 2 })
-    : '';
+export const fmt = (n) => {
+  if (typeof n !== 'number' || !Number.isFinite(n)) return '';
+  if (n === 0) return '0';
+  const abs = Math.abs(n);
+  const maxFrac = abs < 1 ? Math.min(6, Math.max(2, -Math.floor(Math.log10(abs)) + 1)) : 2;
+  return n.toLocaleString('en-US', { maximumFractionDigits: maxFrac });
+};
 
 export const cellText = (v) =>
   typeof v === 'number' ? fmt(v) : v === null || v === undefined ? '' : String(v);

@@ -3,7 +3,7 @@ import { Markdown } from '../components/chat/Markdown';
 import { ErrorBoundary } from '../components/ui/ErrorBoundary';
 import { BlockFrame } from './BlockFrame';
 import { BLOCK_RENDERERS } from './blocks';
-import { parseBlock } from './formats';
+import { hasBlockContent, parseBlock } from './formats';
 import { fenceSource } from './fenceSource';
 import { splitFences } from './parseFences';
 import { INTERACTIVE_KINDS } from './replies';
@@ -40,6 +40,18 @@ const BlockSegment = memo(
       <BlockFrame kind={seg.lang} source={source} origin="model" error />
     );
     const model = parseBlock(seg, { partial: streaming });
+    if (!streaming && !hasBlockContent(model)) {
+      return (
+        <BlockFrame
+          kind={seg.lang}
+          title={model?.title || model?.question}
+          source={source}
+          origin="model"
+          error
+          errorNote="Could not parse this block"
+        />
+      );
+    }
     const interaction = INTERACTIVE_KINDS.includes(seg.lang)
       ? {
           mode,

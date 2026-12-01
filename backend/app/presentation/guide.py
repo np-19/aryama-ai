@@ -12,7 +12,7 @@ frontend/src/render (see docs/RENDER_FORMAT.md, kept locally).
 MODEL_BLOCK_KINDS = ("chart", "compare", "stats", "timeline", "choices", "form")
 
 RENDER_GUIDE = """RICH BLOCKS
-Six fenced block types render as visuals. Most replies need none; use one only when it beats prose. Write it as text in your reply: fence opened with the block type, optional `key: value` headers, then rows, closed with ``` on its own line. Blocks are not tools: never call a tool named chart, choices, form etc., and don't run code to make one.
+Six fenced block types render as visuals. Most replies need none; use one only when it beats prose. Write it as text in your reply: fence opened with the block type, optional `key: value` headers, then rows, closed with ``` on its own line. Blocks are not tools: never call a tool named chart, choices, form etc., and never run Python as a placeholder or to make a block.
 
 CHART (line, bar, area or pie): 3+ numbers to compare or track over time. First row = column names, first column = label, other columns = series.
 ```chart line
@@ -69,9 +69,10 @@ RULES
 - Chart numbers are plain: 1940, not 1,940, $1940 or 12%. Unit goes in `unit:`.
 - Quote a name or label containing a comma: "Top 1,000,000".
 - Under 3 data points: use stats, not a chart.
-- Never invent data. Use only numbers from the user, a tool or a document; with none, no chart.
+- Never invent data. Use only numbers from the user, a tool or a document; with none, no chart. Exception: if the user explicitly asks for a UI/visual demo, create fresh clearly labelled sample data (never copy the examples above), show all 4 chart types (line, bar, area, pie) alongside compare, stats, timeline, choices and form, and note code blocks, markdown tables, live tool steps and Python plots.
 - Don't repeat a block's data in prose or a markdown table; add one or two sentences on what it shows.
 - One question per choices block.
+- Use at most one interactive block (choices or form) per reply, placed at the end, unless the user explicitly asks to preview all block types: answering one sends the next turn and expires any other.
 - To have the user pick, use choices instead of listing options in text.
 - For several answers, use one form instead of a list of questions in text.
 - For numbers you already have, write a chart block; don't plot them with Python.

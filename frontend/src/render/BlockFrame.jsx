@@ -73,6 +73,7 @@ const FrameBody = ({
   toggle,
   empty,
   error,
+  errorNote,
   expanded,
   onExpand,
   onClose,
@@ -104,65 +105,69 @@ const FrameBody = ({
       data-streaming={streaming ? 'true' : undefined}
       className={cn('ledger-block group/blk', expanded && 'ledger-block--expanded')}
     >
-      <header
-        onClick={onHeaderClick}
-        className="flex min-h-[30px] items-center justify-between gap-2.5 pt-1 pb-1.5"
-      >
-        <div className="flex min-w-0 items-baseline gap-2.5 font-mono text-caption">
-          <span className="ledger-kind shrink-0 uppercase tracking-[0.14em]">{kind}</span>
-          {title ? <span className="truncate text-ink">{title}</span> : null}
-          {shownStatus ? (
-            <span
-              data-testid="block-status"
-              className={cn('shrink-0', tone === 'warn' ? 'text-warning' : 'text-note')}
-            >
-              {shownStatus}
-            </span>
-          ) : null}
-        </div>
-        <div className="-mr-1.5 flex shrink-0 items-center">
-          {allActions.length > 0 || expanded ? (
-            <div
-              data-testid="block-actions"
-              data-revealed={revealed ? 'true' : undefined}
-              className={cn(
-                'flex shrink-0 items-center transition-opacity',
-                expanded || revealed
-                  ? 'opacity-100'
-                  : // On touch screens they also leave the layout so titles get the full width.
-                    'opacity-0 group-focus-within/blk:opacity-100 group-hover/blk:opacity-100 [@media(hover:none)]:hidden'
-              )}
-            >
-              {allActions.map((action) => (
+      <header onClick={onHeaderClick} className="pt-1 pb-1.5">
+        <div className="flex min-h-[28px] items-center justify-between gap-2.5">
+          <div className="flex min-w-0 items-baseline gap-2.5 font-mono text-caption">
+            <span className="ledger-kind shrink-0 uppercase tracking-[0.14em]">{kind}</span>
+            {origin === 'app' && title ? <span className="truncate text-ink">{title}</span> : null}
+            {shownStatus ? (
+              <span
+                data-testid="block-status"
+                className={cn('shrink-0', tone === 'warn' ? 'text-warning' : 'text-note')}
+              >
+                {shownStatus}
+              </span>
+            ) : null}
+          </div>
+          <div className="-mr-1.5 flex shrink-0 items-center">
+            {allActions.length > 0 || expanded ? (
+              <div
+                data-testid="block-actions"
+                data-revealed={revealed ? 'true' : undefined}
+                className={cn(
+                  'flex shrink-0 items-center transition-opacity',
+                  expanded || revealed
+                    ? 'opacity-100'
+                    : // On touch screens they also leave the layout so titles get the full width.
+                      'opacity-0 group-focus-within/blk:opacity-100 group-hover/blk:opacity-100 [@media(hover:none)]:hidden'
+                )}
+              >
+                {allActions.map((action) => (
+                  <ActionButton
+                    key={action.id}
+                    label={action.label}
+                    onClick={action.onClick}
+                    pressed={action.pressed}
+                  />
+                ))}
+                {expanded && onClose ? (
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    aria-label="Close"
+                    className="ml-1 flex size-6 items-center justify-center text-muted transition-colors hover:bg-hover hover:text-ink"
+                  >
+                    <X className="size-3.5" />
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+            {toggle && !expanded && !error ? (
+              <div className="shrink-0" data-testid="block-toggle">
                 <ActionButton
-                  key={action.id}
-                  label={action.label}
-                  onClick={action.onClick}
-                  pressed={action.pressed}
+                  label={toggle.label}
+                  onClick={toggle.onClick}
+                  pressed={toggle.pressed}
                 />
-              ))}
-              {expanded && onClose ? (
-                <button
-                  type="button"
-                  onClick={onClose}
-                  aria-label="Close"
-                  className="ml-1 flex size-6 items-center justify-center text-muted transition-colors hover:bg-hover hover:text-ink"
-                >
-                  <X className="size-3.5" />
-                </button>
-              ) : null}
-            </div>
-          ) : null}
-          {toggle && !expanded && !error ? (
-            <div className="shrink-0" data-testid="block-toggle">
-              <ActionButton
-                label={toggle.label}
-                onClick={toggle.onClick}
-                pressed={toggle.pressed}
-              />
-            </div>
-          ) : null}
+              </div>
+            ) : null}
+          </div>
         </div>
+        {title && origin !== 'app' ? (
+          <h3 className="m-0 pb-1 text-field leading-snug font-medium break-words text-ink">
+            {title}
+          </h3>
+        ) : null}
       </header>
 
       {error ? null : streaming && empty ? (
@@ -175,7 +180,7 @@ const FrameBody = ({
         <SourcePanel
           source={source}
           origin={origin}
-          note={error ? 'Could not render this block' : undefined}
+          note={error ? (errorNote || 'Could not render this block') : undefined}
         />
       ) : null}
     </section>

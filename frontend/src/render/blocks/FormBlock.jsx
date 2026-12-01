@@ -1,7 +1,9 @@
 import { useId, useState } from 'react';
+import { Check, ChevronDown } from 'lucide-react';
 import { BlockFrame } from '../BlockFrame';
 import { formReplyText, initialFormValues, missingFields, parseFormReply } from '../replies';
 import { cn } from '../../lib/cn';
+import { InlineText } from './InlineText';
 
 // ```form — fields per the grammar (text, textarea, number, select, radio,
 // checkbox, date). Submitting checks required fields (focuses the first missing
@@ -13,7 +15,7 @@ import { cn } from '../../lib/cn';
 
 const LABEL = 'font-mono text-caption tracking-[0.08em] text-muted uppercase';
 const INPUT =
-  'w-full min-w-0 border border-line bg-raised px-2 py-1.5 text-field text-ink outline-none focus:border-accent disabled:opacity-60 aria-invalid:border-warning';
+  'w-full min-w-0 rounded-bench border border-line bg-raised px-2.5 py-1.5 text-field text-ink outline-none transition-colors placeholder:text-note enabled:hover:border-line-strong focus:border-accent disabled:opacity-60 aria-invalid:border-warning';
 
 const Req = () => (
   <span className="text-ink" aria-hidden="true">
@@ -22,7 +24,7 @@ const Req = () => (
 );
 
 function Field({ field, id, value, disabled, invalid, onChange }) {
-  const { type, label, options = [], required, name } = field;
+  const { type, label, options = [], required, name, placeholder } = field;
   const common = { 'data-field': name, disabled, 'aria-invalid': invalid || undefined };
 
   if (type === 'textarea') {
@@ -36,9 +38,10 @@ function Field({ field, id, value, disabled, invalid, onChange }) {
           id={id}
           {...common}
           required={required}
+          placeholder={placeholder}
           value={value}
           onChange={(e) => onChange(e.target.value)}
-          className={cn(INPUT, 'min-h-[60px] resize-y')}
+          className={cn(INPUT, 'min-h-[68px] resize-y')}
         />
       </div>
     );
@@ -51,21 +54,27 @@ function Field({ field, id, value, disabled, invalid, onChange }) {
           {label}
           {required ? <Req /> : null}
         </label>
-        <select
-          id={id}
-          {...common}
-          required={required}
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          className={INPUT}
-        >
-          {value === '' ? <option value="">Choose…</option> : null}
-          {options.map((o) => (
-            <option key={o} value={o}>
-              {o}
-            </option>
-          ))}
-        </select>
+        <div className="relative">
+          <select
+            id={id}
+            {...common}
+            required={required}
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+            className={cn(INPUT, 'peer appearance-none pr-8')}
+          >
+            {value === '' ? <option value="">Choose…</option> : null}
+            {options.map((o) => (
+              <option key={o} value={o}>
+                {o}
+              </option>
+            ))}
+          </select>
+          <ChevronDown
+            aria-hidden="true"
+            className="pointer-events-none absolute top-1/2 right-2.5 size-3.5 -translate-y-1/2 text-muted peer-disabled:opacity-60"
+          />
+        </div>
       </div>
     );
   }
@@ -78,24 +87,52 @@ function Field({ field, id, value, disabled, invalid, onChange }) {
           {label}
           {required ? <Req /> : null}
         </legend>
-        <div className="flex flex-wrap gap-x-3.5 gap-y-1 text-field text-ink">
-          {options.map((o, k) => (
-            <label key={o} className="flex items-center gap-1.5">
-              <input
-                type={multi ? 'checkbox' : 'radio'}
-                name={id}
-                id={`${id}-${k}`}
-                data-field={k === 0 ? name : undefined}
-                disabled={disabled}
-                className="accent-[var(--accent)]"
-                checked={multi ? value.includes(o) : value === o}
-                onChange={() =>
-                  onChange(multi ? (value.includes(o) ? value.filter((v) => v !== o) : [...value, o]) : o)
-                }
-              />
-              {o}
-            </label>
-          ))}
+        <div className="flex flex-wrap gap-1.5">
+          {options.map((o, k) => {
+            const checked = multi ? value.includes(o) : value === o;
+            return (
+              <label
+                key={o}
+                className={cn(
+                  'inline-flex items-center gap-2 rounded-bench border px-2.5 py-1.5 text-small transition-colors',
+                  checked
+                    ? 'border-accent bg-pick-tint font-medium text-ink'
+                    : cn('border-line bg-raised text-ink-soft', !disabled && 'hover:border-line-strong'),
+                  disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'
+                )}
+              >
+                <span className="relative inline-flex size-3.5 shrink-0 items-center justify-center">
+                  <input
+                    type={multi ? 'checkbox' : 'radio'}
+                    name={id}
+                    id={`${id}-${k}`}
+                    data-field={k === 0 ? name : undefined}
+                    disabled={disabled}
+                    className={cn(
+                      'peer size-3.5 appearance-none border border-line-strong bg-raised transition-colors checked:border-accent checked:bg-accent focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed',
+                      multi ? 'rounded-bench' : 'rounded-full'
+                    )}
+                    checked={checked}
+                    onChange={() =>
+                      onChange(multi ? (value.includes(o) ? value.filter((v) => v !== o) : [...value, o]) : o)
+                    }
+                  />
+                  {multi ? (
+                    <Check
+                      aria-hidden="true"
+                      className="pointer-events-none absolute size-2.5 stroke-[2.5] text-accent-ink opacity-0 peer-checked:opacity-100"
+                    />
+                  ) : (
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute size-1.5 rounded-full bg-accent-ink opacity-0 peer-checked:opacity-100"
+                    />
+                  )}
+                </span>
+                <span>{o}</span>
+              </label>
+            );
+          })}
         </div>
       </fieldset>
     );
@@ -103,18 +140,31 @@ function Field({ field, id, value, disabled, invalid, onChange }) {
 
   if (type === 'checkbox') {
     return (
-      <div className="flex min-w-0 flex-col justify-end gap-1">
-        <label className="flex items-center gap-1.5 py-1.5 text-field text-ink">
-          <input
-            type="checkbox"
-            id={id}
-            {...common}
-            className="accent-[var(--accent)]"
-            checked={value === true}
-            onChange={(e) => onChange(e.target.checked)}
-          />
-          {label}
-          {required ? <Req /> : null}
+      <div className="flex min-w-0 flex-col justify-end gap-1 @[520px]:col-span-2">
+        <label
+          className={cn(
+            'flex items-center gap-2.5 rounded-bench border border-line bg-raised px-2.5 py-2 text-field text-ink transition-colors',
+            disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer hover:border-line-strong'
+          )}
+        >
+          <span className="relative inline-flex size-4 shrink-0 items-center justify-center">
+            <input
+              type="checkbox"
+              id={id}
+              {...common}
+              className="peer size-4 appearance-none rounded-bench border border-line-strong bg-raised transition-colors checked:border-accent checked:bg-accent focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed"
+              checked={value === true}
+              onChange={(e) => onChange(e.target.checked)}
+            />
+            <Check
+              aria-hidden="true"
+              className="pointer-events-none absolute size-3 stroke-[2.5] text-accent-ink opacity-0 peer-checked:opacity-100"
+            />
+          </span>
+          <span>
+            {label}
+            {required ? <Req /> : null}
+          </span>
         </label>
       </div>
     );
@@ -131,6 +181,7 @@ function Field({ field, id, value, disabled, invalid, onChange }) {
         type={type === 'number' || type === 'date' ? type : 'text'}
         {...common}
         required={required}
+        placeholder={placeholder}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         className={INPUT}
@@ -154,7 +205,9 @@ function FormBody({ model, values, setValue, missing, disabled, sent, mode, onSu
       className="@container"
     >
       {model.description ? (
-        <p className="mt-0 mb-2.5 text-aside text-muted">{model.description}</p>
+        <p className="mt-0 mb-2.5 text-aside text-muted">
+          <InlineText text={model.description} />
+        </p>
       ) : null}
       <div className="grid grid-cols-1 gap-x-3.5 gap-y-2.5 @[520px]:grid-cols-2">
         {fields.map((f) => (
@@ -178,7 +231,7 @@ function FormBody({ model, values, setValue, missing, disabled, sent, mode, onSu
           <button
             type="submit"
             disabled={disabled}
-            className="border border-accent bg-accent px-3 py-[7px] font-mono text-caption tracking-[0.1em] text-accent-ink uppercase hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
+            className="rounded-bench border border-accent bg-accent px-3 py-[7px] font-mono text-caption tracking-[0.1em] text-accent-ink uppercase hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
           >
             {model.submit || 'Submit'}
           </button>

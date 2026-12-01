@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { cn } from '../../lib/cn';
 import { cellText, compareCells, isNumericColumn } from './format';
+import { InlineText } from './InlineText';
 
 // Shared sortable table (compare, chart TABLE view). Click a header to sort
 // ascending, again for descending, a third time for the original order.
@@ -11,8 +12,38 @@ import { cellText, compareCells, isNumericColumn } from './format';
 //   rows       arrays of cells (strings or numbers)
 //   pickIndex  index into `rows` of the picked row (tinted, PICK tag), or -1
 
+function scrollMask({ left, right }) {
+  if (!left && !right) return undefined;
+  const stops = [
+    left ? 'transparent 0, #000 20px' : '#000 0',
+    right ? '#000 calc(100% - 24px), transparent 100%' : '#000 100%'
+  ].join(', ');
+  const value = `linear-gradient(to right, ${stops})`;
+  return { maskImage: value, WebkitMaskImage: value };
+}
+
 export const DataTable = ({ columns = [], rows = [], pickIndex = -1 }) => {
   const [sort, setSort] = useState(null); // {c, dir: 1 | -1}
+  const scrollRef = useRef(null);
+  const [fade, setFade] = useState({ left: false, right: false });
+
+  const updateFade = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const overflow = el.scrollWidth > el.clientWidth + 2;
+    const left = overflow && el.scrollLeft > 2;
+    const right = overflow && el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
+    setFade((prev) => (prev.left === left && prev.right === right ? prev : { left, right }));
+  }, []);
+
+  useLayoutEffect(() => {
+    updateFade();
+    const el = scrollRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return undefined;
+    const ro = new ResizeObserver(updateFade);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [updateFade, rows.length, columns.length]);
 
   const width = Math.max(columns.length, ...rows.map((r) => r.length), 0);
   const cols = Array.from({ length: width }, (_, i) => columns[i] ?? '');
@@ -37,7 +68,12 @@ export const DataTable = ({ columns = [], rows = [], pickIndex = -1 }) => {
     setSort((s) => (!s || s.c !== c ? { c, dir: 1 } : s.dir === 1 ? { c, dir: -1 } : null));
 
   return (
-    <div className="overflow-x-auto">
+    <div
+      ref={scrollRef}
+      onScroll={updateFade}
+      style={scrollMask(fade)}
+      className="overflow-x-auto"
+    >
       <table className="w-full border-collapse text-aside tabular-nums">
         {showHead ? (
           <thead>
@@ -81,23 +117,26 @@ export const DataTable = ({ columns = [], rows = [], pickIndex = -1 }) => {
                   picked && 'bg-pick-tint font-medium'
                 )}
               >
-                {cols.map((_, c) => (
-                  <td
-                    key={c}
-                    className={cn(
-                      'py-[7px] pr-2.5 align-top text-ink-soft first:pl-1.5',
-                      numeric[c] && 'text-right',
-                      picked && 'text-ink first:whitespace-nowrap'
-                    )}
-                  >
-                    {cellText(row[c])}
-                    {picked && c === 0 ? (
-                      <span className="ml-2 rounded-[2px] border border-accent px-1 font-mono text-tiny font-normal tracking-[0.1em] text-accent uppercase">
-                        Pick
-                      </span>
-                    ) : null}
-                  </td>
-                ))}
+                {cols.map((_, c) => {
+                  const text = cellText(row[c]);
+                  return (
+                    <td
+                      key={c}
+                      className={cn(
+                        'py-[7px] pr-2.5 align-top text-ink-soft first:pl-1.5',
+                        numeric[c] && 'text-right',
+                        picked && 'text-ink first:whitespace-nowrap'
+                      )}
+                    >
+                      {typeof row[c] === 'number' ? text : <InlineText text={text} />}
+                      {picked && c === 0 ? (
+                        <span className="ml-2 rounded-[2px] border border-pick px-1 font-mono text-tiny font-normal tracking-[0.1em] text-pick uppercase">
+                          Pick
+                        </span>
+                      ) : null}
+                    </td>
+                  );
+                })}
               </tr>
             );
           })}

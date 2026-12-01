@@ -1,12 +1,14 @@
 // Shared helpers for the block parsers. Everything here is forgiving and never throws.
 
 // Split one line into cells on `sep`, CSV-style: "double quotes" protect separators,
-// and "" inside quotes is a literal quote. Cells are trimmed.
-export function cells(line, sep = ',') {
+// and "" inside quotes is a literal quote. With `{parens: true}`, parentheses also
+// protect separators (e.g. `Unstructured (text, images, blobs)`). Cells are trimmed.
+export function cells(line, sep = ',', { parens = false } = {}) {
   const s = String(line ?? '');
   const out = [];
   let cur = '';
   let q = false;
+  let depth = 0;
   for (let i = 0; i < s.length; i++) {
     const c = s[i];
     if (c === '"') {
@@ -14,7 +16,11 @@ export function cells(line, sep = ',') {
       q = !q;
       continue;
     }
-    if (c === sep && !q) { out.push(cur.trim()); cur = ''; continue; }
+    if (parens && !q) {
+      if (c === '(') depth++;
+      else if (c === ')' && depth > 0) depth--;
+    }
+    if (c === sep && !q && depth === 0) { out.push(cur.trim()); cur = ''; continue; }
     cur += c;
   }
   out.push(cur.trim());

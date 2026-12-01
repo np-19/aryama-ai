@@ -950,6 +950,7 @@ class AgentOrchestrator:
                 ]
 
         # 4. ReAct Execution Loop
+        declared_tool_names = {d.name for d in (tool_declarations or [])}
         turn_persisted = False
         try:
             while True:
@@ -1050,25 +1051,46 @@ class AgentOrchestrator:
                     tool_name = call.get("name", "")
                     tool_args = call.get("args", {})
                     call_id = call.get("id", str(uuid.uuid4()))
+                    tool_started = False
 
                     try:
-                        # 1. Loop Limiter check
+                        # 1. Loop Limiter check (before UI events)
                         self.loop_limiter.increment()
 
-                        # 2. Yield tool_start event to UI
-                        yield f"data: {json.dumps({'type': 'tool_start', 'tool': tool_name, 'args': tool_args})}\n\n"
-
-                        # 3. Parameter Sanitizer check (enforces tool gating & syntax security)
-                        ParameterSanitizer.sanitize(tool_name, tool_args, is_guest=is_guest)
-
-                        # 4. Dispatch with Timeout Sentinel
+                        # 2. Reject unknown, block-named, or undeclared tools before emitting
+                        # tool_start/tool_end so model self-corrections never flash in StepsBlock.
                         tool_func = tool_registry.get_tool(tool_name)
                         if not tool_func:
                             if str(tool_name).lower() in MODEL_BLOCK_KINDS:
-                                # Small models call block types as tools; point them back at the fence.
                                 kind = str(tool_name).lower()
-                                raise ValueError(f"'{tool_name}' is not a tool. Write it in your reply text as a ```{kind} fenced block, as shown under RICH BLOCKS.")
-                            raise ValueError(f"Tool '{tool_name}' not registered.")
+                                err_msg = f"'{tool_name}' is not a tool. Write it in your reply text as a ```{kind} fenced block, as shown under RICH BLOCKS."
+                            else:
+                                err_msg = f"Tool '{tool_name}' not registered."
+                            messages.append(LLMMessage(
+                                role=Role.TOOL,
+                                name=tool_name,
+                                tool_call_id=call_id,
+                                content=json.dumps({"error": err_msg})
+                            ))
+                            continue
+
+                        if not is_guest and tool_declarations is not None and tool_name not in declared_tool_names:
+                            messages.append(LLMMessage(
+                                role=Role.TOOL,
+                                name=tool_name,
+                                tool_call_id=call_id,
+                                content=json.dumps({"error": f"Tool '{tool_name}' is not available in this chat."})
+                            ))
+                            continue
+
+                        # 3. Yield tool_start event to UI
+                        tool_started = True
+                        yield f"data: {json.dumps({'type': 'tool_start', 'tool': tool_name, 'args': tool_args})}\n\n"
+
+                        # 4. Parameter Sanitizer check (enforces tool gating & syntax security)
+                        ParameterSanitizer.sanitize(tool_name, tool_args, is_guest=is_guest)
+
+                        # 5. Dispatch with Timeout Sentinel
 
                         tool_start_t = time.perf_counter()
                         defn = tool_registry.get_definition(tool_name)
@@ -1147,7 +1169,8 @@ class AgentOrchestrator:
 
                     except LoopBudgetExceededException as le:
                         observation = {"error": str(le)}
-                        yield f"data: {json.dumps({'type': 'tool_end', 'tool': tool_name, 'result': observation, 'error': True})}\n\n"
+                        if tool_started:
+                            yield f"data: {json.dumps({'type': 'tool_end', 'tool': tool_name, 'result': observation, 'error': True})}\n\n"
                         messages.append(LLMMessage(
                             role=Role.TOOL,
                             name=tool_name,

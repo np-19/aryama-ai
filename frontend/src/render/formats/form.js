@@ -10,6 +10,10 @@ const ALIASES = {
   bool: 'checkbox', boolean: 'checkbox', toggle: 'checkbox', checkboxes: 'checkbox',
 };
 
+const TRAILING_HINT = /\s*\(((?:e\.g\.?|ex:|example:|i\.e\.?|format:|hint:)[^)]*)\)\s*$/i;
+const REQUIRED_WITH_HINT = /(?:^|,)\s*\(?required\)?\s*\(([^)]+)\)\s*$/i;
+const EXAMPLE_DEF = /^(?:e\.g\.?|ex:|example:)\s+/i;
+
 // `Label: type [opt, opt] = default, required` → field or null.
 function parseField(line) {
   const s = stripBullet(line);
@@ -26,19 +30,36 @@ function parseField(line) {
   let options = [];
   const om = rest.match(/^\[(.*?)\]/);
   if (om) {
-    options = cells(om[1], ',').filter(Boolean);
+    options = cells(om[1], ',', { parens: true }).filter(Boolean);
     rest = rest.slice(om[0].length).trim();
   }
   let required = false;
-  const rm = rest.match(/(?:^|,)\s*\(?required\)?\s*$/i);
-  if (rm) {
+  let placeholder = '';
+  const rhm = rest.match(REQUIRED_WITH_HINT);
+  if (rhm) {
     required = true;
-    rest = rest.slice(0, rm.index).trim();
+    placeholder = rhm[1].trim();
+    rest = rest.slice(0, rhm.index).trim();
+  } else {
+    const hm = rest.match(TRAILING_HINT);
+    if (hm) {
+      placeholder = hm[1].trim();
+      rest = rest.slice(0, hm.index).trim();
+    }
+    const rm = rest.match(/(?:^|,)\s*\(?required\)?\s*$/i);
+    if (rm) {
+      required = true;
+      rest = rest.slice(0, rm.index).trim();
+    }
   }
   // Anything left must be the default; other text means this isn't a field line.
   if (rest && !rest.startsWith('=')) return null;
-  const def = rest.slice(1).trim().replace(/^"(.*)"$/, '$1');
-  return { label, type, options, def, required };
+  let def = rest.slice(1).trim().replace(/^"(.*)"$/, '$1');
+  if ((type === 'text' || type === 'textarea') && !options.length && EXAMPLE_DEF.test(def)) {
+    if (!placeholder) placeholder = def;
+    def = '';
+  }
+  return { label, type, options, def, required, placeholder };
 }
 
 // ```form
@@ -60,7 +81,7 @@ export function parseForm(lines) {
       type = 'text';
     }
     let def = f.def;
-    if (type === 'checkbox') def = f.options.length ? cells(f.def, ',').filter(Boolean) : truthy(f.def);
+    if (type === 'checkbox') def = f.options.length ? cells(f.def, ',', { parens: true }).filter(Boolean) : truthy(f.def);
     else if (f.options.length && def && !f.options.includes(def)) {
       warnings.push(`default "${def}" for "${f.label}" is not one of its options`);
       def = '';
@@ -68,7 +89,15 @@ export function parseForm(lines) {
     let name = slug(f.label);
     for (let n = 2; used.has(name); n++) name = `${slug(f.label)}_${n}`;
     used.add(name);
-    fields.push({ label: f.label, name, type, options: f.options, default: def, required: f.required });
+    fields.push({
+      label: f.label,
+      name,
+      type,
+      options: f.options,
+      default: def,
+      required: f.required,
+      ...(f.placeholder ? { placeholder: f.placeholder } : {}),
+    });
   }
   return { title: h.title, description: h.description, submit: h.submit || 'Submit', fields, warnings };
 }

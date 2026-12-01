@@ -17,6 +17,19 @@ export const BLOCK_PARSERS = {
 
 export const isBlockLang = (lang) => Object.hasOwn(BLOCK_PARSERS, lang);
 
+// True when a parsed block has at least one renderable item.
+export function hasBlockContent(model) {
+  switch (model?.kind) {
+    case 'chart': return (model.columns?.length || 0) >= 2 && (model.rows?.length || 0) >= 1;
+    case 'compare': return (model.rows?.length || 0) >= 1;
+    case 'stats': return (model.items?.length || 0) >= 1;
+    case 'timeline': return (model.groups?.length || 0) >= 1;
+    case 'choices': return (model.options?.length || 0) >= 1;
+    case 'form': return (model.fields?.length || 0) >= 1;
+    default: return false;
+  }
+}
+
 // Parse one block segment from splitFences. Returns null for a language that is not a
 // rich block (the renderer shows those as code). Never throws.
 //

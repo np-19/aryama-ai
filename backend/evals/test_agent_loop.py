@@ -68,7 +68,7 @@ async def test_block_called_as_tool_gets_pointed_back_at_the_fence():
         orch = AgentOrchestrator(db=None, session_id="agent-loop-test", user_id=None, model_id="gemini-3.5-flash-lite")
         events = [json.loads(raw[6:]) async for raw in orch.run_stream("pick one") if raw.startswith("data: ")]
 
-    tool_end = next(e for e in events if e["type"] == "tool_end")
-    assert tool_end["error"] is True
+    types = [e["type"] for e in events]
+    assert "tool_start" not in types and "tool_end" not in types
     observation = provider.calls[1][-1][1]
     assert "not a tool" in observation and "```choices" in observation

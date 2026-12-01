@@ -19,6 +19,7 @@ export const SourcesBlock = ({ tools = [] }) => {
   return (
     <BlockFrame
       kind="sources"
+      expandable={extra > 0}
       title={`${pages.length} ${pages.length === 1 ? 'page' : 'pages'}`}
       status={readCount ? `${readCount} read` : undefined}
       origin="app"

@@ -10,6 +10,9 @@ describe('render eval checker', () => {
     expect(warn.problems.join()).toMatch(/unquoted thousands/);
     expect(checkReply(reply('c', 'choices', '```choices\nquestion: q\n- A\n- B\n')).blocks[0].problems).toContain('unclosed fence');
     expect(checkReply(reply('d', 'choices', '```choices\nquestion: q\n- A\n```')).blocks[0].problems).toContain('no content');
+    expect(
+      checkReply(reply('f', 'form', '```form\nDates: text = , required (e.g., Dec 15)\n```')).blocks[0]
+    ).toMatchObject({ kind: 'form', ok: true });
   });
 
   it('ignores code fences, flags app-built fences, markdown tables next to blocks and $n$', () => {

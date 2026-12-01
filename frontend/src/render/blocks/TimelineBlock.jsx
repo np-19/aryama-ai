@@ -1,5 +1,6 @@
 import { BlockFrame } from '../BlockFrame';
 import { cn } from '../../lib/cn';
+import { InlineText } from './InlineText';
 
 // ```timeline — grouped by When. Square markers: filled --ok = done, half-filled
 // --now = now (with a NOW label), outlined = pending.
@@ -55,7 +56,7 @@ export const TimelineBlock = ({ model, source, streaming }) => {
                   >
                     <Marker status={item.status} />
                     <span className={cn('min-w-0', item.status === 'done' ? 'text-muted' : 'text-ink')}>
-                      {item.what}
+                      <InlineText text={item.what} />
                       <span className="sr-only"> ({STATUS_TEXT[item.status] ?? 'pending'})</span>
                     </span>
                     {item.status === 'now' ? (

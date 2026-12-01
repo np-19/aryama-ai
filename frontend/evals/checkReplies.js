@@ -37,6 +37,9 @@ export function checkReply(reply) {
     if (!seg.closed) problems.push('unclosed fence');
     problems.push(...(model.warnings || []));
     if (!hasContent(model)) problems.push('no content');
+    if (seg.lang === 'form' && (model.fields || []).some((f) => typeof f.default === 'string' && /\brequired\b/i.test(f.default))) {
+      problems.push('unparsed required/hint in default');
+    }
     const source = seg.lines.join('\n');
     blocks.push({ kind: seg.lang, arg: seg.arg || '', ok: problems.length === 0, problems, tokens: estTokens(source), source });
   });

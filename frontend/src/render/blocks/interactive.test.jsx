@@ -43,6 +43,7 @@ describe('ChoicesBlock', () => {
     const picked = screen.getByRole('button', { name: /SQLite \+ sqlite-vec/ });
     expect(picked).toHaveAttribute('aria-pressed', 'true');
     expect(within(picked).getByText('Picked')).toBeInTheDocument();
+    expect(within(picked).getByText('Local file, no server')).toBeInTheDocument();
     expect(picked.className).toContain('bg-pick-tint');
     for (const b of screen.getAllByRole('button', { name: /Postgres|MongoDB|SQLite/ })) {
       expect(b).toBeDisabled();
@@ -173,5 +174,16 @@ describe('FormBlock', () => {
     renderReply(FORM, { blockMode: 'locked' });
     expect(screen.getByLabelText(/Database name/)).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Prepare config' })).toBeDisabled();
+  });
+
+  it('renders example hints as placeholders and still enforces required', async () => {
+    const hinted = `${F}form\ntitle: Resume\nTarget job: text = e.g. Senior Engineer, required\nsubmit: Go\n${F}`;
+    const { onBlockReply } = renderReply(hinted);
+    const input = screen.getByLabelText(/Target job/);
+    expect(input).toHaveValue('');
+    expect(input).toHaveAttribute('placeholder', 'e.g. Senior Engineer');
+    await userEvent.click(screen.getByRole('button', { name: 'Go' }));
+    expect(onBlockReply).not.toHaveBeenCalled();
+    expect(input).toHaveAttribute('aria-invalid', 'true');
   });
 });

@@ -146,6 +146,23 @@ describe('happy paths', () => {
     expect(m.warnings.some((w) => /Size/.test(w))).toBe(true);
   });
 
+  it('form: keeps commas inside parentheses and moves hints/examples to placeholder', () => {
+    const m = parse(fence('form', [
+      'title: Discovery',
+      'Data kind: select [Structured (rows, cols), Unstructured (text, images, blobs)] = Structured (rows, cols), required',
+      'Travel dates: text = , required (e.g., Dec 15–22, 2026)',
+      'Top skills: textarea = e.g. Python, AWS, React, required',
+    ].join('\n')));
+    expect(m.warnings).toEqual([]);
+    expect(m.fields[0].options).toEqual(['Structured (rows, cols)', 'Unstructured (text, images, blobs)']);
+    expect(m.fields[0].default).toBe('Structured (rows, cols)');
+    expect(m.fields[1]).toMatchObject({ default: '', required: true, placeholder: 'e.g., Dec 15–22, 2026' });
+    expect(m.fields[2]).toMatchObject({ default: '', required: true, placeholder: 'e.g. Python, AWS, React' });
+
+    const cmp = parse(fence('compare', 'criteria: Cost ($/mo, annual), Speed\nA | 10 | fast'));
+    expect(cmp.criteria).toEqual(['Cost ($/mo, annual)', 'Speed']);
+  });
+
   it('returns null for languages that are not blocks', () => {
     expect(parse(fence('python', 'print(1)'))).toBeNull();
     expect(parseBlock({ t: 'md', text: 'x' })).toBeNull();

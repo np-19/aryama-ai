@@ -147,6 +147,15 @@ describe('MessageContent', () => {
     for (const content of [STATS, TIMELINE, CHOICES, FORM]) expect(hasExpand(content)).toBe(false);
   });
 
+  it('falls back to source view when a finished block parses to zero items', () => {
+    const malformed = `${F}choices\nquestion: Pick one\nOption A without bullet\nOption B without bullet\n${F}`;
+    const { container } = render(<MessageContent content={malformed} />);
+    const sec = blocks(container)[0];
+    expect(sec).toHaveAttribute('data-kind', 'choices');
+    expect(within(sec).getByTestId('block-status')).toHaveTextContent('error');
+    expect(within(sec).getByTestId('block-source')).toHaveTextContent('Option A without bullet');
+  });
+
   it('reveals actions when the header is tapped on a touch device', async () => {
     const user = userEvent.setup();
     const matchMedia = window.matchMedia;

@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { render, within } from '@testing-library/react';
+import { fireEvent, render, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MessageContent } from '../MessageContent';
 import { BLOCK_RENDERERS } from '.';
 import { ChartBlock, ChartView } from './ChartBlock';
 import { yScale } from './chartScale';
+import { fmt } from './format';
 import { CompareBlock } from './CompareBlock';
 import { StatsBlock } from './StatsBlock';
 import { TimelineBlock } from './TimelineBlock';
@@ -78,18 +79,55 @@ describe('ChartBlock', () => {
     expect(sec).toHaveTextContent('vector');
   });
 
-  it('draws a filled area under each line', () => {
+  it('draws a filled area flush with gridlines under each line', () => {
     const { sec } = renderBlock(AREA);
-    expect(sec.querySelectorAll('polygon')).toHaveLength(1);
+    const poly = sec.querySelector('polygon');
+    expect(poly).not.toBeNull();
     expect(sec.querySelectorAll('polyline')).toHaveLength(1);
+    const grid = sec.querySelector('svg > g > line');
+    const pts = poly.getAttribute('points').trim().split(' ');
+    const firstX = Number(pts[0].split(',')[0]);
+    const lastX = Number(pts.at(-1).split(',')[0]);
+    expect(firstX).toBeCloseTo(Number(grid.getAttribute('x1')), 1);
+    expect(lastX).toBeCloseTo(Number(grid.getAttribute('x2')), 1);
   });
 
-  it('draws a pie with one slice per row and percentages', () => {
+  it('draws a donut with one slice per row, center total, no duplicate unit footer, and visible <1% slices', () => {
     const { sec } = renderBlock(PIE);
     expect(sec.querySelectorAll('[data-mark="slice"]')).toHaveLength(3);
     expect(within(sec).getByTestId('block-status')).toHaveTextContent('3 slices');
+    expect(within(sec).getByTestId('donut-total')).toHaveTextContent('1,042');
     expect(sec).toHaveTextContent('embeddings');
     expect(sec).toHaveTextContent('610 · 59%');
+    expect(sec).not.toHaveTextContent('unit:');
+
+    const mix = renderBlock(`${F}chart pie\ntitle: Mix\nunit: requests\nstatus, count\n2xx, 38500\n4xx, 2400\n5xx, 300\n${F}`);
+    expect(mix.sec).not.toHaveTextContent('unit: requests');
+    expect(mix.sec.querySelectorAll('[data-mark="slice"]')).toHaveLength(3);
+  });
+
+  it('draws horizontal bars for single-series rankings and scrubs values on click', () => {
+    const ranking = `${F}chart bar\ntitle: Revenue\nunit: B\ncompany, rev\nAcme, 4.2\nUmbrella, 5.6\nInitech, 1.8\n${F}`;
+    const { sec } = renderBlock(ranking);
+    expect(sec.querySelectorAll('[data-mark="bar"]')).toHaveLength(3);
+    expect(sec).toHaveTextContent('5.6 B');
+
+    const line = renderBlock(CHART);
+    const svg = line.sec.querySelector('svg');
+    vi.spyOn(svg, 'getBoundingClientRect').mockReturnValue({ left: 0, width: 640 });
+    fireEvent.click(svg, { clientX: 630 });
+    expect(within(line.sec).getByTestId('chart-readout')).toHaveTextContent('800');
+    expect(within(line.sec).getByTestId('chart-readout')).toHaveTextContent('512 ms');
+  });
+
+  it('preserves small decimals in fmt() and allows bounded line scales', () => {
+    expect(fmt(0.004)).toBe('0.004');
+    expect(fmt(0.0025)).toBe('0.0025');
+    expect(fmt(0)).toBe('0');
+    const bounded = yScale([71, 73, 76], { zero: false });
+    expect(bounded.lo).toBeGreaterThan(0);
+    expect(bounded.lo).toBeLessThanOrEqual(71);
+    expect(bounded.hi).toBeGreaterThanOrEqual(76);
   });
 
   it('toggles between chart and table', async () => {
@@ -199,7 +237,7 @@ describe('CompareBlock', () => {
 });
 
 describe('StatsBlock', () => {
-  it('renders each figure with label, value, note and a colour square', () => {
+  it('renders each figure with label, value and note without rainbow squares', () => {
     const { sec } = renderBlock(STATS);
     expect(within(sec).getByTestId('block-status')).toHaveTextContent('4 figures');
     const stats = sec.querySelectorAll('[data-stat]');
@@ -207,8 +245,22 @@ describe('StatsBlock', () => {
     expect(stats[1]).toHaveTextContent('Peak throughput');
     expect(stats[1]).toHaveTextContent('1,940 q/s');
     expect(stats[1]).toHaveTextContent('HNSW index');
-    expect(stats[1].querySelector('.stat-mark').style.background).toBe('var(--c2)');
+    expect(sec.querySelector('.stat-mark')).toBeNull();
     expect(sec.querySelector('dl').className).toContain('@[520px]:grid-cols-4');
+
+    const two = renderBlock(`${F}stats\ntitle: Run\np95: 118 ms\nErrors: 0\n${F}`);
+    expect(two.sec.querySelector('dl').className).toContain('max-w-[440px]');
+  });
+});
+
+describe('InlineText in blocks', () => {
+  it('renders inline code and bold inside compare and timeline cells', () => {
+    const cmp = renderBlock(`${F}compare\ncriteria: Ext\nPostgres | \`pgvector\` **native**\n${F}`);
+    expect(cmp.sec.querySelector('code')).toHaveTextContent('pgvector');
+    expect(cmp.sec.querySelector('strong')).toHaveTextContent('native');
+    const tl = renderBlock(`${F}timeline\nMon | Add \`postgres\` to **compose** | done\n${F}`);
+    expect(tl.sec.querySelector('code')).toHaveTextContent('postgres');
+    expect(tl.sec.querySelector('strong')).toHaveTextContent('compose');
   });
 });
 

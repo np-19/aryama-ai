@@ -6,7 +6,7 @@ import { cells, headers, isRuleRow, pipeCells, stripBullet } from './common';
 export function parseCompare(lines) {
   const warnings = [];
   const { h, body } = headers(lines, ['title', 'pick', 'criteria', 'note']);
-  const criteria = h.criteria ? cells(h.criteria, ',').filter(Boolean) : [];
+  const criteria = h.criteria ? cells(h.criteria, ',', { parens: true }).filter(Boolean) : [];
   const rows = [];
   for (const line of body) {
     if (isRuleRow(line)) continue;

@@ -90,6 +90,7 @@
   --color-c5: var(--c5);
   --color-ok: var(--ok);
   --color-now: var(--now);
+  --color-pick: var(--pick);
   --color-pick-tint: var(--pick-tint);
   --color-k: var(--k);
   --color-accent: var(--accent);
@@ -175,6 +176,7 @@
 
 :root {
   --k: var(--line-strong);
+  --pick: var(--ink);
 }
 
 [data-block-palette="soft"] {
@@ -646,11 +648,26 @@
  */
 .ledger-block {
   --k: var(--line-strong);
+  --pick: var(--k);
+  --pick-tint: color-mix(in srgb, var(--k) 9%, transparent);
   border-top: 2px solid var(--k);
   border-bottom: 1px solid var(--line);
   padding-bottom: 12px;
   margin-block: 20px;
   min-width: 0;
+}
+
+[data-theme="dark"] .ledger-block {
+  --pick-tint: color-mix(in srgb, var(--k) 11%, transparent);
+}
+
+.ledger-block:has(+ .ledger-block) {
+  border-bottom: 0;
+  padding-bottom: 4px;
+}
+
+.ledger-block + .ledger-block {
+  margin-top: 14px;
 }
 
 .ledger-block[data-kind="chart"],
@@ -673,6 +690,15 @@
 .ledger-block[data-kind="form"] {
   --k: var(--accent);
 }
+/* When App accent is Mono but Block colours are Soft/Rich, keep interactive
+   block rules in the block palette instead of a stark 2px black bar. */
+:root:not([data-app-palette]) .ledger-block[data-kind="choices"],
+:root:not([data-app-palette]) .ledger-block[data-kind="form"],
+[data-app-palette="mono"] .ledger-block[data-kind="choices"],
+[data-app-palette="mono"] .ledger-block[data-kind="form"] {
+  --k: var(--c1);
+  --pick-tint: var(--hover);
+}
 .ledger-block[data-kind="approval"] {
   --k: var(--warning);
 }
@@ -684,18 +710,14 @@
 :root:not([data-block-palette]) .ledger-block,
 [data-block-palette="mono"] .ledger-block {
   --k: var(--line-strong);
+  --pick: var(--ink);
+  --pick-tint: var(--hover);
   border-top-width: 1px;
 }
 
 :root:not([data-block-palette]) .ledger-block .ledger-kind,
 [data-block-palette="mono"] .ledger-block .ledger-kind {
   color: var(--muted);
-}
-
-/* Stats colour squares are left out in the Mono block palette. */
-:root:not([data-block-palette]) .stat-mark,
-[data-block-palette="mono"] .stat-mark {
-  display: none;
 }
 
 /* The expanded (EXPAND) view sits in a modal: no outer margin. */

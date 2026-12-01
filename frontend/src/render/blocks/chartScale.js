@@ -10,8 +10,20 @@ function niceStep(v) {
 }
 
 // Y axis range and ticks: round steps (1, 2, 2.5, 5 × 10^n), three to five of them.
-// All-positive data starts at 0; data with negatives crosses zero.
-export function yScale(values) {
+// All-positive data starts at 0 unless `zero: false` and values sit in a tight band.
+export function yScale(values, { zero = true } = {}) {
+  if (!zero && values.length >= 2) {
+    const rawMin = Math.min(...values);
+    const rawMax = Math.max(...values);
+    if (rawMin > 0 && rawMax > rawMin && (rawMax - rawMin) / rawMax < 0.35) {
+      const step = niceStep((rawMax - rawMin) / 4);
+      const lo = Math.max(0, Math.floor(rawMin / step) * step);
+      const hi = Math.ceil(rawMax / step) * step;
+      const ticks = [];
+      for (let t = lo; t <= hi + step / 2; t += step) ticks.push(clean(Math.round(t / step) * step));
+      return { lo, hi, ticks };
+    }
+  }
   const min = Math.min(0, ...values);
   const max = Math.max(0, ...values);
   if (min >= 0) {
