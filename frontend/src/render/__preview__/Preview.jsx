@@ -2,6 +2,14 @@ import { useEffect, useRef, useState } from 'react';
 import { Toaster } from 'sonner';
 import { MessageContent } from '../MessageContent';
 import { TURNS } from './turns';
+import { StepsBlock } from '../blocks/StepsBlock';
+import { SourcesBlock } from '../blocks/SourcesBlock';
+import { normalizeTool } from '../../lib/messages';
+import { REAL_WEB_RUN } from '../__fixtures__/toolRun';
+
+// App-built blocks from a recorded run: finished, and mid-run (last tool running).
+const TOOLS = REAL_WEB_RUN.map(normalizeTool);
+const RUNNING = [...TOOLS.slice(0, 3), { ...TOOLS[3], status: 'running', duration_ms: null }];
 
 // Dev-only preview of rich blocks: `npm run dev`, then open /render-preview.html.
 // Not part of the production build (vite builds index.html only).
@@ -88,6 +96,17 @@ export function Preview() {
         className="mx-auto px-4 py-6"
         style={{ maxWidth: width === '400' ? 400 : 760 }}
       >
+        <section className="mb-10">
+          <p className="m-0 mb-4 border-l-2 border-line-strong pl-3 text-body text-ink-soft">
+            Tool-built blocks (recorded web run)
+          </p>
+          <div className="text-body">
+            <StepsBlock tools={RUNNING} isStreaming />
+            <StepsBlock tools={TOOLS} />
+            <MessageContent content="The SDK lets you assign the planner and executor models explicitly." />
+            <SourcesBlock tools={TOOLS} />
+          </div>
+        </section>
         {TURNS.map((t, i) => {
           const streaming = stream?.turn === i;
           const content = streaming ? t.reply.slice(0, stream.length) : t.reply;

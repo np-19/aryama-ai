@@ -1,0 +1,145 @@
+// Pure helpers for the app-built blocks (steps, sources). They read the
+// message's tool events (`message.tools`, see lib/messages.js normalizeTool and
+// store addToolEnd); the model never writes these blocks.
+
+import { isUtilityTool } from '../lib/constants';
+
+export const SOURCE_TOOLS = new Set(['search_web', 'fetch_web_page']);
+
+const firstLine = (text) =>
+  String(text || '')
+    .split('\n')
+    .map((line) => line.trim())
+    .find(Boolean) || '';
+
+const stripScheme = (url) => String(url || '').replace(/^https?:\/\//i, '').replace(/\/$/, '');
+
+/** One short line describing what a tool call did, from its arguments. */
+export const stepDetail = (tool) => {
+  const args = tool?.args && typeof tool.args === 'object' ? tool.args : {};
+  switch (tool?.name) {
+    case 'fetch_web_page':
+      return stripScheme(args.url);
+    case 'execute_python_code':
+      return firstLine(args.code);
+    case 'remember_fact':
+      return args.fact || '';
+    default: {
+      if (typeof args.query === 'string') return args.query;
+      const firstString = Object.values(args).find((v) => typeof v === 'string' && v.trim());
+      return firstString ? firstLine(firstString) : '';
+    }
+  }
+};
+
+/** Tools shown in the steps block (utility tools stay hidden, as before). */
+export const visibleSteps = (tools = []) => tools.filter((tool) => !isUtilityTool(tool?.name));
+
+export const stepsTitle = (steps, working) => {
+  if (working) return 'working…';
+  const total = steps.reduce((sum, tool) => sum + (Number(tool.duration_ms) || 0), 0);
+  return `${steps.length} ${steps.length === 1 ? 'step' : 'steps'} · ${(total / 1000).toFixed(1)} s`;
+};
+
+export const formatStepDuration = (ms) =>
+  ms === null || ms === undefined || !Number.isFinite(Number(ms))
+    ? ''
+    : `${(Number(ms) / 1000).toFixed(1)} s`;
+
+export const domainOf = (url) => {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '');
+  } catch {
+    return '';
+  }
+};
+
+const isHttpUrl = (url) => typeof url === 'string' && /^https?:\/\//i.test(url.trim());
+
+// Same page with or without a trailing slash, fragment or `www.` counts once.
+const urlKey = (url) => {
+  try {
+    const u = new URL(url.trim());
+    u.hash = '';
+    return `${u.hostname.replace(/^www\./, '')}${u.pathname.replace(/\/$/, '')}${u.search}`.toLowerCase();
+  } catch {
+    return url.trim().toLowerCase();
+  }
+};
+
+const clip = (text, max = 220) => {
+  const flat = String(text || '')
+    .replace(/[#*_`>[\]]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return flat.length > max ? `${flat.slice(0, max - 1).trimEnd()}…` : flat;
+};
+
+/**
+ * Pages for the sources block: unique by URL, pages actually read
+ * (fetch_web_page) first and marked `read`, then search hits in the order the
+ * tools ran. Failed reads, direct answers, "no results" messages and errors are
+ * skipped. → [{url, title, domain, snippet, read}]
+ */
+export const collectSources = (tools = []) => {
+  const read = [];
+  const hits = [];
+  for (const tool of tools) {
+    if (!tool || tool.status === 'failed' || tool.status === 'running') continue;
+    const result = tool.result;
+    if (tool.name === 'fetch_web_page') {
+      if (result && typeof result === 'object' && !result.error && isHttpUrl(result.url)) {
+        read.push({ url: result.url.trim(), title: result.title, text: result.content });
+      }
+    } else if (tool.name === 'search_web' && Array.isArray(result)) {
+      for (const item of result) {
+        if (item && typeof item === 'object' && !item.error && isHttpUrl(item.url)) {
+          hits.push({ url: item.url.trim(), title: item.title, text: item.snippet });
+        }
+      }
+    }
+  }
+
+  const byKey = new Map();
+  for (const page of read) {
+    const key = urlKey(page.url);
+    if (!byKey.has(key)) byKey.set(key, { ...page, read: true });
+  }
+  for (const page of hits) {
+    const key = urlKey(page.url);
+    const seen = byKey.get(key);
+    if (!seen) byKey.set(key, { ...page, read: false });
+    else {
+      // A read page keeps the search result's title/snippet when they're better.
+      if (!seen.title && page.title) seen.title = page.title;
+      if (seen.read && page.text) seen.snippet = seen.snippet || page.text;
+    }
+  }
+
+  return [...byKey.values()].map((page) => {
+    const domain = domainOf(page.url);
+    return {
+      url: page.url,
+      title: clip(page.title, 160) || domain || page.url,
+      domain,
+      // The search snippet is a better one-liner than the start of a page's text.
+      snippet: clip(page.snippet || page.text),
+      read: page.read
+    };
+  });
+};
+
+/** The tool events a block was built from, for its SOURCE view. */
+export const toolEventSource = (tools) =>
+  JSON.stringify(
+    tools.map((tool) => ({
+      event: 'tool_result',
+      tool: tool.name,
+      status: tool.status,
+      args: tool.args,
+      duration_ms: tool.duration_ms,
+      ...(tool.result === undefined ? {} : { result: tool.result })
+    })),
+    null,
+    2
+  );

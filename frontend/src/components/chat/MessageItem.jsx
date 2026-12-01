@@ -3,8 +3,9 @@ import { Check, Copy, FileText, Pencil, RotateCw, UserRound, X } from 'lucide-re
 import { toast } from 'sonner';
 import { BenchMark } from '../ui/BenchMark';
 import { Button } from '../ui/Button';
-import { ToolTrace } from './ToolTrace';
 import { MessageContent } from '../../render/MessageContent';
+import { StepsBlock } from '../../render/blocks/StepsBlock';
+import { SourcesBlock } from '../../render/blocks/SourcesBlock';
 import { useUIStore } from '../../store/useUIStore';
 import { useChatStore } from '../../store/useChatStore';
 import { assetUrl } from '../../lib/api';
@@ -270,9 +271,7 @@ export const MessageItem = ({
         </div>
       ) : (
         <div className="min-w-0">
-          {tools.length > 0 && (
-            <ToolTrace tools={tools} isStreaming={isStreaming} />
-          )}
+          {tools.length > 0 && <StepsBlock tools={tools} isStreaming={isStreaming} />}
 
           {images.length > 0 && (
             <div className="my-3 space-y-3">
@@ -335,6 +334,8 @@ export const MessageItem = ({
               No content
             </p>
           )}
+
+          {!isStreaming && tools.length > 0 && <SourcesBlock tools={tools} />}
 
           {showTurnTokens && usage && !isStreaming && (
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2 font-mono text-caption text-muted">

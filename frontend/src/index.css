@@ -596,3 +596,12 @@
   border-bottom: 0;
   padding-bottom: 0;
 }
+
+/* App-built blocks fold part of their body inline (collapsed steps, sources
+   past the first 5). The EXPAND view always shows everything. */
+.ledger-block:not(.ledger-block--expanded) [data-fold="hidden"] {
+  display: none;
+}
+.ledger-block--expanded [data-fold-control] {
+  display: none;
+}

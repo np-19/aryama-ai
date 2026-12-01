@@ -14,7 +14,10 @@ import { cn } from '../lib/cn';
 //   actions   [{id, label, onClick, pressed}]  block-specific actions (TABLE/CHART …)
 //   source    the fence text (model) or tool event JSON (app)
 //   origin    'model' | 'app'
-//   streaming hides actions, status reads "streaming"
+//   streaming hides actions, status reads "streaming" (or `liveStatus` when given)
+//   liveStatus status shown while streaming instead of "streaming" ('' shows none)
+//   toggle    {label, onClick, pressed} one action that is always visible, even on
+//             touch screens and while streaming (STEPS/HIDE); left out when expanded
 //   empty     with streaming, shows a one-line placeholder instead of children
 //   error     render the source view with "Could not render this block"
 //   children  the block body (rendered again inside the EXPAND modal)
@@ -62,6 +65,8 @@ const FrameBody = ({
   source,
   origin,
   streaming,
+  liveStatus,
+  toggle,
   empty,
   error,
   expanded,
@@ -71,7 +76,7 @@ const FrameBody = ({
 }) => {
   const [showSource, setShowSource] = useState(false);
   const [revealed, setRevealed] = useState(false);
-  const shownStatus = streaming ? 'streaming' : error ? 'error' : status;
+  const shownStatus = streaming ? (liveStatus ?? 'streaming') : error ? 'error' : status;
   const tone = error ? 'warn' : statusTone;
 
   const copySource = async () => {
@@ -132,38 +137,49 @@ const FrameBody = ({
             </span>
           ) : null}
         </div>
-        {allActions.length > 0 || expanded ? (
-          <div
-            data-testid="block-actions"
-            data-revealed={revealed ? 'true' : undefined}
-            className={cn(
-              '-mr-1.5 flex shrink-0 items-center transition-opacity',
-              expanded || revealed
-                ? 'opacity-100'
-                : // On touch screens they also leave the layout so titles get the full width.
-                  'opacity-0 group-focus-within/blk:opacity-100 group-hover/blk:opacity-100 [@media(hover:none)]:hidden'
-            )}
-          >
-            {allActions.map((action) => (
+        <div className="-mr-1.5 flex shrink-0 items-center">
+          {allActions.length > 0 || expanded ? (
+            <div
+              data-testid="block-actions"
+              data-revealed={revealed ? 'true' : undefined}
+              className={cn(
+                'flex shrink-0 items-center transition-opacity',
+                expanded || revealed
+                  ? 'opacity-100'
+                  : // On touch screens they also leave the layout so titles get the full width.
+                    'opacity-0 group-focus-within/blk:opacity-100 group-hover/blk:opacity-100 [@media(hover:none)]:hidden'
+              )}
+            >
+              {allActions.map((action) => (
+                <ActionButton
+                  key={action.id}
+                  label={action.label}
+                  onClick={action.onClick}
+                  pressed={action.pressed}
+                />
+              ))}
+              {expanded && onClose ? (
+                <button
+                  type="button"
+                  onClick={onClose}
+                  aria-label="Close"
+                  className="ml-1 flex size-6 items-center justify-center text-muted transition-colors hover:bg-hover hover:text-ink"
+                >
+                  <X className="size-3.5" />
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+          {toggle && !expanded && !error ? (
+            <div className="shrink-0" data-testid="block-toggle">
               <ActionButton
-                key={action.id}
-                label={action.label}
-                onClick={action.onClick}
-                pressed={action.pressed}
+                label={toggle.label}
+                onClick={toggle.onClick}
+                pressed={toggle.pressed}
               />
-            ))}
-            {expanded && onClose ? (
-              <button
-                type="button"
-                onClick={onClose}
-                aria-label="Close"
-                className="ml-1 flex size-6 items-center justify-center text-muted transition-colors hover:bg-hover hover:text-ink"
-              >
-                <X className="size-3.5" />
-              </button>
-            ) : null}
-          </div>
-        ) : null}
+            </div>
+          ) : null}
+        </div>
       </header>
 
       {error ? null : streaming && empty ? (
