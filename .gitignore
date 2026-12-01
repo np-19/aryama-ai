@@ -26,6 +26,8 @@ backend/media/generated/*
 !backend/media/generated/.gitkeep
 backend/media/plots/*
 !backend/media/plots/.gitkeep
+backend/media/artifacts/
+backend/evals/render_eval/results/
 .playwright-mcp/
 *.log
 
