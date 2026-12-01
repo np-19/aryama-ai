@@ -34,7 +34,7 @@ const benchPrism = {
     color: 'var(--code-ink)',
     background: 'none',
     fontFamily: 'var(--font-mono)',
-    fontSize: '12.5px',
+    fontSize: 'calc(12.5px * var(--fs))',
     lineHeight: '1.7'
   },
   'pre[class*="language-"]': {
@@ -81,7 +81,6 @@ export const CodeBlock = ({ language, children }) => {
     try {
       await navigator.clipboard.writeText(children);
       setCopied(true);
-      toast.success('Code copied.');
       window.setTimeout(() => setCopied(false), 1600);
     } catch {
       toast.error('Could not copy code.');
@@ -111,7 +110,7 @@ export const CodeBlock = ({ language, children }) => {
             margin: 0,
             padding: '12px 14px',
             background: 'transparent',
-            fontSize: '12.5px',
+            fontSize: 'calc(12.5px * var(--fs))',
             lineHeight: '1.7'
           }}
           codeTagProps={{ style: { fontFamily: 'var(--font-mono)' } }}

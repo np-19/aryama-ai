@@ -1,0 +1,110 @@
+"""
+Context compaction for long chats.
+
+Nothing changes until a chat's history reaches its budget (see HISTORY_SHARE in
+agent.py). Until then every turn sends the same system prompt and history plus
+one new message, so providers serve the earlier part from their prompt cache.
+
+At the limit, the older messages (and any earlier summary) are folded into one
+summary by the chat's own model. The newest messages stay verbatim. The summary
+is stored on the session and goes into the system prompt, so the prompt stays
+stable again until the next compaction.
+"""
+
+from typing import Any, Dict, List, Optional, Tuple
+
+from app.presentation.compact import compact_blocks, estimate_tokens
+from app.providers import LLMChunkType, LLMMessage, Role
+
+# Share of the history budget kept verbatim after compacting (whole turns).
+KEEP_RECENT_SHARE = 0.25
+
+# Longest summary the model is asked for, and a hard cap in characters.
+SUMMARY_WORDS = 800
+SUMMARY_MAX_CHARS = 8000
+
+SUMMARY_SYSTEM = f"""You compress the earlier part of a chat so it can continue without the full transcript.
+Write a summary of at most {SUMMARY_WORDS} words that keeps:
+- what the user is trying to do, and their requests in order
+- decisions made, with the reason when one was given
+- facts, numbers, names, versions, file and code identifiers the user gave or the assistant produced
+- the user's answers to questions, including picks from choices and forms
+- what the assistant delivered (one line each) and anything it promised to do
+- open questions and next steps
+Use short headed bullet lists. Keep the user's own wording for requirements. Only include what is in the transcript. If a previous summary is given, merge it in; don't summarize it separately. Reply with the summary only."""
+
+
+def split_for_compaction(
+    history: List[Dict[str, Any]], keep_recent_tokens: int
+) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """
+    Split into (older, recent). ``recent`` is the longest tail of whole turns
+    (starting on a user message) that fits ``keep_recent_tokens``; at least the
+    last turn is kept when one exists. ``older`` is everything before it.
+    """
+    start = len(history)
+    used = 0
+    for i in range(len(history) - 1, -1, -1):
+        used += estimate_tokens(history[i])
+        if used > keep_recent_tokens and start < len(history):
+            break
+        if history[i].get("role") == "user":
+            start = i
+    return history[:start], history[start:]
+
+
+def render_transcript(previous_summary: str, older: List[Dict[str, Any]]) -> str:
+    parts: List[str] = []
+    if previous_summary.strip():
+        parts.append(f"<PreviousSummary>\n{previous_summary.strip()}\n</PreviousSummary>")
+    lines = []
+    for msg in older:
+        who = "USER" if msg.get("role") == "user" else "ASSISTANT"
+        text = msg.get("content") if isinstance(msg.get("content"), str) else ""
+        # Rich blocks become one-line summaries; the transcript only needs their gist.
+        lines.append(f"{who}: {compact_blocks(text).strip()}")
+    parts.append("<Transcript>\n" + "\n\n".join(lines) + "\n</Transcript>")
+    return "\n\n".join(parts)
+
+
+async def summarize(
+    provider: Any, previous_summary: str, older: List[Dict[str, Any]]
+) -> Tuple[Optional[str], Dict[str, int]]:
+    """
+    One model call, no tools. Returns (summary or None on failure, usage).
+    """
+    usage = {"input_tokens": 0, "output_tokens": 0, "cached_tokens": 0, "calls": 0}
+    text_parts: List[str] = []
+    try:
+        async for chunk in provider.stream_chat(
+            messages=[LLMMessage(role=Role.USER, content=render_transcript(previous_summary, older))],
+            system_instruction=SUMMARY_SYSTEM,
+            tools=None,
+            temperature=0.1,
+        ):
+            if chunk.type == LLMChunkType.TOKEN and chunk.text:
+                text_parts.append(chunk.text)
+            elif chunk.type == LLMChunkType.USAGE and chunk.usage:
+                usage["input_tokens"] += int(chunk.usage.get("input_tokens") or 0)
+                usage["output_tokens"] += int(chunk.usage.get("output_tokens") or 0)
+                usage["cached_tokens"] += int(chunk.usage.get("cached_tokens") or 0)
+                usage["calls"] += 1
+            elif chunk.type == LLMChunkType.ERROR:
+                return None, usage
+    except Exception:
+        return None, usage
+    summary = "".join(text_parts).strip()
+    if not summary:
+        return None, usage
+    return summary[:SUMMARY_MAX_CHARS], usage
+
+
+def summary_block(summary: str) -> str:
+    if not summary.strip():
+        return ""
+    return (
+        "\n<EarlierInThisChat>\n"
+        "Summary of this chat's older messages, which are not shown below:\n"
+        f"{summary.strip()}\n"
+        "</EarlierInThisChat>\n"
+    )

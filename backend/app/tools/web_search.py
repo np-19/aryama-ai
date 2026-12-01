@@ -8,11 +8,11 @@ from app.core.config import settings
 from app.orchestrator.registry import tool_registry
 
 class WebSearchInput(BaseModel):
-    query: str = Field(description="Search terms to look up on the web.")
-    num_results: int = Field(default=5, ge=1, le=8, description="Number of search results to retrieve.")
+    query: str = Field(description="Search terms.")
+    num_results: int = Field(default=5, ge=1, le=8, description="Results to return.")
 
 class PageFetchInput(BaseModel):
-    url: str = Field(description="The full HTTP/HTTPS URL of the web page to read.")
+    url: str = Field(description="Full http(s) URL.")
 
 def _search_serper(query: str, num_results: int) -> List[Dict[str, str]]:
     """Serper.dev: Google Search API returning knowledge graph, answer box, and organic results."""
@@ -207,7 +207,7 @@ def _search_ddg_fallback(query: str, num_results: int) -> List[Dict[str, str]]:
 
 @tool_registry.register(
     name="search_web",
-    description="Searches the live internet for current events, technical documentation, and facts.",
+    description="Search the web for current events, docs and facts.",
     parameters_model=WebSearchInput,
     is_safe=True,
     timeout_seconds=10.0
@@ -239,7 +239,7 @@ def search_web(query: str, num_results: int = 5) -> List[Dict[str, str]]:
 
 @tool_registry.register(
     name="fetch_web_page",
-    description="Downloads and extracts the main text content from a specific web URL, stripping boilerplate.",
+    description="Read the main text of a web page.",
     parameters_model=PageFetchInput,
     is_safe=True,
     timeout_seconds=10.0

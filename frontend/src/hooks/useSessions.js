@@ -72,3 +72,19 @@ export const useDeleteSession = () => {
     }
   });
 };
+
+/** Turns a temporary chat into a saved one (history + memory learning). */
+export const useSaveTemporaryChat = () => {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (sessionId) =>
+      apiRequest(`/api/chat/sessions/${sessionId}/save`, { method: 'POST' }),
+    onSuccess: (_data, sessionId) => {
+      queryClient.invalidateQueries({ queryKey: ['sessions'] });
+      queryClient.invalidateQueries({ queryKey: ['spaces'] });
+      queryClient.invalidateQueries({ queryKey: ['space'] });
+      queryClient.invalidateQueries({ queryKey: ['session', sessionId] });
+    }
+  });
+};

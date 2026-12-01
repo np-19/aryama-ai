@@ -66,9 +66,7 @@ export const useDeleteMemory = () => {
       apiRequest(`/api/memory/${memoryId}`, { method: 'DELETE' }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['memories'] });
-      toast.success('Memory erased. Its original chat is unchanged.');
-    },
-    onError: (error) => toast.error(error.message || 'Could not remove memory.')
+    }
   });
 };
 

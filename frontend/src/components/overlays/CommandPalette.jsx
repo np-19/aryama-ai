@@ -1,18 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import {
-  Brain,
-  Cpu,
+  Bookmark,
+  Layers,
   LogIn,
-  LogOut,
   MessageSquare,
+  Monitor,
   Moon,
   PanelLeft,
   PanelRight,
   Plus,
   Search,
   Settings as SettingsIcon,
-  Terminal,
+  Sun,
   User as UserIcon
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -25,6 +25,8 @@ import { useSessions, useSearchSessions } from '../../hooks/useSessions';
 import { useModels } from '../../hooks/useModels';
 import { formatRelative, getSessionGroup } from '../../lib/format';
 import { cn } from '../../lib/cn';
+import { shortcut } from '../../lib/keys';
+import { usePendingDeletes } from '../../lib/deleteWithUndo';
 
 export const CommandPalette = () => {
   const navigate = useNavigate();
@@ -35,7 +37,8 @@ export const CommandPalette = () => {
   const toggleSidebar = useUIStore((state) => state.toggleSidebar);
   const toggleInspector = useUIStore((state) => state.toggleInspector);
   const openSettings = useUIStore((state) => state.openSettings);
-  const toggleTheme = useUIStore((state) => state.toggleTheme);
+  const setThemeMode = useUIStore((state) => state.setThemeMode);
+  const pendingDeletes = usePendingDeletes((state) => state.ids);
   const requestComposerFocus = useUIStore((state) => state.requestComposerFocus);
 
   const authenticated = useAuthStore(
@@ -80,9 +83,9 @@ export const CommandPalette = () => {
     const items = [
       {
         id: 'new-session',
-        label: 'New session',
-        detail: 'Start a fresh workspace',
-        hint: '⌘⇧O',
+        label: 'New chat',
+        hint: shortcut('mod', 'shift', 'O'),
+        detail: 'Start a fresh chat',
         icon: Plus,
         keywords: 'new create start chat session workspace',
         run: closeThen(() => {
@@ -98,8 +101,8 @@ export const CommandPalette = () => {
       {
         id: 'toggle-sidebar',
         label: 'Toggle sidebar',
-        detail: 'Show or hide session history',
-        hint: '⌘B',
+        hint: shortcut('mod', 'B'),
+        detail: 'Show or hide your chats',
         icon: PanelLeft,
         keywords: 'sidebar panel layout navigation sessions',
         run: closeThen(toggleSidebar)
@@ -107,20 +110,24 @@ export const CommandPalette = () => {
       {
         id: 'toggle-inspector',
         label: 'Toggle inspector',
+        hint: shortcut('mod', 'J'),
         detail: 'Live tools, artifacts, and sources',
-        hint: '⌘J',
         icon: PanelRight,
         keywords: 'inspector tools activity artifacts sources trace audit',
         run: closeThen(() => toggleInspector())
       },
-      {
-        id: 'toggle-theme',
-        label: 'Toggle appearance',
-        detail: 'Switch between light and dark',
-        icon: Moon,
-        keywords: 'theme appearance dark light system mode',
-        run: closeThen(toggleTheme)
-      }
+      ...[
+        { mode: 'light', label: 'Light', icon: Sun },
+        { mode: 'dark', label: 'Dark', icon: Moon },
+        { mode: 'system', label: 'System', icon: Monitor }
+      ].map((theme) => ({
+        id: `theme-${theme.mode}`,
+        label: `Theme: ${theme.label}`,
+        detail: theme.mode === 'system' ? 'Follow your device' : `Use the ${theme.mode} theme`,
+        icon: theme.icon,
+        keywords: `theme appearance mode ${theme.mode}`,
+        run: closeThen(() => setThemeMode(theme.mode))
+      }))
     ];
 
     if (authenticated) {
@@ -128,8 +135,8 @@ export const CommandPalette = () => {
         {
           id: 'settings',
           label: 'Settings',
-          detail: 'Workspace preferences and model defaults',
-          hint: '⌘,',
+          hint: shortcut('mod', ','),
+          detail: 'Appearance, usage, account and memory',
           icon: SettingsIcon,
           keywords: 'settings preferences general config options appearance model',
           run: closeThen(() => openSettings('general'))
@@ -137,15 +144,15 @@ export const CommandPalette = () => {
         {
           id: 'manage-memory',
           label: 'Manage memory',
-          detail: 'View and edit durable user facts',
-          icon: Brain,
+          detail: 'View and edit what Aryama remembers',
+          icon: Bookmark,
           keywords: 'memory facts remember personalization vault preferences durable',
           run: closeThen(() => openSettings('memory'))
         },
         {
           id: 'account-settings',
-          label: 'Account & Sign out',
-          detail: 'Profile information and session logout',
+          label: 'Account and sign out',
+          detail: 'Your profile, and signing out',
           icon: UserIcon,
           keywords: 'account profile email sign out logout user exit',
           run: closeThen(() => openSettings('account'))
@@ -155,7 +162,7 @@ export const CommandPalette = () => {
       items.push({
         id: 'sign-in',
         label: 'Sign in',
-        detail: 'Save sessions, files, and memory',
+        detail: 'Save chats, files and memory',
         icon: LogIn,
         keywords: 'sign in login account auth',
         run: closeThen(() => navigate('/login', { state: { from } }))
@@ -166,13 +173,13 @@ export const CommandPalette = () => {
       const isCurrent = m.id === selectedModel;
       items.push({
         id: `model-${m.id}`,
-        label: `Switch model: ${m.name}`,
-        detail: isCurrent ? 'Currently active' : m.provider || 'Model',
-        icon: Cpu,
+        label: `Use model: ${m.name}`,
+        detail: isCurrent ? 'In use' : m.provider || 'Model',
+        icon: Layers,
         keywords: `model switch ${m.name} ${m.id} ${m.provider || ''}`,
         run: closeThen(() => {
           setSelectedModel(m.id);
-          toast.success(`Switched model to ${m.name}`);
+          toast.success(`Now using ${m.name}.`);
         })
       });
     });
@@ -189,10 +196,10 @@ export const CommandPalette = () => {
     selectedModel,
     setCommandOpen,
     setSelectedModel,
+    setThemeMode,
     setUnsavedChatModalOpen,
     toggleInspector,
-    toggleSidebar,
-    toggleTheme
+    toggleSidebar
   ]);
 
   const normalizedQuery = query.trim().toLowerCase();
@@ -240,7 +247,7 @@ export const CommandPalette = () => {
           : 'Title';
         return {
           id: `search-session-${res.session_id}`,
-          label: res.title || 'Untitled session',
+          label: res.title || 'Untitled chat',
           detail: res.snippet || '',
           time: formatConversationTime(res.updated_at),
           badge,
@@ -253,7 +260,7 @@ export const CommandPalette = () => {
       });
     }
 
-    const sessions = sessionsQuery.data || [];
+    const sessions = (sessionsQuery.data || []).filter((s) => !pendingDeletes.has(s.id));
     const matching = normalizedQuery
       ? sessions.filter((session) =>
           `${session.title || ''} ${session.id}`
@@ -263,7 +270,7 @@ export const CommandPalette = () => {
       : sessions;
     return matching.slice(0, 8).map((session) => ({
       id: `session-${session.id}`,
-      label: session.title || 'Untitled session',
+      label: session.title || 'Untitled chat',
       detail: '',
       time: formatConversationTime(session.updated_at || session.created_at),
       badge: null,
@@ -277,6 +284,7 @@ export const CommandPalette = () => {
     hasDeepSearchResults,
     searchSessionsQuery.data,
     sessionsQuery.data,
+    pendingDeletes,
     normalizedQuery,
     navigate,
     setCommandOpen
@@ -335,10 +343,10 @@ export const CommandPalette = () => {
   };
 
   const sessionGroupLabel = hasDeepSearchResults
-    ? 'Matching Conversations'
+    ? 'Matching chats'
     : normalizedQuery
-    ? 'Sessions'
-    : 'Recent Sessions';
+    ? 'Chats'
+    : 'Recent chats';
 
   const groups = [];
   if (visibleActions.length > 0) {
@@ -382,8 +390,8 @@ export const CommandPalette = () => {
           aria-activedescendant={
             items.length > 0 ? `command-item-${activeIndex}` : undefined
           }
-          aria-label="Search sessions or commands"
-          placeholder="Search sessions or run a command…"
+          aria-label="Search chats or commands"
+          placeholder="Search chats or run a command…"
           autoComplete="off"
           spellCheck={false}
           className="h-6 min-w-0 flex-1 bg-transparent text-body text-ink outline-none placeholder:text-note"
@@ -401,13 +409,13 @@ export const CommandPalette = () => {
         ref={listRef}
         id="command-list"
         role="listbox"
-        aria-label="Commands and sessions"
+        aria-label="Commands and chats"
         className="max-h-[52vh] min-h-[80px] overflow-y-auto"
       >
         {items.length === 0 ? (
           isDeepSearching ? (
             <div className="flex flex-col items-center px-4 py-10 text-center">
-              <span className="size-2 animate-pulse rounded-full bg-ink" />
+              <span className="size-2 animate-pulse bg-ink" />
               <p className="mt-3 font-mono text-caption uppercase tracking-[0.12em] text-muted">
                 Searching history…
               </p>
@@ -449,7 +457,7 @@ export const CommandPalette = () => {
                     className={cn(
                       'flex w-full items-center gap-2.5 border-b border-line px-3 py-2.5 text-left transition-colors last:border-b-0',
                       isActive
-                        ? 'bg-inverse text-inverse-ink'
+                        ? 'bg-accent text-accent-ink'
                         : 'text-ink hover:bg-hover'
                     )}
                   >
@@ -457,7 +465,7 @@ export const CommandPalette = () => {
                       className={cn(
                         'flex size-6 shrink-0 items-center justify-center border',
                         isActive
-                          ? 'border-inverse-ink/30'
+                          ? 'border-accent-ink/40'
                           : 'border-line bg-raised'
                       )}
                     >
@@ -474,7 +482,7 @@ export const CommandPalette = () => {
                               className={cn(
                                 'shrink-0 rounded-bench px-1.5 py-0.2 text-caption font-mono uppercase tracking-wider border',
                                 isActive
-                                  ? 'border-inverse-ink/40 text-inverse-ink font-semibold'
+                                  ? 'border-accent-ink/50 text-accent-ink font-semibold'
                                   : 'border-line bg-raised text-note'
                               )}
                             >
@@ -486,7 +494,7 @@ export const CommandPalette = () => {
                           <span
                             className={cn(
                               'shrink-0 text-caption font-mono',
-                              isActive ? 'text-inverse-ink/70' : 'text-note'
+                              isActive ? 'text-accent-ink' : 'text-note'
                             )}
                           >
                             {item.time}
@@ -497,7 +505,7 @@ export const CommandPalette = () => {
                         <span
                           className={cn(
                             'mt-0.5 block truncate text-small',
-                            isActive ? 'text-inverse-ink/60' : 'text-muted'
+                            isActive ? 'text-accent-ink' : 'text-muted'
                           )}
                         >
                           {item.detail}
@@ -505,13 +513,7 @@ export const CommandPalette = () => {
                       )}
                     </span>
                     {item.hint && (
-                      <Kbd
-                        className={cn(
-                          'shrink-0',
-                          isActive &&
-                            'border-inverse-ink/30 bg-transparent text-inverse-ink/70'
-                        )}
-                      >
+                      <Kbd tone={isActive ? 'accent' : 'default'} className="shrink-0">
                         {item.hint}
                       </Kbd>
                     )}
@@ -528,7 +530,7 @@ export const CommandPalette = () => {
             <div className="flex items-center gap-2 px-3 py-3">
               <span className="size-1.5 animate-pulse bg-ink" />
               <span className="meta text-caption uppercase tracking-[0.12em]">
-                Loading sessions
+                Loading chats
               </span>
             </div>
           )}

@@ -17,7 +17,7 @@ const SPECS = [
   {
     id: '03',
     title: 'Memory',
-    detail: 'Preferences persist from one session to the next.'
+    detail: 'Preferences carry over from one chat to the next.'
   },
   {
     id: '04',
@@ -130,8 +130,8 @@ export const AuthField = ({
       ref={inputRef}
       aria-invalid={Boolean(error)}
       className={cn(
-        'h-10 w-full border bg-panel px-3 text-body text-ink outline-none transition-colors placeholder:text-note',
-        error ? 'border-dashed border-ink' : 'border-line focus:border-ink',
+        'h-10 w-full rounded-bench border bg-raised px-3 text-body text-ink outline-none transition-colors placeholder:text-note',
+        error ? 'border-dashed border-ink' : 'border-line hover:border-line-strong focus:border-accent',
         className
       )}
       {...props}

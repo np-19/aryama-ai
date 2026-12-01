@@ -10,10 +10,16 @@ export const TOOL_META = {
   search_knowledge_base: { label: 'Knowledge base', short: 'RAG' },
   remember_fact: { label: 'Remember fact', short: 'MEM' },
   forget_fact: { label: 'Forget fact', short: 'MEM' },
-  search_past_conversations: { label: 'Past conversations', short: 'HIST' }
+  search_past_conversations: { label: 'Past conversations', short: 'HIST' },
+  compact_context: { label: 'Compacted conversation', running: 'Compacting conversation', short: 'CTX' }
 };
 
-export const toolLabel = (name) => TOOL_META[name]?.label || name || 'Tool';
+// `running` gives the label while the call is in progress, when it reads differently.
+export const toolLabel = (name, status) =>
+  (status === 'running' && TOOL_META[name]?.running) || TOOL_META[name]?.label || name || 'Tool';
+/** Status line while a tool runs, e.g. "Web search running" or "Compacting conversation". */
+export const toolRunningText = (name) =>
+  TOOL_META[name]?.running || `${toolLabel(name)} running`;
 export const toolShort = (name) => TOOL_META[name]?.short || 'TOOL';
 
 export const UTILITY_TOOLS = new Set(['clock', 'calculator']);
@@ -21,27 +27,23 @@ export const isUtilityTool = (name) => UTILITY_TOOLS.has(name);
 
 export const PROMPT_STARTERS = [
   {
-    id: '01',
     title: 'Convert 120 km/h to mph',
     detail: 'Exact math and unit conversion',
     prompt: 'Convert 120 km/h to mph and show the exact steps.'
   },
   {
-    id: '02',
     title: 'Run a Python analysis',
-    detail: 'Sandboxed execution and plots',
+    detail: 'Sandboxed code with a plot',
     prompt: 'Write and run Python that plots a sine wave, then explain the result.'
   },
   {
-    id: '03',
-    title: 'Read a document',
-    detail: 'Page-level citations from your library',
-    prompt: 'Summarize the key points from my uploaded document with page citations.'
+    title: 'Search the web',
+    detail: 'Current results, with sources',
+    prompt: 'What are the most important tech news stories this week? Cite your sources.'
   },
   {
-    id: '04',
     title: 'Remember a preference',
-    detail: 'Persistent memory across sessions',
+    detail: 'Saved to memory for future chats',
     prompt: 'Remember that I prefer concise answers with code examples.'
   }
 ];

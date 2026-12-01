@@ -137,15 +137,13 @@ describe('StepsBlock', () => {
     expect(container.innerHTML).toBe('');
   });
 
-  it('shows the tool events as its source, labelled as app-built', async () => {
-    const user = userEvent.setup();
+  it('shows only the STEPS toggle: no SOURCE, COPY or EXPAND', () => {
     render(<StepsBlock tools={realTools()} />);
-    await user.click(screen.getByRole('button', { name: 'Source' }));
-    const src = screen.getByTestId('block-source');
-    expect(src).toHaveTextContent('Built by the app');
-    expect(src.textContent).toContain('"event": "tool_result"');
-    expect(src.textContent).toContain('"tool": "search_web"');
-    expect(screen.queryByRole('button', { name: 'Copy' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Steps' })).toBeInTheDocument();
+    for (const name of ['Source', 'Copy', 'Expand']) {
+      expect(screen.queryByRole('button', { name })).toBeNull();
+    }
+    expect(screen.queryByTestId('block-actions')).toBeNull();
   });
 });
 
@@ -173,16 +171,6 @@ describe('SourcesBlock', () => {
     expect(screen.getByRole('button', { name: 'Show less' })).toBeInTheDocument();
   });
 
-  it('source view holds only the web tool events', async () => {
-    const user = userEvent.setup();
-    render(<SourcesBlock tools={[clock, ...realTools()]} />);
-    await user.click(screen.getByRole('button', { name: 'Source' }));
-    const text = screen.getByTestId('block-source').textContent;
-    expect(text).toContain('Built by the app');
-    expect(text).toContain('"tool": "fetch_web_page"');
-    expect(text).not.toContain('"tool": "clock"');
-  });
-
   it('renders nothing without web results', () => {
     const { container } = render(<SourcesBlock tools={[clock]} />);
     expect(container.innerHTML).toBe('');
@@ -199,18 +187,31 @@ describe('MessageItem with tool blocks', () => {
     ...extra
   });
 
-  it('puts steps before the reply and sources after it', () => {
+  it('puts steps before the reply and shows no sources block', () => {
     const { container } = render(<MessageItem message={message()} />);
     const kinds = [...container.querySelectorAll('section.ledger-block')].map((s) => s.dataset.kind);
-    expect(kinds).toEqual(['steps', 'sources']);
+    expect(kinds).toEqual(['steps']);
     const html = container.innerHTML;
     expect(html.indexOf('data-kind="steps"')).toBeLessThan(html.indexOf('Here is what I found.'));
-    expect(html.indexOf('Here is what I found.')).toBeLessThan(html.indexOf('data-kind="sources"'));
   });
 
-  it('holds sources back while the reply streams', () => {
+  it('shows only steps while the reply streams', () => {
     const { container } = render(<MessageItem message={message({ isStreaming: true })} />);
     const kinds = [...container.querySelectorAll('section.ledger-block')].map((s) => s.dataset.kind);
     expect(kinds).toEqual(['steps']);
+  });
+});
+
+describe('compaction step', () => {
+  const step = (status) => ({ id: 'c1', name: 'compact_context', status, args: { messages: 42 }, duration_ms: 6200 });
+
+  it('reads "Compacting" while running and "Compacted" when done', () => {
+    const { rerender } = render(<StepsBlock tools={[step('running')]} isStreaming />);
+    expect(screen.getByText('Compacting conversation')).toBeInTheDocument();
+    expect(screen.getByText('summarizing 42 older messages')).toBeInTheDocument();
+
+    rerender(<StepsBlock tools={[step('completed')]} isStreaming />);
+    expect(screen.getByText('Compacted conversation')).toBeInTheDocument();
+    expect(screen.getByText('42 older messages summarized')).toBeInTheDocument();
   });
 });

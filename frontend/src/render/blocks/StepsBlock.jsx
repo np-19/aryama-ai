@@ -7,13 +7,12 @@ import {
   formatStepDuration,
   stepDetail,
   stepsTitle,
-  toolEventSource,
   visibleSteps
 } from '../toolBlocks';
 
 // App-built STEPS block (kind colour c5): one mono line per tool call, from the
 // message's tool events. Open while the turn is working; once done only the
-// header shows, with an always-visible STEPS/HIDE toggle. EXPAND shows every line.
+// header shows, with an always-visible STEPS/HIDE toggle and no other actions.
 
 const GLYPH = { running: '▣', failed: '✕', completed: '■' };
 
@@ -43,10 +42,10 @@ const StepLine = ({ tool, onOpen }) => {
           {GLYPH[status]}
         </span>
         <span className="sr-only">{status}: </span>
-        <span className="shrink-0">{toolLabel(tool.name)}</span>
+        <span className="shrink-0">{toolLabel(tool.name, status)}</span>
         <span className="min-w-0 flex-1 truncate text-muted">{detail}</span>
         <span
-          className={cn('ml-auto shrink-0', status === 'failed' ? 'text-warning' : 'text-faint')}
+          className={cn('ml-auto shrink-0', status === 'failed' ? 'text-warning' : 'text-note')}
         >
           {status === 'failed' ? 'failed' : status === 'running' ? '' : formatStepDuration(tool.duration_ms)}
         </span>
@@ -75,7 +74,7 @@ export const StepsBlock = ({ tools = [], isStreaming = false }) => {
       streaming={isStreaming}
       liveStatus=""
       origin="app"
-      source={toolEventSource(steps)}
+      bare
       toggle={
         isStreaming
           ? undefined
@@ -89,7 +88,7 @@ export const StepsBlock = ({ tools = [], isStreaming = false }) => {
       <ol
         data-testid="steps-list"
         data-fold={open ? undefined : 'hidden'}
-        className="m-0 list-none p-0 font-mono text-[12px] leading-[1.6]"
+        className="m-0 list-none p-0 font-mono text-block leading-[1.6]"
       >
         {steps.map((tool, index) => (
           <StepLine key={tool.id || `${tool.name}-${index}`} tool={tool} onOpen={setActiveTool} />

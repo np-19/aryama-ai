@@ -7,7 +7,7 @@ describe('render eval checker', () => {
     expect(checkReply(reply('a', 'chart', 'Text\n```chart bar\nname, v\nA, 1\nB, 2\n```\nMore')).blocks[0]).toMatchObject({ kind: 'chart', ok: true });
     const warn = checkReply(reply('b', 'chart', '```chart bar\nname, v\nA, 1,940\n```')).blocks[0];
     expect(warn.ok).toBe(false);
-    expect(warn.problems.join()).toMatch(/more cells/);
+    expect(warn.problems.join()).toMatch(/unquoted thousands/);
     expect(checkReply(reply('c', 'choices', '```choices\nquestion: q\n- A\n- B\n')).blocks[0].problems).toContain('unclosed fence');
     expect(checkReply(reply('d', 'choices', '```choices\nquestion: q\n- A\n```')).blocks[0].problems).toContain('no content');
   });

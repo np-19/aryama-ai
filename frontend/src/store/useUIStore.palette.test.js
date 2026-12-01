@@ -16,6 +16,23 @@ describe('useUIStore palettes', () => {
     expect(store.getState().appPalette).toBe('soft');
   });
 
+  it('defaults to the blue accent and default text size, and persists both', async () => {
+    let store = await loadStore();
+    expect(store.getState().accent).toBe('blue');
+    expect(store.getState().textSize).toBe('default');
+
+    store.getState().setAccent('rose');
+    store.getState().setTextSize('small');
+    store.getState().setAccent('neon'); // unknown values are ignored
+    store.getState().setTextSize('huge');
+    expect(localStorage.getItem('bench.accent')).toBe('rose');
+    expect(localStorage.getItem('bench.textSize')).toBe('small');
+
+    store = await loadStore();
+    expect(store.getState().accent).toBe('rose');
+    expect(store.getState().textSize).toBe('small');
+  });
+
   it('persists palette changes and reads them back on load', async () => {
     let store = await loadStore();
     store.getState().setBlockPalette('rich');

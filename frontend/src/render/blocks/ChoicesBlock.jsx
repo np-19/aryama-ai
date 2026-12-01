@@ -59,7 +59,7 @@ export const ChoicesBlock = ({ model, source, streaming, interaction }) => {
         <p className="mt-0 mb-2 text-body font-medium text-ink">{model.question}</p>
       ) : null}
       {options.length === 0 ? (
-        <p className="py-2 font-mono text-[12px] text-faint">No options.</p>
+        <p className="py-2 font-mono text-block text-note">No options.</p>
       ) : model.multi ? (
         <div className="grid gap-1.5" role="group" aria-label={model.question || 'Options'}>
           {options.map((o, i) => {
@@ -79,7 +79,7 @@ export const ChoicesBlock = ({ model, source, streaming, interaction }) => {
                 {isPicked ? (
                   <PickedTag />
                 ) : o.description ? (
-                  <span className="text-[13px] text-muted">{o.description}</span>
+                  <span className="text-aside text-muted">{o.description}</span>
                 ) : null}
               </label>
             );
@@ -94,7 +94,7 @@ export const ChoicesBlock = ({ model, source, streaming, interaction }) => {
               >
                 Send
               </button>
-              <span className="font-mono text-caption text-faint">
+              <span className="font-mono text-caption text-note">
                 {selected.length ? `${selected.length} selected` : 'Select one or more'}
               </span>
             </div>
@@ -117,7 +117,7 @@ export const ChoicesBlock = ({ model, source, streaming, interaction }) => {
                 {isPicked ? (
                   <PickedTag />
                 ) : o.description ? (
-                  <span className="text-[13px] text-muted">{o.description}</span>
+                  <span className="text-aside text-muted">{o.description}</span>
                 ) : null}
               </button>
             );

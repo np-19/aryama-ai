@@ -1,9 +1,18 @@
 import { cn } from '../../lib/cn';
 
-export const Kbd = ({ children, className }) => (
+// tone="accent" for a hint sitting on an accent fill (primary button, selected row).
+// Colours are chosen per tone rather than overridden through className: `cn` only
+// joins classes, so two colour utilities would both apply and the CSS order would win.
+const TONES = {
+  default: 'border-line bg-panel text-muted',
+  accent: 'border-accent-ink/50 bg-transparent text-accent-ink'
+};
+
+export const Kbd = ({ children, className, tone = 'default' }) => (
   <kbd
     className={cn(
-      'inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-bench border border-line bg-panel px-1 font-mono text-caption leading-none text-muted',
+      'inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-bench border px-1 font-mono text-caption leading-none',
+      TONES[tone] || TONES.default,
       className
     )}
   >

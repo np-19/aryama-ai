@@ -1,13 +1,5 @@
 import { useNavigate } from 'react-router';
-import {
-  Brain,
-  Check,
-  Gauge,
-  LogOut,
-  Settings as SettingsIcon,
-  User as UserIcon,
-  X
-} from 'lucide-react';
+import { LogOut, Settings as SettingsIcon, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { Modal } from '../ui/Modal';
 import { Button } from '../ui/Button';
@@ -22,19 +14,25 @@ import {
   useMemorySettings,
   useUpdateMemorySettings
 } from '../../hooks/useMemories';
-import { useModels } from '../../hooks/useModels';
 import { useAccountUsage } from '../../hooks/useUsage';
-import { useChatStore } from '../../store/useChatStore';
 import { formatModelLabel, formatTokens, initialsFor } from '../../lib/format';
-import { PALETTES } from '../../lib/palette';
+import { ACCENTS, PALETTES, TEXT_SIZES } from '../../lib/palette';
 import { cn } from '../../lib/cn';
+import { shortcut } from '../../lib/keys';
+import { handleTabKeyDown } from '../../lib/tabs';
 
 const TABS = [
-  { id: 'general', label: 'General', icon: SettingsIcon },
-  { id: 'usage', label: 'Usage', icon: Gauge },
-  { id: 'account', label: 'Account', icon: UserIcon },
-  { id: 'memory', label: 'Memory', icon: Brain }
+  { id: 'general', label: 'General' },
+  { id: 'usage', label: 'Usage' },
+  { id: 'account', label: 'Account' },
+  { id: 'memory', label: 'Memory' }
 ];
+const TAB_IDS = TABS.map((tab) => tab.id);
+const tabDomId = (id) => `settings-tab-${id}`;
+
+const SectionHeading = ({ children }) => (
+  <h3 className="text-body font-semibold tracking-[-0.01em] text-ink">{children}</h3>
+);
 
 const BlockSwatches = ({ palette }) => (
   <span data-block-palette={palette} className="flex items-center gap-1" aria-hidden="true">
@@ -49,17 +47,17 @@ const AccentSwatches = ({ palette }) => (
   <span data-app-palette={palette} className="flex items-center gap-1" aria-hidden="true">
     <span className="size-3.5 bg-accent" />
     <span className="size-3.5 border border-line bg-accent-tint" />
-    <span className="flex size-3.5 items-center justify-center font-mono text-[10px] font-medium leading-none text-accent">
+    <span className="flex size-3.5 items-center justify-center font-mono text-tiny font-medium leading-none text-accent">
       Aa
     </span>
-    <span className="flex size-3.5 items-center justify-center bg-accent font-mono text-[10px] font-medium leading-none text-accent-ink">
+    <span className="flex size-3.5 items-center justify-center bg-accent font-mono text-tiny font-medium leading-none text-accent-ink">
       A
     </span>
     <span className="size-3.5 outline-1 -outline-offset-1 outline-accent outline-dashed" />
   </span>
 );
 
-const PaletteRow = ({ id, label, value, onChange, swatches }) => (
+const PaletteRow = ({ id, label, value, onChange, swatches, options = PALETTES }) => (
   <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
     <span id={id} className="w-28 shrink-0 text-small font-medium text-ink">
       {label}
@@ -69,7 +67,7 @@ const PaletteRow = ({ id, label, value, onChange, swatches }) => (
       role="group"
       aria-labelledby={id}
     >
-      {PALETTES.map((palette) => {
+      {options.map((palette) => {
         const active = value === palette;
         return (
           <button
@@ -93,15 +91,77 @@ const PaletteRow = ({ id, label, value, onChange, swatches }) => (
   </div>
 );
 
+// One square per hue, filled with that hue in the chosen style. Mono ignores the hue,
+// so the row is disabled then (previewed in soft so the hues stay recognisable).
+const AccentHueRow = ({ style, value, onChange }) => {
+  const isMono = style === 'mono';
+  return (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+      <span id="settings-accent-hue" className="w-28 shrink-0 text-small font-medium text-ink">
+        Accent hue
+      </span>
+      <div className="flex flex-wrap items-center gap-1.5" role="group" aria-labelledby="settings-accent-hue">
+        {ACCENTS.map((hue) => {
+          const active = value === hue;
+          return (
+            <button
+              key={hue}
+              type="button"
+              aria-label={hue}
+              title={hue}
+              aria-pressed={active}
+              disabled={isMono}
+              onClick={() => onChange(hue)}
+              data-accent={hue}
+              data-app-palette={isMono ? 'soft' : style}
+              className={cn(
+                'flex size-7 items-center justify-center border p-[3px] transition-colors disabled:cursor-not-allowed disabled:opacity-40',
+                active ? 'border-ink' : 'border-line hover:border-line-strong'
+              )}
+            >
+              <span className="block size-full bg-accent" />
+            </button>
+          );
+        })}
+      </div>
+      {isMono ? (
+        <span className="font-mono text-caption text-note">Mono uses ink. Pick soft or rich for a hue.</span>
+      ) : null}
+    </div>
+  );
+};
+
+export const TextSizeSection = () => {
+  const textSize = useUIStore((state) => state.textSize);
+  const setTextSize = useUIStore((state) => state.setTextSize);
+  return (
+    <div className="border-t border-line pt-5">
+      <SectionHeading>Text</SectionHeading>
+      <p className="mt-1 text-small text-muted">Scales every font size in the app.</p>
+      <div className="mt-3">
+        <PaletteRow
+          id="settings-text-size"
+          label="Text size"
+          value={textSize}
+          onChange={setTextSize}
+          options={TEXT_SIZES}
+        />
+      </div>
+    </div>
+  );
+};
+
 export const ColoursSection = () => {
   const blockPalette = useUIStore((state) => state.blockPalette);
   const setBlockPalette = useUIStore((state) => state.setBlockPalette);
   const appPalette = useUIStore((state) => state.appPalette);
   const setAppPalette = useUIStore((state) => state.setAppPalette);
+  const accent = useUIStore((state) => state.accent);
+  const setAccent = useUIStore((state) => state.setAccent);
 
   return (
     <div className="border-t border-line pt-5">
-      <h3 className="text-body font-semibold tracking-[-0.01em] text-ink">Colours</h3>
+      <SectionHeading>Colours</SectionHeading>
       <p className="mt-1 text-small text-muted">
         Block colours tint charts, timelines and other blocks in replies. The app accent marks
         links, buttons, focus and selection. Text and surfaces stay monochrome.
@@ -121,89 +181,48 @@ export const ColoursSection = () => {
           onChange={setAppPalette}
           swatches={<AccentSwatches palette={appPalette} />}
         />
+        <AccentHueRow style={appPalette} value={accent} onChange={setAccent} />
       </div>
     </div>
   );
 };
 
 const GeneralPanel = () => {
-  const { data: models = [] } = useModels();
-  const selectedModel = useChatStore((state) => state.selectedModel);
-  const setSelectedModel = useChatStore((state) => state.setSelectedModel);
+  const closeSettings = useUIStore((state) => state.closeSettings);
+  const setShortcutsOpen = useUIStore((state) => state.setShortcutsOpen);
 
   return (
     <div className="space-y-6">
       <div>
-        <h3 className="text-body font-semibold tracking-[-0.01em] text-ink">Appearance</h3>
+        <SectionHeading>Appearance</SectionHeading>
         <p className="mt-1 text-small text-muted">
-          Choose how the workspace interface adapts to your device or preference.
+          Light, dark, or follow your device.
         </p>
         <div className="mt-3 max-w-xs">
           <ThemeSwitch />
         </div>
       </div>
 
+      <TextSizeSection />
+
       <ColoursSection />
 
       <div className="border-t border-line pt-5">
-        <h3 className="text-body font-semibold tracking-[-0.01em] text-ink">Preferred Model</h3>
+        <SectionHeading>Keyboard shortcuts</SectionHeading>
         <p className="mt-1 text-small text-muted">
-          Default model used when initiating new sessions and reasoning tasks.
+          Press {shortcut('mod', '/')} anywhere to see them all.
         </p>
-        <div className="mt-3 grid max-w-md gap-1.5">
-          {models.map((model) => {
-            const active = selectedModel === model.id;
-            return (
-              <button
-                key={model.id}
-                type="button"
-                onClick={() => setSelectedModel(model.id)}
-                className={cn(
-                  'flex items-center justify-between border px-3 py-2 text-left transition-colors',
-                  active
-                    ? 'border-ink bg-raised text-ink'
-                    : 'border-line text-muted hover:border-line-strong hover:bg-hover hover:text-ink'
-                )}
-              >
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-small font-medium text-ink">{model.name}</span>
-                    {model.supports_vision && (
-                      <span className="font-mono text-caption uppercase tracking-wider text-note border border-line px-1 py-0.5">
-                        Vision
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-small text-muted">{model.provider}</p>
-                </div>
-                {active && <Check className="size-4 text-ink" />}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      <div className="border-t border-line pt-5">
-        <h3 className="text-body font-semibold tracking-[-0.01em] text-ink">Keyboard Shortcuts</h3>
-        <p className="mt-1 text-small text-muted">Core shortcuts for fast navigation.</p>
-        <div className="mt-3 grid max-w-sm grid-cols-2 gap-2 font-mono text-small">
-          <div className="flex items-center justify-between border border-line bg-raised px-2.5 py-1.5">
-            <span className="text-muted">Command Palette</span>
-            <span className="text-ink font-semibold">⌘K</span>
-          </div>
-          <div className="flex items-center justify-between border border-line bg-raised px-2.5 py-1.5">
-            <span className="text-muted">Settings</span>
-            <span className="text-ink font-semibold">⌘,</span>
-          </div>
-          <div className="flex items-center justify-between border border-line bg-raised px-2.5 py-1.5">
-            <span className="text-muted">Toggle Sidebar</span>
-            <span className="text-ink font-semibold">⌘B</span>
-          </div>
-          <div className="flex items-center justify-between border border-line bg-raised px-2.5 py-1.5">
-            <span className="text-muted">Inspector Drawer</span>
-            <span className="text-ink font-semibold">⌘J</span>
-          </div>
-        </div>
+        <Button
+          variant="outline"
+          size="sm"
+          className="mt-3"
+          onClick={() => {
+            closeSettings();
+            setShortcutsOpen(true);
+          }}
+        >
+          Show shortcuts
+        </Button>
       </div>
     </div>
   );
@@ -213,8 +232,6 @@ const UsageSettingsPanel = () => {
   const { data: usage, isLoading } = useAccountUsage();
   const showTurnTokens = useUIStore((state) => state.showTurnTokens);
   const setShowTurnTokens = useUIStore((state) => state.setShowTurnTokens);
-  const showContextMeter = useUIStore((state) => state.showContextMeter);
-  const setShowContextMeter = useUIStore((state) => state.setShowContextMeter);
 
   const estPrefix = usage?.estimated_turns > 0 ? '~' : '';
   const byModel = usage?.by_model || [];
@@ -223,7 +240,7 @@ const UsageSettingsPanel = () => {
     <div className="space-y-6">
       <div>
         <div className="flex items-center justify-between gap-2">
-          <h3 className="text-body font-semibold tracking-[-0.01em] text-ink">Global Token Usage</h3>
+          <SectionHeading>Token usage</SectionHeading>
           {usage && (
             <span className="font-mono text-caption text-note">
               {usage.sessions_count || 0} chats · {usage.turns_count || 0} turns
@@ -231,7 +248,7 @@ const UsageSettingsPanel = () => {
           )}
         </div>
         <p className="mt-1 text-small text-muted">
-          Cumulative tokens consumed across all your saved conversations.
+          Tokens used across all your saved chats.
         </p>
 
         {isLoading ? (
@@ -279,10 +296,8 @@ const UsageSettingsPanel = () => {
 
       {byModel.length > 0 && (
         <div className="border-t border-line pt-5">
-          <h3 className="text-body font-semibold tracking-[-0.01em] text-ink">Usage by Model</h3>
-          <p className="mt-1 text-small text-muted">
-            Breakdown of token consumption per model across saved turns.
-          </p>
+          <SectionHeading>Usage by model</SectionHeading>
+          <p className="mt-1 text-small text-muted">Tokens per model across saved turns.</p>
           <div className="mt-3 divide-y divide-line border border-line bg-raised">
             {byModel.map((item) => {
               const prefix = item.estimated_turns > 0 ? '~' : '';
@@ -309,24 +324,15 @@ const UsageSettingsPanel = () => {
       )}
 
       <div className="border-t border-line pt-5">
-        <h3 className="text-body font-semibold tracking-[-0.01em] text-ink">Inline Chat Display</h3>
-        <p className="mt-1 text-small text-muted">
-          Control token and context telemetry shown directly inside the chat workspace.
-        </p>
+        <SectionHeading>Shown in chat</SectionHeading>
+        <p className="mt-1 text-small text-muted">Token counts you can see while chatting.</p>
         <div className="mt-3 max-w-md space-y-2 border border-line bg-raised p-3">
           <ToggleSwitch
             id="settings-usage-turn-tokens"
             checked={showTurnTokens}
             onChange={setShowTurnTokens}
             label="Show tokens on each turn"
-            description="Displays input, output, and total tokens below each assistant reply."
-          />
-          <ToggleSwitch
-            id="settings-usage-context-meter"
-            checked={showContextMeter}
-            onChange={setShowContextMeter}
-            label="Show live chat context"
-            description="Displays active context window usage in the top bar."
+            description="Input, output and total tokens below each reply."
           />
         </div>
       </div>
@@ -349,10 +355,8 @@ const AccountPanel = ({ onClose }) => {
   return (
     <div className="space-y-6">
       <div>
-        <h3 className="text-body font-semibold tracking-[-0.01em] text-ink">Account Profile</h3>
-        <p className="mt-1 text-small text-muted">
-          Your credentials and identity for durable memories and knowledge indexation.
-        </p>
+        <SectionHeading>Account</SectionHeading>
+        <p className="mt-1 text-small text-muted">Your chats, files and memory belong to this account.</p>
 
         <div className="mt-4 flex items-center gap-3 border border-line bg-raised p-4">
           <span className="flex size-11 shrink-0 items-center justify-center border border-line-strong bg-panel font-mono text-body font-semibold">
@@ -370,18 +374,14 @@ const AccountPanel = ({ onClose }) => {
       </div>
 
       <div className="border-t border-line pt-5">
-        <h3 className="text-body font-semibold tracking-[-0.01em] text-ink">Session Security</h3>
+        <SectionHeading>Sign out</SectionHeading>
         <p className="mt-1 text-small text-muted">
-          Signing out clears your access tokens and returns this device to guest mode.
+          Signs this device out. Your chats stay saved in your account.
         </p>
 
-        <Button
-          variant="outline"
-          className="mt-4 border-danger/40 text-danger hover:bg-danger/10 hover:border-danger"
-          onClick={handleSignOut}
-        >
-          <LogOut className="size-3.5 mr-2" />
-          Sign Out of Workspace
+        <Button variant="danger" className="mt-4" onClick={handleSignOut}>
+          <LogOut className="size-3.5" />
+          Sign out
         </Button>
       </div>
     </div>
@@ -395,31 +395,26 @@ const MemoryPanelTab = ({ active }) => {
 
   return (
     <div className="space-y-5">
-      {/* Top Header & Master Toggle */}
       <div className="space-y-3 border border-line bg-raised p-3.5">
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex items-start justify-between gap-3">
           <div>
-            <h3 className="flex items-center gap-1.5 text-body font-semibold tracking-[-0.01em] text-ink">
-              <Brain className="size-4 text-ink" />
-              Global Memory
-            </h3>
-            <p className="mt-0.5 text-small text-muted">
-              Account-wide preferences, identity, and rules shared across all chats. Project-specific memories live inside each Space.
-            </p>
-            <p className="mt-2 text-small leading-5 text-muted">
-              When enabled, background Gemini processing extracts facts and summarizes chats; saved facts and summaries are embedded through Cloudflare Workers AI. Turning this off pauses future extraction, summaries, and recall. Existing memories remain stored.
+            <SectionHeading>Global memory</SectionHeading>
+            <p className="mt-1 text-small leading-5 text-muted">
+              Facts about you and your preferences that Aryama uses in every chat. It learns them
+              from your chats, and you can add, edit or lock them below. Each Space has its own
+              memory for that project.
             </p>
           </div>
           <ToggleSwitch
             id="settings-memory-toggle"
             checked={memoryEnabled}
             onChange={(checked) => updateSettings.mutate({ memory_enabled: checked })}
-            label=""
+            ariaLabel="Use memory"
           />
         </div>
         {!memoryEnabled && (
           <div className="border-t border-line pt-2 text-small text-warning">
-            Memory recall and auto-dreaming are currently paused. Past memories remain safely preserved.
+            Memory is off. Aryama won't learn new facts or use saved ones. Saved facts are kept.
           </div>
         )}
       </div>
@@ -466,27 +461,32 @@ export const SettingsModal = () => {
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden sm:flex-row">
         {/* Left Navigation Tabs */}
         <nav
-          className="flex shrink-0 flex-row overflow-y-auto border-b border-line bg-raised sm:w-[190px] sm:flex-col sm:border-b-0 sm:border-r"
+          className="flex shrink-0 flex-row overflow-x-auto border-b border-line bg-raised sm:w-[170px] sm:flex-col sm:border-b-0 sm:border-r"
           role="tablist"
+          aria-label="Settings sections"
         >
           {TABS.map((tab) => {
-            const Icon = tab.icon;
             const active = activeTab === tab.id;
             return (
               <button
                 key={tab.id}
+                id={tabDomId(tab.id)}
                 type="button"
                 role="tab"
                 aria-selected={active}
+                aria-controls="settings-panel"
+                tabIndex={active ? 0 : -1}
                 onClick={() => setSettingsTab(tab.id)}
+                onKeyDown={(event) =>
+                  handleTabKeyDown(event, TAB_IDS, activeTab, setSettingsTab, tabDomId)
+                }
                 className={cn(
-                  'flex flex-1 items-center gap-2 px-3.5 py-2.5 text-left text-small font-medium transition-colors sm:flex-initial',
+                  'flex flex-1 items-center justify-center border-b-2 border-transparent px-3.5 py-2.5 text-small font-medium transition-colors sm:flex-initial sm:justify-start sm:border-b-0 sm:border-r-2',
                   active
-                    ? 'border-b-2 border-ink bg-panel text-ink sm:border-b-0 sm:border-r-2 sm:border-ink'
+                    ? 'border-accent bg-accent-tint text-ink'
                     : 'text-muted hover:bg-hover hover:text-ink'
                 )}
               >
-                <Icon className="size-3.5 shrink-0" />
                 <span className="truncate">{tab.label}</span>
               </button>
             );
@@ -494,7 +494,12 @@ export const SettingsModal = () => {
         </nav>
 
         {/* Tab Content Panel */}
-        <div className="min-h-0 flex-1 overflow-y-auto p-5">
+        <div
+          id="settings-panel"
+          role="tabpanel"
+          aria-labelledby={tabDomId(activeTab)}
+          className="min-h-0 flex-1 overflow-y-auto p-5"
+        >
           {activeTab === 'general' && <GeneralPanel />}
           {activeTab === 'usage' && <UsageSettingsPanel />}
           {activeTab === 'account' && <AccountPanel onClose={closeSettings} />}
@@ -503,8 +508,8 @@ export const SettingsModal = () => {
       </div>
 
       <footer className="flex h-10 shrink-0 items-center justify-between border-t border-line bg-raised px-4 font-mono text-caption uppercase tracking-[0.14em] text-note">
-        <span>Aryama / Preferences</span>
-        <span>ESC to close</span>
+        <span>Settings save automatically</span>
+        <span>Esc to close</span>
       </footer>
     </Modal>
   );

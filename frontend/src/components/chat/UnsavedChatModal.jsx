@@ -78,19 +78,19 @@ export const UnsavedChatModal = () => {
 
       <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
         <Button
-          variant="secondary"
+          variant="danger"
           onClick={handleClear}
-          className="w-full sm:w-auto text-small font-medium"
+          className="w-full sm:w-auto"
         >
-          <Trash2 className="mr-1.5 h-3.5 w-3.5 text-muted" />
-          {isHome ? 'Discard & return home' : 'Clear chat'}
+          <Trash2 className="size-3.5" />
+          {isHome ? 'Discard and go home' : 'Discard chat'}
         </Button>
         <Button
           variant="primary"
           onClick={handleSignIn}
-          className="w-full sm:w-auto text-small font-medium"
+          className="w-full sm:w-auto"
         >
-          <LogIn className="mr-1.5 h-3.5 w-3.5" />
+          <LogIn className="size-3.5" />
           Sign in to save
         </Button>
       </div>

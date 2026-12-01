@@ -1,14 +1,13 @@
-import { ArrowLeft, Terminal } from 'lucide-react';
+import { ArrowLeft } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { useUIStore } from '../../store/useUIStore';
 import { useChatStore } from '../../store/useChatStore';
 import { useSessionDetail } from '../../hooks/useSessions';
 import { useActiveSession } from '../../hooks/useActiveSession';
 import { useInspectorTimeline } from '../../hooks/useInspectorTimeline';
-import { cn } from '../../lib/cn';
 import { formatDuration } from '../../lib/format';
 import { isUtilityTool, toolLabel, toolShort } from '../../lib/constants';
-import { CopyTextBlock, StatusBadge, TurnTimeline } from './TurnTimeline';
+import { CopyTextBlock, StatusBadge, StatusDot, TimelineRow, TurnTimeline } from './TurnTimeline';
 
 export const ActivityPanel = () => {
   const { sessionId, enabled } = useActiveSession();
@@ -77,13 +76,6 @@ export const ActivityPanel = () => {
         <CopyTextBlock label="Input arguments" value={activeTool.args} isJson />
         <CopyTextBlock label="Observation" value={activeTool.result} isJson />
 
-        <div className="border border-line bg-raised p-3">
-          <p className="label">Audit</p>
-          <p className="mt-1.5 text-small leading-5 text-muted">
-            This execution is recorded in the server-side audit ledger with its
-            arguments, result, latency, and integrity hash.
-          </p>
-        </div>
       </div>
     );
   }
@@ -111,82 +103,31 @@ export const ActivityPanel = () => {
     <TurnTimeline
       turns={turns}
       getItems={(turn) => turn.tools}
-      icon={Terminal}
       unitSingular="tool"
       unitPlural="tools"
-      latestCountSuffix="executed"
       emptyTurnMessage="No tools executed for this turn"
-      renderTurnMeta={(_, tools) =>
-        tools.length > 0 ? (
-          <span>
-            {formatDuration(tools.reduce((acc, t) => acc + (t.duration_ms || 0), 0))}
-          </span>
-        ) : null
-      }
-      renderItem={(tool, idx, { compact }) => (
-        <div
+      renderItem={(tool, idx) => (
+        <TimelineRow
           key={tool.id || `${tool.name}-${idx}`}
-          className={cn(
-            'group flex items-center justify-between gap-3 transition-colors hover:bg-hover',
-            compact ? 'px-3 py-2' : 'px-3 py-2.5'
-          )}
+          onClick={() => setActiveTool(tool)}
+          title={`Inspect ${tool.name}`}
         >
-          <div className={cn('flex min-w-0 flex-1 items-center', compact ? 'gap-2' : 'gap-2.5')}>
-            <StatusBadge status={tool.status} />
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span
-                  className={cn(
-                    'truncate font-mono font-medium text-ink',
-                    compact ? 'text-small' : 'text-small'
-                  )}
-                >
-                  {tool.name}
-                </span>
-                {tool.engine && (
-                  <span
-                    className={cn(
-                      'border border-line bg-raised px-1 font-mono uppercase tracking-[0.08em] text-muted',
-                      compact ? 'text-caption' : 'text-caption'
-                    )}
-                  >
-                    {tool.engine}
-                  </span>
-                )}
-                {isUtilityTool(tool.name) && (
-                  <span
-                    className={cn(
-                      'border border-line px-1 font-mono uppercase tracking-[0.08em] text-note',
-                      compact ? 'text-caption' : 'text-caption'
-                    )}
-                  >
-                    Utility
-                  </span>
-                )}
-              </div>
-              {tool.duration_ms && (
-                <span
-                  className={cn(
-                    'meta block truncate font-mono text-note',
-                    compact ? 'text-caption' : 'text-caption'
-                  )}
-                >
-                  {formatDuration(tool.duration_ms)}
-                </span>
-              )}
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => setActiveTool(tool)}
-            className={cn(
-              'shrink-0 border border-line py-0.5 font-mono text-caption uppercase tracking-[0.08em] text-muted transition-colors hover:border-ink hover:text-ink',
-              compact ? 'px-1.5' : 'px-2'
-            )}
-          >
-            Inspect
-          </button>
-        </div>
+          <StatusDot status={tool.status} />
+          <span className="truncate font-mono text-small font-medium text-ink">{tool.name}</span>
+          {tool.engine && (
+            <span className="shrink-0 border border-line px-1 font-mono text-caption uppercase leading-4 tracking-[0.08em] text-muted">
+              {tool.engine}
+            </span>
+          )}
+          {isUtilityTool(tool.name) && (
+            <span className="shrink-0 border border-line px-1 font-mono text-caption uppercase leading-4 tracking-[0.08em] text-note">
+              Utility
+            </span>
+          )}
+          <span className="ml-auto shrink-0 pl-1 font-mono text-caption text-note">
+            {tool.duration_ms ? formatDuration(tool.duration_ms) : ''}
+          </span>
+        </TimelineRow>
       )}
     />
   );

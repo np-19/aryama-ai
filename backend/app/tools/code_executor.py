@@ -12,7 +12,7 @@ from app.core.config import settings
 from app.orchestrator.registry import tool_registry
 
 class CodeExecutionInput(BaseModel):
-    code: str = Field(description="Executable Python code script. Can use pandas, numpy, and matplotlib.pyplot.")
+    code: str = Field(description="Python script.")
 
 VALID_IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".svg", ".webp", ".gif"}
 
@@ -41,7 +41,7 @@ def _validate_image_file(filepath: str, ext: str) -> bool:
 
 @tool_registry.register(
     name="execute_python_code",
-    description="Executes a Python script in a sandboxed subprocess with pandas, numpy, and matplotlib. Automatically captures stdout, stderr, and Matplotlib/PIL plots.",
+    description="Run Python in a sandbox with pandas, numpy and matplotlib. Returns stdout, stderr and saved plots. No network or shell.",
     parameters_model=CodeExecutionInput,
     is_safe=False,
     timeout_seconds=15.0

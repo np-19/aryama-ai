@@ -68,6 +68,10 @@ class Session(Base):
     # Memory v2 Session Fields
     is_temporary = Column(Boolean, default=False, nullable=False)
     last_summarized_turn_seq = Column(Integer, default=0, nullable=False)
+    # Context compaction: the model-facing summary of this chat's older messages, and the
+    # created_at of the last message it covers. Only messages after it are sent verbatim.
+    context_summary = Column(Text, default="", nullable=False)
+    context_summary_until = Column(DateTime(timezone=True), nullable=True)
 
     user = relationship("User", back_populates="sessions")
     space = relationship("Space", back_populates="sessions")

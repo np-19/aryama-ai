@@ -196,7 +196,7 @@ export function App() {
             borderRadius: '2px',
             boxShadow: 'none',
             fontFamily: 'var(--font-sans)',
-            fontSize: '12.5px'
+            fontSize: 'calc(12.5px * var(--fs))'
           },
           classNames: {
             description: 'text-muted',

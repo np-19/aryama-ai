@@ -1,6 +1,7 @@
 import time
 import json
 import asyncio
+import anyio
 import uuid
 import inspect
 import logging
@@ -19,7 +20,17 @@ from app.orchestrator.loop_limiter import LoopLimiter, LoopBudgetExceededExcepti
 from app.orchestrator.timeout_guard import TimeoutSentinel
 from app.orchestrator.audit import AuditLogger
 from app.presentation.guide import MODEL_BLOCK_KINDS, RENDER_GUIDE
-from app.presentation.compact import compact_history
+from app.presentation.compact import compact_history, estimate_tokens, fit_history
+from app.orchestrator.context_compactor import (
+    KEEP_RECENT_SHARE,
+    split_for_compaction,
+    summarize,
+    summary_block,
+)
+
+# Share of the model's context window that past messages may fill. The rest is for
+# the system prompt, tool declarations, tool results in this turn, and the reply.
+HISTORY_SHARE = 0.6
 from app.providers import (
     LLMProviderRegistry,
     Role,
@@ -49,7 +60,8 @@ import app.tools.memory_tool
 
 def build_system_instruction(mode: str, time_context: str, space_block: str = "", memory_block: str = "") -> str:
     """
-    System prompt for one turn. ``mode`` is "guest", "temporary" or "normal".
+    System prompt for one turn. ``mode`` is "guest", "temporary",
+    "temporary_personalized" (reads memory, saves nothing) or "normal".
     RENDER_GUIDE sits after the fixed instructions and before the per-turn
     context (time, space, memory), so the prefix up to the end of the guide is
     byte-identical across turns and can be cached by the provider.
@@ -70,28 +82,35 @@ def build_system_instruction(mode: str, time_context: str, space_block: str = ""
             "TEMPORARY CHAT DIRECTIVE: This chat session is in Temporary / Incognito mode. "
             "Memories, user profiles, and past conversation history are neither read nor saved in this mode. "
             "Answer purely based on the active dialogue in this session. Do not reference or persist any memories.\n"
-            "You have access to tools: 'clock', 'calculator', 'execute_python_code', and web search.\n"
             f"\n{RENDER_GUIDE}\n"
             f"{time_context}"
             f"{space_block}"
         )
+    elif mode == "temporary_personalized":
+        system_instruction = (
+            "You are Aryama, an expert, highly capable autonomous AI software engineering assistant.\n"
+            "Use the calculator for all math, web search for current facts and technical standards, and the clock for timezone and date math.\n"
+            "Use 'execute_python_code' for data processing and modelling; plots it saves are shown to the user.\n"
+            "TEMPORARY CHAT DIRECTIVE: This chat is temporary. It is not saved to the user's history and nothing from it is remembered. "
+            "You may use the user's saved memories below (and 'search_memories') to personalise answers. Earlier chats are not available here, "
+            "and you cannot save or forget memories in this chat. If the user asks you to remember something, explain that temporary chats don't save memories.\n"
+            "MEMORY PRIORITY: Space instructions and <SpaceMemoryProfile> first, then <CoreProfile>, then inferred memories.\n"
+            "Cite sources as [Source Name](url) or [Document: name, Page: X].\n"
+            f"\n{RENDER_GUIDE}\n"
+            f"{time_context}"
+            f"{space_block}"
+            f"{memory_block}"
+        )
     else:
         system_instruction = (
             "You are Aryama, an expert, highly capable autonomous AI software engineering assistant.\n"
-            "You have access to verified tools: 'clock' (real-time clock, timezone conversions, date math), "
-            "'calculator' (exact math/units), 'search_web' and 'fetch_web_page', "
-            "'execute_python_code' (sandboxed execution with pandas/matplotlib), 'search_knowledge_base' (page-level RAG), "
-            "'remember_fact', 'forget_fact', 'search_memories' (user profile & preference recall), and 'search_past_conversations' (episodic & historical chat recall).\n"
-            "Always use the calculator for math. Use web search for current facts and technical standards. Use the clock tool for timezone differences and date offsets.\n"
-            "PYTHON EXECUTION DIRECTIVE: Use 'execute_python_code' for data processing, math modeling, and chart generation. The environment is pre-configured with pandas, numpy, and matplotlib (headless Agg). Any plots created via matplotlib or saved images are automatically captured and presented visually. Network calls (requests/sockets) and shell/system commands are restricted for security.\n"
-            "MEMORY HIERARCHY & PRECEDENCE DIRECTIVE:\n"
-            "1. Space Custom Instructions & Space Memories (<SpaceMemoryProfile>) have highest priority.\n"
-            "2. Pinned Global Memories in <CoreProfile> have second priority.\n"
-            "3. Inferred auto-memories have standard priority.\n"
-            "Whenever the user shares a personal fact, preference, operating system, hardware, technical constraint, or background detail, or explicitly says 'remember that...', invoke 'remember_fact' immediately.\n"
-            "If the user asks about other preferences, hobbies, or background not in <CoreProfile>, invoke 'search_memories'.\n"
-            "If the user asks about past conversations, previous chats, or earlier topics, invoke 'search_past_conversations'.\n"
-            "Cite sources clearly using [Source Name](url) or [Document: name, Page: X].\n"
+            "Use the calculator for all math, web search for current facts and technical standards, and the clock for timezone and date math.\n"
+            "Use 'execute_python_code' for data processing and modelling; plots it saves are shown to the user.\n"
+            "MEMORY PRIORITY: Space instructions and <SpaceMemoryProfile> first, then <CoreProfile>, then inferred memories.\n"
+            "When the user shares a personal fact, preference, setup (OS, hardware), constraint or background, or says 'remember that...', call 'remember_fact' right away.\n"
+            "When the user explicitly asks you to forget something, find it with 'search_memories' and call 'forget_fact' with its memory_id, then say what you removed. If the request is vague or several memories match, ask with a choices block first. Never forget on your own initiative.\n"
+            "For preferences or background not in <CoreProfile>, call 'search_memories'. For earlier chats or topics, call 'search_past_conversations'.\n"
+            "Cite sources as [Source Name](url) or [Document: name, Page: X].\n"
             f"\n{RENDER_GUIDE}\n"
             f"{time_context}"
             f"{space_block}"
@@ -109,7 +128,8 @@ class AgentOrchestrator:
         space_id: Optional[str] = None,
         model_id: Optional[str] = None,
         client_timezone: Optional[str] = None,
-        is_temporary: bool = False
+        is_temporary: bool = False,
+        temp_personalized: bool = False
     ):
         self.db = db
         self.session_id = session_id
@@ -118,8 +138,60 @@ class AgentOrchestrator:
         self.model_id = model_id
         self.client_timezone = client_timezone
         self.is_temporary = is_temporary
+        # A personalized temporary chat reads memory but never writes it.
+        self.temp_personalized = bool(is_temporary and temp_personalized)
         self.provider = LLMProviderRegistry.get_provider(model_id)
         self.loop_limiter = LoopLimiter(max_turns=settings.MAX_TOOL_CALLS_PER_TURN)
+
+    async def _discard_unanswered_user_message(self) -> None:
+        """Delete this session's newest user message if no reply follows it (Stop before any text)."""
+        if not self.user_id:
+            return  # guest turns are only stored once complete
+        try:
+            sid = uuid.UUID(str(self.session_id))
+            async with AsyncSessionLocal() as session:
+                newest = (
+                    await session.execute(
+                        select(Message).where(Message.session_id == sid)
+                        .order_by(desc(Message.created_at)).limit(1)
+                    )
+                ).scalar_one_or_none()
+                if newest is not None and newest.role == "user":
+                    await session.delete(newest)
+                    await session.commit()
+        except Exception as e:
+            logger.warning(f"Could not discard the stopped message: {e}")
+
+    async def _load_context_summary(self) -> tuple:
+        """(summary, until) for this session; ("", None) when there is none or on error."""
+        try:
+            sid = uuid.UUID(str(self.session_id))
+            async with AsyncSessionLocal() as session:
+                row = (
+                    await session.execute(
+                        select(DbSession.context_summary, DbSession.context_summary_until).where(DbSession.id == sid)
+                    )
+                ).first()
+            if row and row[0] and row[1]:
+                return row[0], row[1]
+        except Exception as e:
+            logger.warning(f"Could not load context summary: {e}")
+        return "", None
+
+    async def _save_context_summary(self, summary: str, until: datetime) -> bool:
+        try:
+            sid = uuid.UUID(str(self.session_id))
+            async with AsyncSessionLocal() as session:
+                row = (await session.execute(select(DbSession).where(DbSession.id == sid))).scalar_one_or_none()
+                if not row:
+                    return False
+                row.context_summary = summary
+                row.context_summary_until = until
+                await session.commit()
+            return True
+        except Exception as e:
+            logger.warning(f"Could not save context summary: {e}")
+            return False
 
     async def _build_memory_context(self) -> Dict[str, Any]:
         """
@@ -139,7 +211,7 @@ class AgentOrchestrator:
             "recent_digest": "",
             "references": []
         }
-        if not self.user_id or self.is_temporary:
+        if not self.user_id or (self.is_temporary and not self.temp_personalized):
             return ctx
 
         try:
@@ -215,37 +287,39 @@ class AgentOrchestrator:
                             })
                         ctx["space_profile"] = "\n".join(sp_lines)
 
-                # 3. Recent 4 Sessions Digest (cross-chat continuity)
-                cur_sid = uuid.UUID(str(self.session_id)) if self.session_id else None
-                rec_stmt = (
-                    select(DbSession.id, DbSession.title, SessionSummary.summary_content)
-                    .outerjoin(SessionSummary, DbSession.id == SessionSummary.session_id)
-                    .where(
-                        (DbSession.user_id == uid) &
-                        (DbSession.is_temporary == False) &
-                        ((DbSession.space_id == uuid.UUID(str(self.space_id))) if self.space_id else DbSession.space_id.is_(None)) &
-                        ((DbSession.id != cur_sid) if cur_sid else True)
+                # 3. Recent 4 Sessions Digest (cross-chat continuity). Not for temporary
+                #    chats: a personalized one reads saved memory only, never earlier chats.
+                if not self.is_temporary:
+                    cur_sid = uuid.UUID(str(self.session_id)) if self.session_id else None
+                    rec_stmt = (
+                        select(DbSession.id, DbSession.title, SessionSummary.summary_content)
+                        .outerjoin(SessionSummary, DbSession.id == SessionSummary.session_id)
+                        .where(
+                            (DbSession.user_id == uid) &
+                            (DbSession.is_temporary == False) &
+                            ((DbSession.space_id == uuid.UUID(str(self.space_id))) if self.space_id else DbSession.space_id.is_(None)) &
+                            ((DbSession.id != cur_sid) if cur_sid else True)
+                        )
+                        .order_by(DbSession.updated_at.desc())
+                        .limit(4)
                     )
-                    .order_by(DbSession.updated_at.desc())
-                    .limit(4)
-                )
-                rec_sessions = (await session.execute(rec_stmt)).all()
-                if rec_sessions:
-                    rec_lines = []
-                    for s_id, title, summary in rec_sessions:
-                        snippet = (summary or "").strip().replace("\n", " ")
-                        if len(snippet) > 120:
-                            snippet = snippet[:120] + "..."
-                        desc_text = snippet if snippet else "Recent discussion"
-                        rec_lines.append(f'- Chat "{title}": {desc_text}')
-                        ctx["references"].append({
-                            "id": str(s_id),
-                            "kind": "session_digest",
-                            "badge": "RECENT",
-                            "title": title,
-                            "subtitle": desc_text
-                        })
-                    ctx["recent_digest"] = "\n".join(rec_lines)
+                    rec_sessions = (await session.execute(rec_stmt)).all()
+                    if rec_sessions:
+                        rec_lines = []
+                        for s_id, title, summary in rec_sessions:
+                            snippet = (summary or "").strip().replace("\n", " ")
+                            if len(snippet) > 120:
+                                snippet = snippet[:120] + "..."
+                            desc_text = snippet if snippet else "Recent discussion"
+                            rec_lines.append(f'- Chat "{title}": {desc_text}')
+                            ctx["references"].append({
+                                "id": str(s_id),
+                                "kind": "session_digest",
+                                "badge": "RECENT",
+                                "title": title,
+                                "subtitle": desc_text
+                            })
+                        ctx["recent_digest"] = "\n".join(rec_lines)
         except Exception as e:
             print(f"Warning: Failed to build memory context: {e}")
 
@@ -327,6 +401,7 @@ class AgentOrchestrator:
         current_img_atts: Optional[List[Dict[str, Any]]] = None,
         interrupted: bool = False,
         user_message_already_persisted: bool = False,
+        stop_reason: Optional[str] = None,
     ) -> Optional[str]:
         try:
             if self.user_id:
@@ -378,7 +453,9 @@ class AgentOrchestrator:
                         "model": self.provider.model_id,
                         "usage": turn_usage,
                         "memories_used": mem_ctx.get("references", []),
-                        "interrupted": bool(interrupted)
+                        "interrupted": bool(interrupted),
+                        # "stopped" = the user pressed Stop; otherwise an error cut the reply short.
+                        "stop_reason": stop_reason or ("error" if interrupted else None),
                     }
                     model_msg = Message(
                         session_id=sid,
@@ -434,7 +511,9 @@ class AgentOrchestrator:
                         "images": turn_images,
                         "model": self.provider.model_id,
                         "usage": turn_usage,
-                        "interrupted": bool(interrupted)
+                        "interrupted": bool(interrupted),
+                        # "stopped" = the user pressed Stop; otherwise an error cut the reply short.
+                        "stop_reason": stop_reason or ("error" if interrupted else None),
                     },
                     "created_at": datetime.now(timezone.utc).isoformat()
                 }
@@ -478,6 +557,75 @@ class AgentOrchestrator:
         image_attachment_meta: Optional[Dict[str, Any]] = None,
         image_attachment_metas: Optional[List[Dict[str, Any]]] = None,
         user_message_already_persisted: bool = False,
+        undo_on_stop: bool = True,
+    ) -> AsyncGenerator[str, None]:
+        """
+        Streams one turn. Also handles Stop that arrives before the model starts
+        (while memory, documents or compaction are being prepared): the agent loop's
+        own handler only covers the loop itself.
+        """
+        self._live = {"text": [], "tools": [], "images": [], "mem_ctx": {}, "usage": dict,
+                      "img_atts": [], "saved": False}
+        try:
+            async for event in self._run_turn(
+                user_prompt,
+                chat_history=chat_history,
+                image_bytes=image_bytes,
+                image_mime=image_mime,
+                image_attachments=image_attachments,
+                image_attachment_meta=image_attachment_meta,
+                image_attachment_metas=image_attachment_metas,
+                user_message_already_persisted=user_message_already_persisted,
+                undo_on_stop=undo_on_stop,
+            ):
+                yield event
+        except (asyncio.CancelledError, GeneratorExit):
+            # Stop: the server cancels the stream (CancelledError) or, if the disconnect
+            # landed while it was sending, closes it later (GeneratorExit). Either way the
+            # clean-up is shielded, since every await is cancelled along with the stream.
+            if not self._live["saved"]:
+                self._live["saved"] = True
+                with anyio.CancelScope(shield=True):
+                    await self._handle_stop(user_prompt, undo_on_stop, user_message_already_persisted,
+                                            image_attachment_metas, image_attachment_meta)
+            raise
+
+    async def _handle_stop(self, user_prompt, undo_on_stop, user_message_already_persisted,
+                           image_attachment_metas, image_attachment_meta) -> None:
+        live = self._live
+        partial_text = "".join(live["text"])
+        if partial_text.strip() or not undo_on_stop:
+            # Some text arrived (or this re-ran an existing message, which must not be
+            # deleted): keep it as a stopped reply, possibly empty.
+            await self._persist_turn(
+                final_text=partial_text,
+                user_prompt=user_prompt,
+                turn_executed_tools=live["tools"],
+                turn_images=live["images"],
+                turn_usage=live["usage"](),
+                mem_ctx=live["mem_ctx"],
+                image_attachment_metas=image_attachment_metas,
+                image_attachment_meta=image_attachment_meta,
+                current_img_atts=live["img_atts"],
+                interrupted=True,
+                stop_reason="stopped",
+                user_message_already_persisted=user_message_already_persisted,
+            )
+        else:
+            # Nothing answered yet: undo the message (the app puts it back in the composer).
+            await self._discard_unanswered_user_message()
+
+    async def _run_turn(
+        self,
+        user_prompt: str,
+        chat_history: List[Dict[str, Any]] = None,
+        image_bytes: Optional[bytes] = None,
+        image_mime: Optional[str] = None,
+        image_attachments: Optional[List[Dict[str, Any]]] = None,
+        image_attachment_meta: Optional[Dict[str, Any]] = None,
+        image_attachment_metas: Optional[List[Dict[str, Any]]] = None,
+        user_message_already_persisted: bool = False,
+        undo_on_stop: bool = True,
     ) -> AsyncGenerator[str, None]:
         """
         Executes the agent tool-calling loop through the resolved LLM provider
@@ -488,6 +636,9 @@ class AgentOrchestrator:
 
         turn_executed_tools = []
         turn_images = []
+        # What run_stream needs if the user presses Stop mid-turn.
+        self._live = {"text": [], "tools": turn_executed_tools, "images": turn_images,
+                      "mem_ctx": {}, "usage": dict, "img_atts": [], "saved": False}
         turn_input_tokens = 0
         turn_output_tokens = 0
         turn_cached_tokens = 0
@@ -497,6 +648,7 @@ class AgentOrchestrator:
 
         # 1. Pre-turn Memory Injection & Space/Session Document Context
         mem_ctx = await self._build_memory_context()
+        self._live["mem_ctx"] = mem_ctx
         # Bound injected memory independently of the user's stored fact count.
         mem_ctx["core_profile"] = _clip_lines(mem_ctx["core_profile"], 3000)
         mem_ctx["space_profile"] = _clip_lines(mem_ctx["space_profile"], 2500)
@@ -612,8 +764,6 @@ class AgentOrchestrator:
                 "MANDATORY SESSION FILE DIRECTIVE: You MUST call 'search_knowledge_base' FIRST when answering questions about these files "
                 "or topics they cover, and cite [Document: <filename>, Page: X].\n</SessionUploadedFiles>\n"
             )
-        if prefetched_passages_block:
-            space_block += prefetched_passages_block
 
         from app.tools.clock import resolve_timezone
         user_tz = resolve_timezone(self.client_timezone)
@@ -626,12 +776,20 @@ class AgentOrchestrator:
             f"User's Current Local Time: {local_time_str} (Timezone: {str(user_tz)}, Offset: {now_local.strftime('%z')})\n"
             f"Current UTC Time: {utc_time_str}\n"
             f"Rule: Always report date, time, and scheduling in the user's local timezone ({str(user_tz)}) by default unless another timezone is explicitly asked for.\n"
-            f"You have real-time clock awareness and the 'clock' tool for timezone conversions and calendar math.\n"
             f"</TemporalContext>\n"
         )
 
-        mode = "guest" if is_guest else ("temporary" if self.is_temporary else "normal")
-        system_instruction = build_system_instruction(mode, time_context, space_block, memory_block)
+        if is_guest:
+            mode = "guest"
+        elif self.is_temporary:
+            mode = "temporary_personalized" if self.temp_personalized else "temporary"
+        else:
+            mode = "normal"
+        # Per-turn context (time, pre-retrieved passages) rides on the newest user message,
+        # so the system prompt and the history before it stay byte-identical between
+        # turns and providers can serve them from their prompt cache.
+        system_instruction = build_system_instruction(mode, "", space_block, memory_block)
+        turn_context = time_context + prefetched_passages_block
 
         # 2. Build domain messages list
         model_spec = find_model_spec(self.provider.model_id)
@@ -640,9 +798,74 @@ class AgentOrchestrator:
         model_context_window = model_spec.context_window if model_spec else 131072
 
         messages: List[LLMMessage] = []
-        if chat_history:
-            # Older replies' block fences become one-line summaries (model-facing only).
-            for msg in compact_history(chat_history):
+        history = list(chat_history or [])
+        # Signed-in chats live in Postgres and can keep a compaction summary.
+        can_compact = bool(self.user_id and self.session_id)
+        context_summary = ""
+        if can_compact:
+            context_summary, summary_until = await self._load_context_summary()
+            if summary_until:
+                history = [
+                    m for m in history
+                    if isinstance(m.get("created_at"), datetime) and m["created_at"] > summary_until
+                ]
+        # Older replies' block fences become one-line summaries (model-facing only).
+        history = compact_history(history)
+
+        def _history_budget() -> int:
+            return (
+                int(model_context_window * HISTORY_SHARE)
+                - (len(system_instruction) + len(context_summary) + len(turn_context)) // 4
+                - estimate_tokens({"content": user_prompt or ""})
+            )
+
+        # Compact only at the limit: below it the prompt stays cacheable turn to turn.
+        history_budget = _history_budget()
+        if can_compact and sum(estimate_tokens(m) for m in history) > history_budget:
+            older, recent = split_for_compaction(history, int(history_budget * KEEP_RECENT_SHARE))
+            if older and isinstance(older[-1].get("created_at"), datetime):
+                compact_args = {"messages": len(older)}
+                yield f"data: {json.dumps({'type': 'tool_start', 'tool': 'compact_context', 'args': compact_args})}\n\n"
+                compact_start = time.perf_counter()
+                new_summary, s_usage = await summarize(self.provider, context_summary, older)
+                turn_input_tokens += s_usage["input_tokens"]
+                turn_output_tokens += s_usage["output_tokens"]
+                turn_cached_tokens += s_usage["cached_tokens"]
+                turn_llm_calls += s_usage["calls"]
+                saved = bool(new_summary) and await self._save_context_summary(new_summary, older[-1]["created_at"])
+                if saved:
+                    context_summary, history = new_summary, recent
+                compact_ms = round((time.perf_counter() - compact_start) * 1000, 1)
+                compact_result = (
+                    {"compacted_messages": len(older), "kept_messages": len(recent)}
+                    if saved else {"error": "Could not summarize; the oldest messages are left out instead."}
+                )
+                turn_executed_tools.append({
+                    "name": "compact_context",
+                    "tool": "compact_context",
+                    "engine": None,
+                    "args": compact_args,
+                    "result": compact_result,
+                    "duration_ms": compact_ms,
+                    "status": "success" if saved else "failed",
+                })
+                yield f"data: {json.dumps({'type': 'tool_end', 'tool': 'compact_context', 'engine': None, 'result': compact_result, 'duration_ms': compact_ms, 'error': None if saved else compact_result['error']})}\n\n"
+                history_budget = _history_budget()
+        system_instruction += summary_block(context_summary)
+
+        if history:
+            # Safety net: if compaction is unavailable (guests) or failed, drop the oldest.
+            kept_history, dropped = fit_history(history, history_budget)
+            if dropped:
+                recall = (
+                    " Call 'search_past_conversations' if you need something from them."
+                    if mode == "normal" and mem_ctx.get("memory_enabled", True) else ""
+                )
+                system_instruction += (
+                    f"\n<History>The {dropped} oldest messages of this chat are left out "
+                    f"to fit the context window.{recall}</History>\n"
+                )
+            for msg in kept_history:
                 role = Role.USER if msg.get("role") == "user" else Role.ASSISTANT
                 hist_atts: List[Dict[str, Any]] = []
                 if role == Role.USER and supports_vision:
@@ -672,11 +895,12 @@ class AgentOrchestrator:
         current_img_atts = list(image_attachments or [])
         if not current_img_atts and image_bytes is not None:
             current_img_atts = [{"bytes": image_bytes, "mime_type": image_mime or "image/png"}]
+        self._live["img_atts"] = current_img_atts
 
-        # Append current user prompt
+        # Append current user prompt, with this turn's context in front (model-facing only)
         messages.append(LLMMessage(
             role=Role.USER,
-            content=user_prompt,
+            content=f"{turn_context.strip()}\n\n{user_prompt}" if turn_context.strip() else user_prompt,
             image_bytes=current_img_atts[0]["bytes"] if current_img_atts else None,
             image_mime=current_img_atts[0]["mime_type"] if current_img_atts else None,
             attachments=current_img_atts,
@@ -694,6 +918,7 @@ class AgentOrchestrator:
                 "llm_calls": turn_llm_calls,
                 "estimated": turn_usage_estimated,
             }
+        self._live["usage"] = _build_turn_usage
 
         tool_declarations: Optional[List[LLMToolDeclaration]] = None
         if supports_tools:
@@ -701,14 +926,19 @@ class AgentOrchestrator:
             if raw_decls:
                 # Only expose search_knowledge_base when Space or session documents exist;
                 # in strict_kb_only mode, disable external web search/fetch tools.
-                disable_memory_tools = self.is_temporary or not mem_ctx.get("memory_enabled", True)
+                memory_off = not mem_ctx.get("memory_enabled", True)
+                # Temporary chats never write memory; only a personalized one may read it.
+                disable_memory_reads = memory_off or (self.is_temporary and not self.temp_personalized)
+                disable_memory_writes = memory_off or self.is_temporary
+                # Temporary chats never look into earlier chats, personalized or not.
+                disable_history_search = disable_memory_reads or self.is_temporary
                 filtered_decls = [
                     d for d in raw_decls
-                    # Forget is available only through the user-confirmed Memory Manager.
-                    if d["name"] != "forget_fact"
-                    and (d["name"] != "search_knowledge_base" or has_kb_docs or bool(self.space_id))
+                    if (d["name"] != "search_knowledge_base" or has_kb_docs or bool(self.space_id))
                     and (not strict_kb_only or d["name"] not in {"search_web", "fetch_web_page"})
-                    and (not disable_memory_tools or d["name"] not in {"remember_fact", "forget_fact", "search_memories", "search_past_conversations"})
+                    and (not disable_memory_writes or d["name"] not in {"remember_fact", "forget_fact"})
+                    and (not disable_memory_reads or d["name"] != "search_memories")
+                    and (not disable_history_search or d["name"] != "search_past_conversations")
                 ]
                 tool_declarations = [
                     LLMToolDeclaration(
@@ -725,6 +955,7 @@ class AgentOrchestrator:
             while True:
                 function_calls: List[Dict[str, Any]] = []
                 text_accumulator: List[str] = []
+                self._live["text"] = text_accumulator
                 stream_failed = False
 
                 async for chunk in self.provider.stream_chat(
@@ -772,7 +1003,7 @@ class AgentOrchestrator:
                             current_img_atts=current_img_atts,
                             interrupted=True
                         )
-                        turn_persisted = True
+                        turn_persisted = self._live["saved"] = True
                     break
 
                 assistant_text = "".join(text_accumulator)
@@ -809,7 +1040,7 @@ class AgentOrchestrator:
                         interrupted=False,
                         user_message_already_persisted=user_message_already_persisted,
                     )
-                    turn_persisted = True
+                    turn_persisted = self._live["saved"] = True
 
                     yield f"data: {json.dumps({'type': 'done', 'duration_ms': round((time.perf_counter() - start_time) * 1000, 1), 'model': self.provider.model_id, 'usage': turn_usage, 'message_id': persisted_model_id})}\n\n"
                     break
@@ -841,8 +1072,6 @@ class AgentOrchestrator:
 
                         tool_start_t = time.perf_counter()
                         defn = tool_registry.get_definition(tool_name)
-                        if tool_name == "forget_fact":
-                            raise PermissionError("This action requires explicit user confirmation in the Memory Manager.")
                         timeout_val = defn.timeout_seconds if defn else settings.TOOL_TIMEOUT_SECONDS
 
                         # Inject contextual DB session or user_id if tool accepts them
@@ -944,21 +1173,5 @@ class AgentOrchestrator:
                         content=obs_content
                     ))
         except asyncio.CancelledError:
-            if not turn_persisted:
-                partial_text = "".join(text_accumulator) if text_accumulator else ""
-                turn_usage = _build_turn_usage()
-                await self._persist_turn(
-                    final_text=partial_text,
-                    user_prompt=user_prompt,
-                    turn_executed_tools=turn_executed_tools,
-                    turn_images=turn_images,
-                    turn_usage=turn_usage,
-                    mem_ctx=mem_ctx,
-                    image_attachment_metas=image_attachment_metas,
-                    image_attachment_meta=image_attachment_meta,
-                    current_img_atts=current_img_atts,
-                    interrupted=True,
-                    user_message_already_persisted=user_message_already_persisted,
-                )
-                turn_persisted = True
+            # Stop is handled in run_stream, which also covers Stop before this loop.
             raise

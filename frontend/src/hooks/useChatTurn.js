@@ -7,6 +7,7 @@ import { streamChatResponse } from '../lib/stream';
 import { normalizeTurnUsage } from '../lib/inspector';
 import { createId } from '../lib/messages';
 import { writeTurnToCache } from '../lib/sessionCache';
+import { withTemporary } from '../lib/temporaryChat';
 
 /**
  * Owns the streaming turn lifecycle for a chat view: optimistic messages,
@@ -154,6 +155,7 @@ export const useChatTurn = ({ sessionId, activeSpaceId, authenticated }) => {
           model: activeModel,
           attachments: normalizedAttachments,
           isTemporary,
+          temporaryPersonalized: useChatStore.getState().temporaryPersonalized,
           truncateFromMessageId,
           skipSaveUserMessage,
           replyTo,
@@ -176,7 +178,7 @@ export const useChatTurn = ({ sessionId, activeSpaceId, authenticated }) => {
               useChatStore.getState().setActiveSessionId(event.session_id);
               if (!sessionId) {
                 const targetPath = authenticated
-                  ? `/c/${event.session_id}`
+                  ? withTemporary(`/c/${event.session_id}`, isTemporary)
                   : `/uc/${event.session_id}`;
                 navigate(targetPath, { replace: true });
                 queryClient.invalidateQueries({ queryKey: ['sessions'] });
@@ -184,7 +186,9 @@ export const useChatTurn = ({ sessionId, activeSpaceId, authenticated }) => {
             } else if (event.type === 'memory_context') {
               useChatStore.getState().setCurrentMemoriesUsed(event.memories || []);
             } else if (event.type === 'memory_updated') {
-              const isRemoved = event.result?.status === 'DEACTIVATED';
+              const isRemoved =
+                event.tool === 'forget_fact' ||
+                ['ERASED', 'DEACTIVATED'].includes(event.result?.status);
               toast.success(isRemoved ? 'Memory removed.' : 'Memory updated.');
               queryClient.invalidateQueries({ queryKey: ['memories'] });
             } else if (event.type === 'tool_start') {
@@ -276,10 +280,51 @@ export const useChatTurn = ({ sessionId, activeSpaceId, authenticated }) => {
               queryClient.invalidateQueries({ queryKey: ['session', currentSessionId] });
             }
             queryClient.invalidateQueries({ queryKey: ['usage'] });
+          } else if (controller.signal.aborted && (snapshot?.content.trim() || skipSaveUserMessage)) {
+            // Stopped after text arrived (or while regenerating an existing message):
+            // keep what came so far, marked stopped. The backend saves the same reply.
+            failedTurnRef.current = null;
+            setMessages((previous) => [
+              ...previous,
+              {
+                id: createId(),
+                role: 'model',
+                content: snapshot?.content || '',
+                tools: snapshot?.tools || [],
+                images: snapshot?.images || [],
+                usage: null,
+                createdAt: new Date().toISOString(),
+                duration_ms: null,
+                interrupted: true,
+                stopReason: 'stopped',
+                model: selectedModel
+              }
+            ]);
+            // Pick up the saved reply's real id once the backend has stored it.
+            if (currentSessionId) {
+              const savedSessionId = currentSessionId;
+              setTimeout(() => {
+                if (!useChatStore.getState().isStreaming) {
+                  queryClient.invalidateQueries({ queryKey: ['session', savedSessionId] });
+                }
+              }, 1500);
+            }
+          } else if (controller.signal.aborted) {
+            // Stopped before any text: undo the message and put it back in the
+            // composer. The backend deletes it too.
+            failedTurnRef.current = null;
+            setMessages((previous) => previous.filter((m) => m.id !== resolvedUserMsgId));
+            if (!replyTo) setPrompt(text);
+            toast.info('Stopped. Your message is back in the composer.');
           } else {
             // If the answer never arrived, remember this exact turn so Retry
             // resends it instead of an older message.
-            failedTurnRef.current = { text, attachments: normalizedAttachments, replyTo };
+            failedTurnRef.current = {
+              text,
+              attachments: normalizedAttachments,
+              replyTo,
+              userMsgId: resolvedUserMsgId
+            };
             // A block answer isn't something the user typed, so it stays out of the composer.
             if (!replyTo) setPrompt(text);
             if (!completed) {
@@ -328,6 +373,7 @@ export const useChatTurn = ({ sessionId, activeSpaceId, authenticated }) => {
   const handleSend = useCallback(
     (text, attachmentsOrFile = [], options = {}) => {
       const replyTo = options.replyTo || null;
+      const truncateFromMessageId = options.truncateFromMessageId || null;
       if (useChatStore.getState().isStreaming) return false;
 
       const normalizedAtts = Array.isArray(attachmentsOrFile)
@@ -362,7 +408,10 @@ export const useChatTurn = ({ sessionId, activeSpaceId, authenticated }) => {
 
       const turnId = createId();
       activeTurnRef.current = turnId;
-      void runTurn(text, attachmentsOrFile, turnId, userMsgId, null, { replyTo });
+      void runTurn(text, attachmentsOrFile, turnId, userMsgId, null, {
+        replyTo,
+        truncateFromMessageId
+      });
       return true;
     },
     [runTurn]
@@ -435,6 +484,7 @@ export const useChatTurn = ({ sessionId, activeSpaceId, authenticated }) => {
   }, [lastUserMessage, messages, runTurn]);
 
   const handleRetry = useCallback(() => {
+    if (useChatStore.getState().isStreaming) return;
     setTurnError(null);
     const failedTurn = failedTurnRef.current;
     if (failedTurn?.text || (failedTurn?.attachments && failedTurn.attachments.length > 0)) {
@@ -443,8 +493,19 @@ export const useChatTurn = ({ sessionId, activeSpaceId, authenticated }) => {
       if (useChatStore.getState().prompt === failedTurn.text) {
         setPrompt('');
       }
+      // Replace the failed user message instead of appending a duplicate. The
+      // backend may already have saved it, so truncate from it there too
+      // (a client-only id matches nothing and is ignored).
+      const failedId = failedTurn.userMsgId;
+      if (failedId) {
+        setMessages((previous) => {
+          const idx = previous.findIndex((m) => m.id === failedId);
+          return idx < 0 ? previous : previous.slice(0, idx);
+        });
+      }
       handleSend(failedTurn.text, failedTurn.attachments || [], {
-        replyTo: failedTurn.replyTo || null
+        replyTo: failedTurn.replyTo || null,
+        truncateFromMessageId: failedId || null
       });
       return;
     }

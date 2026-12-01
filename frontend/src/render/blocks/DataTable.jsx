@@ -38,7 +38,7 @@ export const DataTable = ({ columns = [], rows = [], pickIndex = -1 }) => {
 
   return (
     <div className="overflow-x-auto">
-      <table className="w-full border-collapse text-[13px] tabular-nums">
+      <table className="w-full border-collapse text-aside tabular-nums">
         {showHead ? (
           <thead>
             <tr>
@@ -92,7 +92,7 @@ export const DataTable = ({ columns = [], rows = [], pickIndex = -1 }) => {
                   >
                     {cellText(row[c])}
                     {picked && c === 0 ? (
-                      <span className="ml-2 rounded-[2px] border border-accent px-1 font-mono text-[10.5px] font-normal tracking-[0.1em] text-accent uppercase">
+                      <span className="ml-2 rounded-[2px] border border-accent px-1 font-mono text-tiny font-normal tracking-[0.1em] text-accent uppercase">
                         Pick
                       </span>
                     ) : null}

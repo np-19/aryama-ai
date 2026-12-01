@@ -1,5 +1,5 @@
 import { useParams } from 'react-router';
-import { ArrowLeft, Download, Eye, Sparkles } from 'lucide-react';
+import { ArrowLeft, Download, Eye } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { useChatStore } from '../../store/useChatStore';
 import { useUIStore } from '../../store/useUIStore';
@@ -76,8 +76,8 @@ export const ArtifactsPanel = () => {
                 alt={activeArtifact.title}
                 className="h-full w-full object-contain"
               />
-              <div className="absolute inset-0 flex items-center justify-center bg-black/40 opacity-0 transition-opacity group-hover:opacity-100">
-                <span className="flex items-center gap-1.5 border border-white/20 bg-black/60 px-2.5 py-1 text-small font-medium text-white">
+              <div className="absolute inset-0 flex items-center justify-center bg-scrim opacity-0 transition-opacity group-hover:opacity-100">
+                <span className="flex items-center gap-1.5 border border-line bg-panel px-2.5 py-1 font-mono text-caption uppercase tracking-[0.1em] text-ink">
                   <Eye className="size-3.5" />
                   Expand
                 </span>
@@ -113,7 +113,7 @@ export const ArtifactsPanel = () => {
               emptyText="No code captured"
             />
             <CopyTextBlock
-              label={activeArtifact.error ? 'Execution Output / Error' : 'Standard Output'}
+              label={activeArtifact.error ? 'Execution Output / Error' : 'Standard output'}
               value={activeArtifact.output || activeArtifact.error}
               emptyText="No output produced"
             />
@@ -158,10 +158,8 @@ export const ArtifactsPanel = () => {
     <TurnTimeline
       turns={visibleTurns}
       getItems={(turn) => turn.artifacts}
-      icon={Sparkles}
       unitSingular="artifact"
       unitPlural="artifacts"
-      latestCountSuffix="produced"
       emptyTurnMessage="No artifacts produced in this turn yet"
       renderItem={(artifact, idx, { compact }) => (
         <div

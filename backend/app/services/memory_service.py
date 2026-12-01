@@ -1,3 +1,4 @@
+import hashlib
 import logging
 import uuid
 from datetime import datetime, timezone, timedelta
@@ -61,6 +62,11 @@ def _sync_active_flag(mem: UserMemory) -> None:
     mem.is_active = (mem.status == "active")
 
 
+def fact_hash(text: str) -> str:
+    """Tombstone key for a fact: SHA-256 of the trimmed, lowercased text. The text itself is not kept."""
+    return "sha256:" + hashlib.sha256(text.strip().lower().encode("utf-8")).hexdigest()
+
+
 async def is_tombstoned(
     db: AsyncSession,
     user_id: uuid.UUID,
@@ -97,11 +103,15 @@ async def is_tombstoned(
 
         if fact_text and fact_text.strip():
             clean_pat = fact_text.strip().lower()
+            # Hash match; plain-text rows from before hashing still match too.
             exact_stmt = (
                 select(MemoryTombstone.id)
                 .where(
                     active_tombstone_filter &
-                    (func.lower(MemoryTombstone.fact_pattern) == clean_pat)
+                    (
+                        (MemoryTombstone.fact_pattern == fact_hash(clean_pat)) |
+                        (func.lower(MemoryTombstone.fact_pattern) == clean_pat)
+                    )
                 )
                 .limit(1)
             )
@@ -354,8 +364,11 @@ async def delete_memory_with_tombstone(
     tombstone_ttl_days: int = TOMBSTONE_TTL_DAYS
 ) -> bool:
     """
-    Permanently erases a user memory and its supporting evidence. No content or embedding
-    is retained after an explicit forget request.
+    Permanently erases a user memory and its supporting evidence, and leaves a tombstone
+    so background extraction doesn't learn the same fact again. The tombstone keeps only a
+    SHA-256 hash of the text (exact repeats) and the embedding (paraphrases), never the
+    text. It expires after ``tombstone_ttl_days`` (None = never); an explicit "remember"
+    from the user still overrides it.
     """
     uid = _to_uuid(user_id)
     mid = _to_uuid(memory_id)
@@ -368,13 +381,27 @@ async def delete_memory_with_tombstone(
     if not mem:
         return False
 
-    from sqlalchemy import delete
+    key = fact_hash(mem.fact_content or "")
+    # One tombstone per fact and scope: replace an older one (hashed or legacy plain text).
     await db.execute(delete(MemoryTombstone).where(
         (MemoryTombstone.user_id == uid) &
         (MemoryTombstone.space_id.is_not_distinct_from(mem.space_id)) &
-        (func.lower(MemoryTombstone.fact_pattern) == mem.fact_content.strip().lower())
+        (
+            (MemoryTombstone.fact_pattern == key) |
+            (func.lower(MemoryTombstone.fact_pattern) == (mem.fact_content or "").strip().lower())
+        )
     ))
     space_id = mem.space_id
+    db.add(MemoryTombstone(
+        user_id=uid,
+        space_id=space_id,
+        fact_pattern=key,
+        embedding=mem.embedding,
+        expires_at=(
+            datetime.now(timezone.utc) + timedelta(days=tombstone_ttl_days)
+            if tombstone_ttl_days else None
+        ),
+    ))
     await db.delete(mem)
     await db.flush()
     await _mark_profile_dirty(db, uid, space_id)

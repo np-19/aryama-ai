@@ -39,7 +39,7 @@ function useWidth(ref, fallback = 640) {
 }
 
 const AxisText = ({ children, ...props }) => (
-  <text className="fill-muted font-mono text-[11px]" {...props}>
+  <text className="fill-muted font-mono text-caption" {...props}>
     {children}
   </text>
 );
@@ -343,6 +343,7 @@ export const ChartBlock = ({ model, source, streaming }) => {
   return (
     <BlockFrame
       kind="chart"
+      expandable
       title={model.title}
       status={rows.length ? status : undefined}
       source={source}
@@ -362,7 +363,7 @@ export const ChartBlock = ({ model, source, streaming }) => {
       }
     >
       {!rows.length ? (
-        <p className="py-2 font-mono text-[12px] text-faint">No data rows.</p>
+        <p className="py-2 font-mono text-block text-note">No data rows.</p>
       ) : isTable ? (
         <DataTable columns={columns} rows={rows} />
       ) : (

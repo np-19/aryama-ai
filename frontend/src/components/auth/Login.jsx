@@ -79,7 +79,7 @@ export const Login = () => {
     <AuthLayout
       eyebrow="Authentication / 01"
       title="Sign in."
-      description="Open your workspace. Sessions, documents, and memory are tied to your account."
+      description="Your chats, files and memory are saved to your account."
       footer={
         <div className="space-y-4">
           <p className="text-center text-small text-muted">

@@ -3,7 +3,7 @@ import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MessageContent } from './MessageContent';
 import { BLOCK_RENDERERS } from './blocks';
-import { CHART, STATS } from './__fixtures__/samples';
+import { CHART, CHOICES, COMPARE, FORM, STATS, TIMELINE } from './__fixtures__/samples';
 
 const F = '```';
 const blocks = (container) => container.querySelectorAll('section.ledger-block');
@@ -72,8 +72,6 @@ describe('MessageContent', () => {
     expect(actions.className).toContain('group-focus-within/blk:opacity-100');
     expect(within(actions).getAllByRole('button').map((b) => b.textContent)).toEqual([
       'Table',
-      'Source',
-      'Copy',
       'Expand'
     ]);
   });
@@ -117,22 +115,15 @@ describe('MessageContent', () => {
     }
   });
 
-  it('SOURCE shows the fence text, COPY copies it, EXPAND opens a dialog', async () => {
+  it('EXPAND opens a dialog; no SOURCE or COPY', async () => {
     const user = userEvent.setup();
-    const writeText = vi.fn().mockResolvedValue();
-    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
 
-    const { container } = render(<MessageContent content={STATS} />);
+    const { container } = render(<MessageContent content={CHART} />);
     const sec = blocks(container)[0];
 
-    await user.click(within(sec).getByRole('button', { name: 'Source' }));
-    const src = within(sec).getByTestId('block-source');
-    expect(src).toHaveTextContent('Written by the model');
-    expect(src).toHaveTextContent('Peak throughput: 1,940 q/s');
-    expect(within(sec).getByRole('button', { name: 'Source' })).toHaveAttribute('aria-pressed', 'true');
-
-    await user.click(within(sec).getByRole('button', { name: 'Copy' }));
-    expect(writeText).toHaveBeenCalledWith(STATS);
+    expect(within(sec).queryByRole('button', { name: 'Source' })).toBeNull();
+    expect(within(sec).queryByRole('button', { name: 'Copy' })).toBeNull();
+    expect(within(sec).queryByTestId('block-source')).toBeNull();
 
     await user.click(within(sec).getByRole('button', { name: 'Expand' }));
     const dialog = await screen.findByRole('dialog');
@@ -140,7 +131,20 @@ describe('MessageContent', () => {
     expect(expanded.className).toContain('opacity-100');
     expect(expanded.className).not.toContain('opacity-0');
     expect(within(dialog).queryByRole('button', { name: 'Expand' })).toBeNull();
-    expect(within(dialog).getByText('Peak throughput')).toBeInTheDocument();
+    expect(within(dialog).getByText('p95 latency by concurrent users')).toBeInTheDocument();
+  });
+
+  it('offers EXPAND only on charts and wide compare tables', () => {
+    const hasExpand = (content) => {
+      const { container, unmount } = render(<MessageContent content={content} />);
+      const found = Boolean(within(blocks(container)[0]).queryByRole('button', { name: 'Expand' }));
+      unmount();
+      return found;
+    };
+    expect(hasExpand(CHART)).toBe(true);
+    expect(hasExpand(COMPARE)).toBe(true);
+    expect(hasExpand(`${F}compare\ncriteria: A, B\nX | 1 | 2\nY | 3 | 4\n${F}`)).toBe(false);
+    for (const content of [STATS, TIMELINE, CHOICES, FORM]) expect(hasExpand(content)).toBe(false);
   });
 
   it('reveals actions when the header is tapped on a touch device', async () => {
@@ -148,11 +152,11 @@ describe('MessageContent', () => {
     const matchMedia = window.matchMedia;
     window.matchMedia = (query) => ({ ...matchMedia(query), matches: query === '(hover: none)' });
     try {
-      const { container } = render(<MessageContent content={STATS} />);
+      const { container } = render(<MessageContent content={CHART} />);
       const sec = blocks(container)[0];
       const actions = within(sec).getByTestId('block-actions');
       expect(actions.className).toContain('opacity-0');
-      await act(() => user.click(within(sec).getByText('loadtest.csv, 6 runs')));
+      await act(() => user.click(within(sec).getByText('p95 latency by concurrent users')));
       expect(actions).toHaveAttribute('data-revealed', 'true');
       expect(actions.className).toContain('opacity-100');
       expect(actions.className).not.toContain('opacity-0');

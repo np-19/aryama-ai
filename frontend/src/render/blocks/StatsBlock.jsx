@@ -39,11 +39,11 @@ export const StatsBlock = ({ model, source, streaming }) => {
                   <span className="min-w-0 break-words">{item.label}</span>
                 </dt>
                 <dd className="m-0">
-                  <span className="mt-1 block text-[22px] leading-[1.3] font-medium break-words text-ink tabular-nums">
+                  <span className="mt-1 block text-figure leading-[1.3] font-medium break-words text-ink tabular-nums">
                     {item.value}
                   </span>
                   {item.note ? (
-                    <span className="block text-[12px] text-muted">{item.note}</span>
+                    <span className="block text-block text-muted">{item.note}</span>
                   ) : null}
                 </dd>
               </div>
@@ -51,7 +51,7 @@ export const StatsBlock = ({ model, source, streaming }) => {
           </dl>
         </div>
       ) : (
-        <p className="py-2 font-mono text-[12px] text-faint">No figures.</p>
+        <p className="py-2 font-mono text-block text-note">No figures.</p>
       )}
     </BlockFrame>
   );

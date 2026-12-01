@@ -4,6 +4,9 @@ import { DataTable } from './DataTable';
 // ```compare — a DataTable with the `pick` row tinted (--pick-tint) and a PICK tag
 // in the accent colour. Optional note below.
 
+// Only wide tables (name + 4 criteria or more) gain from EXPAND's bigger view.
+const WIDE_COLUMNS = 5;
+
 export const CompareBlock = ({ model, source, streaming }) => {
   const rows = model.rows || [];
   const criteria = model.criteria || [];
@@ -12,6 +15,7 @@ export const CompareBlock = ({ model, source, streaming }) => {
   return (
     <BlockFrame
       kind="compare"
+      expandable={columns.length >= WIDE_COLUMNS}
       title={model.title}
       status={rows.length ? `${rows.length} options` : undefined}
       source={source}
@@ -22,9 +26,9 @@ export const CompareBlock = ({ model, source, streaming }) => {
       {rows.length ? (
         <DataTable columns={columns} rows={rows} pickIndex={model.pickIndex ?? -1} />
       ) : (
-        <p className="py-2 font-mono text-[12px] text-faint">No rows.</p>
+        <p className="py-2 font-mono text-block text-note">No rows.</p>
       )}
-      {model.note ? <p className="mt-2.5 mb-0 text-[13px] text-muted">{model.note}</p> : null}
+      {model.note ? <p className="mt-2.5 mb-0 text-aside text-muted">{model.note}</p> : null}
     </BlockFrame>
   );
 };

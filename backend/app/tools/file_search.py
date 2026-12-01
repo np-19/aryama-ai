@@ -32,18 +32,17 @@ def _extract_keyword_terms(query: str) -> List[str]:
     return terms[:5]
 
 class FileSearchInput(BaseModel):
-    query: str = Field(description="The semantic or keyword query to search across Space or session documents.")
-    top_k: int = Field(default=5, ge=1, le=10, description="Max number of document chunks to retrieve.")
+    query: str = Field(description="What to look for.")
+    top_k: int = Field(default=5, ge=1, le=10, description="Passages to return.")
     document_name: Optional[str] = Field(
         default=None,
-        description="Optional filename filter if searching inside a specific document."
+        description="Only search this file."
     )
 
 @tool_registry.register(
     name="search_knowledge_base",
     description=(
-        "Searches documents uploaded to the current Space or attached to this chat session "
-        "using hybrid vector + keyword search, returning exact page citations."
+        "Search documents uploaded to this Space or chat. Returns passages with page citations."
     ),
     parameters_model=FileSearchInput,
     is_safe=True,

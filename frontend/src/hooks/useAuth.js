@@ -33,7 +33,7 @@ export const useAuthBootstrap = () => {
     const handleUnauthorized = () => {
       if (!useAuthStore.getState().token) return;
       logout();
-      toast.error('Session expired. Sign in again.');
+      toast.error('You were signed out. Sign in again to continue.');
     };
     window.addEventListener('bench:unauthorized', handleUnauthorized);
     return () => window.removeEventListener('bench:unauthorized', handleUnauthorized);

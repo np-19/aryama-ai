@@ -3,7 +3,7 @@ import { Spinner } from '../ui/Spinner';
 
 export const BootScreen = () => (
   <div className="flex min-h-[100dvh] flex-col bg-canvas text-ink">
-    <header className="flex h-12 items-center border-b border-line px-4">
+    <header className="flex h-10 items-center border-b border-line px-4">
       <Brand asLink={false} />
     </header>
     <main className="flex flex-1 items-center justify-center px-5">
@@ -12,7 +12,7 @@ export const BootScreen = () => (
           <span className="font-mono text-small tracking-[0.2em]">01</span>
         </span>
         <div>
-          <p className="label">Verifying session</p>
+          <p className="label">Signing in</p>
           <p className="mt-2 text-small text-muted">
             Checking your workspace credentials.
           </p>

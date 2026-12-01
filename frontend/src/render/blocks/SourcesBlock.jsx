@@ -29,9 +29,9 @@ export const SourcesBlock = ({ tools = [] }) => {
           <li
             key={page.url}
             data-fold={!showAll && index >= INLINE_LIMIT ? 'hidden' : undefined}
-            className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-2.5 text-[13px] leading-[1.5]"
+            className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-2.5 text-aside leading-[1.5]"
           >
-            <span className="pt-px font-mono text-[11px] text-muted">[{index + 1}]</span>
+            <span className="pt-px font-mono text-caption text-muted">[{index + 1}]</span>
             <span className="min-w-0">
               <a
                 href={page.url}
@@ -42,10 +42,10 @@ export const SourcesBlock = ({ tools = [] }) => {
                 {page.title}
               </a>
               {page.domain ? (
-                <span className="ml-1.5 font-mono text-[11px] text-muted">{page.domain}</span>
+                <span className="ml-1.5 font-mono text-caption text-muted">{page.domain}</span>
               ) : null}
               {page.read ? (
-                <span className="ml-1.5 font-mono text-[11px] uppercase tracking-[0.08em] text-faint">
+                <span className="ml-1.5 font-mono text-caption uppercase tracking-[0.08em] text-note">
                   read
                 </span>
               ) : null}

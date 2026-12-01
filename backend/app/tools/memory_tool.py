@@ -1,7 +1,7 @@
 import re
 import uuid
 from datetime import datetime, timezone
-from typing import Optional, Dict, Any, List
+from typing import Optional, Dict, Any, List, Literal
 from pydantic import BaseModel, Field
 from sqlalchemy import or_, select, text, func, desc
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,25 +15,26 @@ from app.services.memory_service import (
 from app.services.hybrid_search import rrf_merge, is_symbol_heavy_query
 
 class RememberFactInput(BaseModel):
-    fact: str = Field(max_length=500, description="The atomic fact, preference, or constraint to remember (e.g. 'User prefers Python over Java')")
-    category: str = Field(default="preference", description="Category: 'preference', 'background', 'constraint', 'identity', or 'project'")
-    scope: str = Field(default="global", description="Scope: 'global' (applies to all chats) or 'space' (applies only to the current Space)")
-    ttl_days: Optional[int] = Field(default=None, description="Optional lifespan in days (e.g. 7 or 30). Omit for permanent facts.")
+    fact: str = Field(max_length=500, description="One fact, e.g. 'Prefers Python over Java'.")
+    category: Literal["preference", "background", "constraint", "identity", "project"] = Field(default="preference")
+    scope: Literal["global", "space"] = Field(default="global", description="global: all chats. space: this Space only.")
+    ttl_days: Optional[int] = Field(default=None, description="Days to keep it. Omit for permanent.")
+    user_asked: bool = Field(default=False, description="True only if the user explicitly asked you to remember it.")
 
 class ForgetFactInput(BaseModel):
-    memory_id: str = Field(description="The UUID of the memory record to forget or deactivate.")
+    memory_id: str = Field(description="memory_id from search_memories.")
 
 class SearchConversationsInput(BaseModel):
-    query: str = Field(description="Search query to find past discussions, topics, decisions, or code across historical conversation sessions.")
+    query: str = Field(description="Keywords or error codes.")
 
 class SearchMemoriesInput(BaseModel):
-    query: str = Field(description="Search query to find stored user profile facts, preferences, background details, and constraints.")
-    scope: str = Field(default="current", description="'current' (global plus this Space, or global outside a Space), 'global', or 'space'")
+    query: str = Field(description="What to look for.")
+    scope: Literal["current", "global", "space"] = Field(default="current", description="current: global plus this Space.")
     top_k: int = Field(default=8, ge=1, le=15)
 
 @tool_registry.register(
     name="remember_fact",
-    description="Proactively remembers a durable user preference, constraint, or fact in long-term memory.",
+    description="Save a lasting fact, preference or constraint about the user to long-term memory.",
     parameters_model=RememberFactInput,
     is_safe=True,
     timeout_seconds=5.0
@@ -43,6 +44,7 @@ async def remember_fact(
     category: str = "preference",
     scope: str = "global",
     ttl_days: Optional[int] = None,
+    user_asked: bool = False,
     db: Optional[AsyncSession] = None,
     user_id: Optional[str] = None,
     session_id: Optional[str] = None,
@@ -68,7 +70,8 @@ async def remember_fact(
             category=category,
             space_id=target_space_id,
             session_id=session_id,
-            source_type="inferred",
+            # An explicit ask overrides an earlier forget (tombstone); a proactive save doesn't.
+            source_type="explicit" if user_asked is True or str(user_asked).lower() == "true" else "inferred",
             is_locked=False,
             ttl_days=ttl_days,
             fact_emb=fact_emb
@@ -79,7 +82,7 @@ async def remember_fact(
 
 @tool_registry.register(
     name="forget_fact",
-    description="Unavailable to the assistant; users erase memories from the Memory Manager after confirmation.",
+    description="Permanently delete a saved memory. Only when the user explicitly asks you to forget something.",
     parameters_model=ForgetFactInput,
     is_safe=False,
     timeout_seconds=5.0
@@ -104,7 +107,7 @@ async def forget_fact(
 
 @tool_registry.register(
     name="search_memories",
-    description="Searches active user preferences, identity facts, and constraints using hybrid semantic and keyword retrieval.",
+    description="Search the user's saved facts and preferences.",
     parameters_model=SearchMemoriesInput,
     is_safe=True,
     timeout_seconds=5.0
@@ -257,8 +260,7 @@ def _extract_search_tokens(query: str) -> List[str]:
 @tool_registry.register(
     name="search_past_conversations",
     description=(
-        "Searches historical conversation sessions (episodic summaries and message history) "
-        "to recall previous topics, decisions, or discussions. Use clean keywords or error codes."
+        "Search earlier chats for past topics, decisions or discussions."
     ),
     parameters_model=SearchConversationsInput,
     is_safe=True,

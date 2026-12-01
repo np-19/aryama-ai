@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ChevronDown, ChevronRight, Copy, Terminal } from 'lucide-react';
+import { ChevronDown, ChevronRight, Copy } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn } from '../../lib/cn';
 import { formatTime, pluralize, safeJson } from '../../lib/format';
@@ -23,6 +23,35 @@ export const StatusBadge = ({ status }) => (
   </span>
 );
 
+const DOT_STYLES = {
+  running: 'animate-pulse bg-accent',
+  completed: 'bg-note',
+  failed: 'bg-danger'
+};
+
+/** Compact status for one-line rows; the full StatusBadge stays in detail views. */
+export const StatusDot = ({ status = 'completed' }) => (
+  <span
+    role="img"
+    aria-label={status}
+    title={status}
+    className={cn('size-1.5 shrink-0', DOT_STYLES[status] || DOT_STYLES.completed)}
+  />
+);
+
+/** Shared one-line row for the inspector lists; the whole row opens the detail view. */
+export const TimelineRow = ({ onClick, title, children }) => (
+  <button
+    type="button"
+    onClick={onClick}
+    title={title}
+    className="group flex min-h-7 w-full items-center gap-2 px-3 py-1 text-left transition-colors hover:bg-hover"
+  >
+    {children}
+    <ChevronRight className="size-3 shrink-0 text-note group-hover:text-ink" />
+  </button>
+);
+
 export const CopyTextBlock = ({
   label,
   value,
@@ -38,7 +67,6 @@ export const CopyTextBlock = ({
     try {
       await navigator.clipboard.writeText(text);
       setCopied(true);
-      toast.success(`Copied ${label.toLowerCase()}.`);
       window.setTimeout(() => setCopied(false), 1600);
     } catch {
       toast.error('Could not copy to clipboard.');
@@ -77,14 +105,10 @@ export const TurnTimeline = ({
   turns = [],
   getItems,
   renderItem,
-  renderTurnMeta,
-  icon = Terminal,
   unitSingular = 'item',
   unitPlural = 'items',
-  latestCountSuffix = '',
   emptyTurnMessage = 'No items for this turn'
 }) => {
-  const Icon = icon;
   const [expandedTurns, setExpandedTurns] = useState({});
 
   const toggleTurn = (turnId) => {
@@ -106,51 +130,35 @@ export const TurnTimeline = ({
     <div className="divide-y divide-line">
       {/* 1. Latest / Live Turn - Rendered prominently on top */}
       <section className="bg-raised/40">
-        <div className="border-b border-line px-3 py-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="flex items-center gap-1.5 font-mono text-caption font-semibold uppercase tracking-[0.12em] text-ink">
-              <Icon className="size-3 text-muted" />
-              {latestTurn.isStaged
-                ? 'Staged'
-                : `Turn ${String(latestTurn.turnNumber).padStart(2, '0')}`}
-              {latestTurn.isStaged ? (
-                <span className="border border-ink bg-inverse px-1 text-caption uppercase tracking-[0.1em] text-inverse-ink">
-                  Ready
-                </span>
-              ) : latestTurn.isLive ? (
-                <span className="flex items-center gap-1 border border-ink bg-inverse px-1 text-caption uppercase tracking-[0.1em] text-inverse-ink">
-                  <span className="size-1 animate-pulse bg-current" />
-                  Live
-                </span>
-              ) : (
-                <span className="border border-line px-1 text-caption uppercase tracking-[0.1em] text-muted">
-                  Latest
-                </span>
-              )}
+        <div className="flex min-h-8 items-center gap-2 border-b border-line px-3 py-1.5 font-mono text-caption text-note">
+          <span className="shrink-0 font-semibold uppercase tracking-[0.12em] text-ink">
+            {latestTurn.isStaged ? 'Staged' : `Turn ${String(latestTurn.turnNumber).padStart(2, '0')}`}
+          </span>
+          {latestTurn.isStaged ? (
+            <span className="shrink-0 border border-ink bg-inverse px-1 uppercase tracking-[0.1em] text-inverse-ink">
+              Ready
             </span>
-            <span className="font-mono text-caption text-note">
-              {latestTurn.createdAt ? formatTime(latestTurn.createdAt) : ''}
-            </span>
-          </div>
-
-          {latestTurn.prompt && (
-            <p
-              className="mt-1.5 truncate text-small leading-snug text-muted"
-              title={cleanTurnPrompt(latestTurn.prompt)}
-            >
-              {latestTurn.isStaged
-                ? latestTurn.prompt
-                : `\u201C${cleanTurnPrompt(latestTurn.prompt)}\u201D`}
-            </p>
+          ) : (
+            latestTurn.isLive && (
+              <span className="flex shrink-0 items-center gap-1 border border-ink bg-inverse px-1 uppercase tracking-[0.1em] text-inverse-ink">
+                <span className="size-1 animate-pulse bg-current" />
+                Live
+              </span>
+            )
           )}
-
-          <div className="mt-2 flex items-center justify-between font-mono text-caption text-note">
-            <span>
-              {pluralize(latestItems.length, unitSingular, unitPlural)}
-              {latestCountSuffix ? ` ${latestCountSuffix}` : ''}
-            </span>
-            {renderTurnMeta?.(latestTurn, latestItems)}
-          </div>
+          <span
+            className="min-w-0 flex-1 truncate font-sans text-small text-muted"
+            title={latestTurn.prompt ? cleanTurnPrompt(latestTurn.prompt) : undefined}
+          >
+            {latestTurn.prompt &&
+              (latestTurn.isStaged
+                ? latestTurn.prompt
+                : `\u201C${cleanTurnPrompt(latestTurn.prompt)}\u201D`)}
+          </span>
+          <span className="shrink-0 uppercase">
+            {pluralize(latestItems.length, unitSingular, unitPlural)}
+            {latestTurn.createdAt ? ` · ${formatTime(latestTurn.createdAt)}` : ''}
+          </span>
         </div>
 
         {latestItems.length === 0 ? (

@@ -43,6 +43,14 @@ describe('happy paths', () => {
     expect(m.warnings).toHaveLength(1);
   });
 
+  it('chart glues unquoted thousands separators back together', () => {
+    const m = parse(fence('chart bar', 'Scope, All websites, Top 1,000,000\nUses HTTPS by default, 90.7, 94.1'));
+    expect(m.columns).toEqual(['Scope', 'All websites', 'Top 1,000,000']);
+    expect(m.rows).toEqual([['Uses HTTPS by default', 90.7, 94.1]]);
+    const n = parse(fence('chart', 'city, people\nParis, 2,100,000\nAustin, 961855'));
+    expect(n.rows).toEqual([['Paris', 2100000], ['Austin', 961855]]);
+  });
+
   it('chart with an unknown type falls back to bar with a warning', () => {
     const m = parse(fence('chart donut', 'a, b\nx, 1'));
     expect(m.type).toBe('bar');

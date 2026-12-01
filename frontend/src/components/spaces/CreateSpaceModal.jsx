@@ -3,6 +3,7 @@ import { FolderPlus, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { Modal } from '../ui/Modal';
 import { Button } from '../ui/Button';
+import { FieldLabel, Input, Textarea } from '../ui/Field';
 import { useCreateSpace } from '../../hooks/useSpaces';
 
 export const CreateSpaceModal = ({ open, onClose, onCreated }) => {
@@ -26,7 +27,7 @@ export const CreateSpaceModal = ({ open, onClose, onCreated }) => {
       },
       {
         onSuccess: (created) => {
-          toast.success(`Space "${created.name}" created.`);
+          toast.success(`Created ${created.name}.`);
           setName('');
           setDescription('');
           setInstruction('');
@@ -66,48 +67,39 @@ export const CreateSpaceModal = ({ open, onClose, onCreated }) => {
 
       <form onSubmit={handleSubmit} className="space-y-4 p-4">
         <div>
-          <label htmlFor="space-name" className="label block">
-            Name
-          </label>
-          <input
+          <FieldLabel htmlFor="space-name">Name</FieldLabel>
+          <Input
             id="space-name"
-            type="text"
             autoFocus
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder="e.g. Backend Architecture, Minor Project"
+            placeholder="e.g. Thesis research"
             maxLength={120}
-            className="mt-1.5 w-full border border-line-strong bg-raised px-3 py-2 text-small text-ink placeholder:text-note focus:border-ink focus:outline-none"
+            className="h-9"
           />
         </div>
 
         <div>
-          <label htmlFor="space-desc" className="label block">
-            Description (optional)
-          </label>
-          <input
+          <FieldLabel htmlFor="space-desc">Description (optional)</FieldLabel>
+          <Input
             id="space-desc"
-            type="text"
             value={description}
             onChange={(e) => setDescription(e.target.value)}
-            placeholder="Short summary of what this Space covers"
+            placeholder="One line about this Space"
             maxLength={1000}
-            className="mt-1.5 w-full border border-line bg-raised px-3 py-2 text-small text-ink placeholder:text-note focus:border-ink focus:outline-none"
+            className="h-9"
           />
         </div>
 
         <div>
-          <label htmlFor="space-inst" className="label block">
-            Custom Instructions (optional)
-          </label>
-          <textarea
+          <FieldLabel htmlFor="space-inst">Instructions (optional)</FieldLabel>
+          <Textarea
             id="space-inst"
             rows={3}
             value={instruction}
             onChange={(e) => setInstruction(e.target.value)}
-            placeholder="Guidelines applied to every chat inside this Space..."
+            placeholder="Applied to every chat in this Space"
             maxLength={6000}
-            className="mt-1.5 w-full resize-none border border-line bg-raised px-3 py-2 text-small leading-5 text-ink placeholder:text-note focus:border-ink focus:outline-none"
           />
         </div>
 
@@ -121,7 +113,7 @@ export const CreateSpaceModal = ({ open, onClose, onCreated }) => {
             size="sm"
             disabled={!name.trim() || createSpace.isPending}
           >
-            {createSpace.isPending ? 'Creating...' : 'Create Space'}
+            {createSpace.isPending ? 'Creating…' : 'Create Space'}
           </Button>
         </div>
       </form>

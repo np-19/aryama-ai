@@ -189,4 +189,107 @@ async def test_run_stream_uses_guide_and_compacted_history():
 
     assert RENDER_GUIDE in seen["system"]
     assert seen["system"].startswith("You are Aryama,")
-    assert seen["messages"] == ["q1", "[chart: Rev, 2 rows]", "q2", block, "q3", block, "q4"]
+    assert seen["messages"][:-1] == ["q1", "[chart: Rev, 2 rows]", "q2", block, "q3", block]
+    # This turn's time rides on the newest message, not the system prompt.
+    assert seen["messages"][-1].endswith("\n\nq4")
+    assert "<TemporalContext>" in seen["messages"][-1]
+    assert "<TemporalContext>" not in seen["system"]
+
+
+# --- history budget: oldest messages are dropped, turns stay whole ---
+
+
+def test_fit_history_keeps_everything_under_budget():
+    from app.presentation.compact import fit_history
+
+    history = [{"role": "user", "content": "a" * 40}, {"role": "model", "content": "b" * 40}]
+    assert fit_history(history, 100) == (history, 0)
+
+
+def test_fit_history_drops_oldest_and_starts_on_a_user_message():
+    from app.presentation.compact import fit_history
+
+    history = [
+        {"role": "user", "content": "u" * 400},   # 100 tokens
+        {"role": "model", "content": "m" * 400},  # 100
+        {"role": "user", "content": "u" * 40},    # 10
+        {"role": "model", "content": "m" * 40},   # 10
+    ]
+    # Dropping only the first message would leave a model reply first; it goes too.
+    kept, dropped = fit_history(history, 150)
+    assert dropped == 2
+    assert kept == history[2:]
+    assert fit_history(history, 0) == ([], 4)
+
+
+def test_fit_history_counts_images():
+    from app.presentation.compact import IMAGE_TOKENS, estimate_tokens
+
+    msg = {"role": "user", "content": "hi", "meta": {"attachments": [{"is_image": True}, {"is_image": False}]}}
+    assert estimate_tokens(msg) == IMAGE_TOKENS
+
+
+@pytest.mark.asyncio
+async def test_run_stream_drops_old_history_when_over_budget():
+    from app.providers.base import BaseLLMProvider
+    from app.providers.models import LLMChunk, LLMChunkType
+
+    seen = {}
+
+    class CaptureProvider(BaseLLMProvider):
+        def __init__(self):
+            super().__init__(model_id="gemini-3.5-flash-lite", model_name="gemini-3.5-flash-lite")
+
+        async def stream_chat(self, messages, system_instruction, tools=None, temperature=0.2):
+            seen["system"] = system_instruction
+            seen["messages"] = [m.content for m in messages]
+            yield LLMChunk(type=LLMChunkType.TOKEN, text="ok")
+            yield LLMChunk(type=LLMChunkType.DONE)
+
+    big = "x" * 4_000_000  # ~1M tokens, more than 60% of Flash Lite's 1M-token window
+    history = [
+        {"role": "user", "content": big},
+        {"role": "model", "content": "old reply"},
+        {"role": "user", "content": "recent"},
+        {"role": "model", "content": "recent reply"},
+    ]
+    with patch("app.orchestrator.agent.LLMProviderRegistry.get_provider", return_value=CaptureProvider()), \
+         patch("app.db.mongo.append_guest_turn", return_value=None):
+        orch = AgentOrchestrator(db=None, session_id="guest-budget-test", user_id=None, model_id="gemini-3.5-flash-lite")
+        async for _ in orch.run_stream("now", chat_history=history):
+            pass
+
+    assert seen["messages"][:2] == ["recent", "recent reply"]
+    assert seen["messages"][2].endswith("now")
+    assert "The 2 oldest messages of this chat are left out" in seen["system"]
+    assert "search_past_conversations" not in seen["system"]  # guest: no such tool
+
+
+# --- tool schemas: enums and Optional types survive, empty descriptions are left out ---
+
+
+def test_tool_schemas_carry_enums_and_types():
+    from app.orchestrator.registry import tool_registry
+    from app.providers.models import LLMToolDeclaration
+
+    decls = {d["name"]: d for d in tool_registry.list_gemini_declarations()}
+    clock = LLMToolDeclaration(**decls["clock"])
+    props = clock.to_openai_schema()["function"]["parameters"]["properties"]
+    assert props["operation"]["enum"] == ["now", "convert", "offset", "diff"]
+    assert props["days_offset"]["type"] == "integer"
+    assert clock.to_gemini_schema()["parameters"]["properties"]["operation"]["type"] == "STRING"
+
+    remember = LLMToolDeclaration(**decls["remember_fact"]).to_openai_schema()["function"]["parameters"]
+    assert remember["properties"]["scope"]["enum"] == ["global", "space"]
+    assert "description" not in remember["properties"]["category"]
+    assert remember["required"] == ["fact"]
+
+
+def test_personalized_temporary_prompt_reads_memory_but_forbids_saving():
+    from app.orchestrator.agent import build_system_instruction
+
+    prompt = build_system_instruction("temporary_personalized", "", "", "\n<CoreProfile>\nLikes Go\n</CoreProfile>\n")
+    assert "Likes Go" in prompt
+    assert "cannot save or forget memories" in prompt
+    plain = build_system_instruction("temporary", "", "", "\n<CoreProfile>\nLikes Go\n</CoreProfile>\n")
+    assert "Likes Go" not in plain

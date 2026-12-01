@@ -131,35 +131,55 @@ async def test_search_memories_semantic_and_guest_guard():
         await session.commit()
 
 @pytest.mark.asyncio
-async def test_forget_fact_deactivates():
+async def test_forget_fact_erases_and_leaves_a_hashed_tombstone():
+    from app.db.models import MemoryTombstone
+    from app.services.memory_service import fact_hash
+
     test_user_id = str(uuid.uuid4())
-    mem_id = None
+    uid = uuid.UUID(test_user_id)
+    vector = [0.0] * 1023 + [1.0]
 
     async with AsyncSessionLocal() as session:
-        test_user = User(id=uuid.UUID(test_user_id), email=f"mem_test_{uuid.uuid4().hex[:6]}@example.com", password_hash="hash")
-        session.add(test_user)
+        session.add(User(id=uid, email=f"mem_test_{uuid.uuid4().hex[:6]}@example.com", password_hash="hash"))
         await session.flush()
-
-        mem = UserMemory(
-            user_id=uuid.UUID(test_user_id),
-            fact_content="Temporary fact to delete",
-            category="preference",
-            is_active=True
-        )
+        mem = UserMemory(user_id=uid, fact_content="Uses Windows 11", category="background", is_active=True, embedding=vector)
         session.add(mem)
         await session.commit()
         mem_id = mem.id
 
-    async with AsyncSessionLocal() as session:
-        res = await forget_fact(memory_id=str(mem_id), db=session, user_id=test_user_id)
-        await session.commit()
-        assert res["status"] == "DEACTIVATED"
+    try:
+        async with AsyncSessionLocal() as session:
+            res = await forget_fact(memory_id=str(mem_id), db=session, user_id=test_user_id)
+            await session.commit()
+            assert res["status"] == "ERASED"
 
-    async with AsyncSessionLocal() as session:
-        reloaded = (await session.execute(select(UserMemory).where(UserMemory.id == mem_id))).scalar_one()
-        u = (await session.execute(select(User).where(User.id == uuid.UUID(test_user_id)))).scalar_one()
-        assert reloaded.is_active is False
+        async with AsyncSessionLocal() as session:
+            assert (await session.execute(select(UserMemory).where(UserMemory.id == mem_id))).scalar_one_or_none() is None
+            stones = (await session.execute(select(MemoryTombstone).where(MemoryTombstone.user_id == uid))).scalars().all()
+            assert len(stones) == 1
+            # Only the hash and the embedding are kept, never the text.
+            assert stones[0].fact_pattern == fact_hash("uses windows 11")
+            assert "Windows" not in stones[0].fact_pattern
+            assert stones[0].embedding is not None
+            assert stones[0].expires_at is not None
 
-        await session.delete(reloaded)
-        await session.delete(u)
-        await session.commit()
+        # A proactive save of the same fact is blocked; an explicit ask overrides it.
+        async with AsyncSessionLocal() as session:
+            with patch("app.tools.memory_tool.get_embedding", return_value=vector):
+                blocked = await remember_fact(fact="Uses Windows 11", db=session, user_id=test_user_id)
+            await session.commit()
+            assert blocked["status"] == "SKIPPED_TOMBSTONE"
+
+        async with AsyncSessionLocal() as session:
+            with patch("app.tools.memory_tool.get_embedding", return_value=vector):
+                saved = await remember_fact(fact="Uses Windows 11", user_asked=True, db=session, user_id=test_user_id)
+            await session.commit()
+            assert saved.get("status") != "SKIPPED_TOMBSTONE"
+            assert (await session.execute(
+                select(UserMemory).where((UserMemory.user_id == uid) & (UserMemory.fact_content == "Uses Windows 11"))
+            )).scalar_one_or_none() is not None
+    finally:
+        async with AsyncSessionLocal() as session:
+            u = (await session.execute(select(User).where(User.id == uid))).scalar_one()
+            await session.delete(u)  # memories and tombstones cascade
+            await session.commit()

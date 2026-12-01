@@ -5,9 +5,11 @@ import { useModels } from '../../hooks/useModels';
 import { useChatStore } from '../../store/useChatStore';
 import { cn } from '../../lib/cn';
 import { MOTION_TRANSITION, fadeScale, useMotionSafe } from '../../lib/motion';
+import { formatTokens } from '../../lib/format';
 
 const OPTION_ID = (modelId) => `model-option-${modelId}`;
 
+// Lives in the composer, so the list opens upward from the trigger.
 export const ModelSelector = () => {
   const [isOpen, setIsOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
@@ -15,7 +17,21 @@ export const ModelSelector = () => {
   const listRef = useRef(null);
   const reducedMotion = useMotionSafe();
 
-  const { data: models, isLoading, isError, refetch } = useModels();
+  const { data: rawModels, isLoading, isError, refetch } = useModels();
+  // Grouped by provider (in the order providers first appear); keyboard order follows the groups.
+  const groups = useMemo(() => {
+    const byProvider = new Map();
+    (rawModels || []).forEach((model) => {
+      const key = model.provider || 'Other';
+      if (!byProvider.has(key)) byProvider.set(key, []);
+      byProvider.get(key).push(model);
+    });
+    return [...byProvider.entries()];
+  }, [rawModels]);
+  const models = useMemo(
+    () => (rawModels ? groups.flatMap(([, items]) => items) : rawModels),
+    [groups, rawModels]
+  );
   const selectedModelId = useChatStore((state) => state.selectedModel);
   const setSelectedModel = useChatStore((state) => state.setSelectedModel);
   const isStreaming = useChatStore((state) => state.isStreaming);
@@ -34,7 +50,7 @@ export const ModelSelector = () => {
       ? 'LOADING…'
       : isError
         ? 'OFFLINE'
-        : 'GEMINI FLASH';
+        : 'NO MODELS';
 
   const modelCount = models?.length || 0;
 
@@ -129,13 +145,11 @@ export const ModelSelector = () => {
         onClick={() => (isOpen ? close() : open())}
         onKeyDown={handleTriggerKeyDown}
         className={cn(
-          'inline-flex h-8 items-center gap-1.5 border border-line bg-panel px-2 text-caption font-mono tracking-wider transition-colors sm:gap-2 sm:px-2.5 sm:text-small',
-          isOpen
-            ? 'border-ink bg-hover text-ink'
-            : 'text-muted hover:border-line-strong hover:text-ink',
+          'inline-flex h-8 items-center gap-1.5 px-1.5 font-mono text-caption tracking-wider transition-colors sm:px-2',
+          isOpen ? 'bg-hover text-ink' : 'text-muted hover:bg-hover hover:text-ink',
           isStreaming && 'cursor-not-allowed opacity-60'
         )}
-        title="Select AI Model"
+        title={isStreaming ? "Can't switch models while a reply is generating" : 'Choose model'}
         aria-haspopup="listbox"
         aria-expanded={isOpen}
         aria-controls={isOpen ? 'model-listbox' : undefined}
@@ -147,17 +161,18 @@ export const ModelSelector = () => {
       >
         <span
           className={cn(
-            'size-1.5 rounded-full',
+            'size-1.5',
             isStreaming ? 'animate-pulse bg-ink' : isError ? 'bg-danger' : 'bg-ink'
           )}
         />
-        <span className="max-w-[70px] truncate font-semibold uppercase min-[360px]:max-w-[85px] min-[400px]:max-w-[120px] sm:max-w-[180px] md:max-w-[200px]">
+        <span className="max-w-[200px] truncate font-semibold uppercase sm:max-w-[180px]">
           {displayName}
         </span>
         <ChevronDown
           className={cn(
             'size-3 text-note transition-transform duration-150',
-            isOpen && 'rotate-180 text-ink'
+            !isOpen && 'rotate-180',
+            isOpen && 'text-ink'
           )}
         />
       </button>
@@ -171,23 +186,8 @@ export const ModelSelector = () => {
             animate="animate"
             exit="exit"
             transition={MOTION_TRANSITION}
-            className="fixed inset-x-2.5 top-12 z-50 max-w-md border border-line bg-canvas p-1 sm:absolute sm:inset-x-auto sm:right-0 sm:top-auto sm:mt-1.5 sm:w-80"
+            className="absolute bottom-full right-0 z-50 mb-1.5 w-[22rem] max-w-[calc(100vw-1.25rem)] border border-line bg-canvas p-1"
           >
-            <div className="flex items-center justify-between border-b border-line px-2.5 py-1.5">
-              <p className="font-mono text-caption uppercase tracking-widest text-note">
-                Available Models ({modelCount})
-              </p>
-              {isError && (
-                <button
-                  type="button"
-                  onClick={() => refetch()}
-                  className="font-mono text-caption uppercase text-danger hover:underline"
-                >
-                  Retry
-                </button>
-              )}
-            </div>
-
             {isError ? (
               <div className="space-y-2 p-3 text-center">
                 <p className="text-small text-muted">Unable to reach model service.</p>
@@ -205,69 +205,76 @@ export const ModelSelector = () => {
                 id="model-listbox"
                 role="listbox"
                 aria-label="Available models"
-                className="max-h-80 divide-y divide-line/40 overflow-y-auto p-1"
+                className="max-h-80 overflow-y-auto"
               >
-                {models?.map((model, index) => {
-                  const isSelected = model.id === (activeModel?.id || selectedModelId);
-                  const isActive = index === activeIndex;
-                  return (
-                    <div
-                      key={model.id}
-                      id={OPTION_ID(model.id)}
-                      data-index={index}
-                      role="option"
-                      aria-selected={isSelected}
-                      tabIndex={-1}
-                      onMouseMove={() => setActiveIndex(index)}
-                      onClick={() => select(model)}
-                      className={cn(
-                        'group flex w-full cursor-pointer flex-col gap-1 p-2 text-left transition-colors',
-                        isActive || isSelected
-                          ? 'bg-panel text-ink'
-                          : 'text-muted hover:bg-hover hover:text-ink',
-                        isActive && 'outline outline-1 outline-offset-[-1px] outline-ink/30'
-                      )}
+                {groups.map(([provider, items]) => (
+                  <div key={provider} role="group" aria-label={provider}>
+                    <p
+                      aria-hidden="true"
+                      className="px-2 pb-0.5 pt-2 font-mono text-caption uppercase tracking-widest text-note first:pt-1"
                     >
-                      <div className="flex items-center justify-between gap-1.5">
-                        <div className="flex min-w-0 items-center gap-1.5">
-                          <span className="truncate text-small font-medium tracking-tight text-ink">
+                      {provider}
+                    </p>
+                    {items.map((model) => {
+                      const index = models.indexOf(model);
+                      const isSelected = model.id === (activeModel?.id || selectedModelId);
+                      const isActive = index === activeIndex;
+                      return (
+                        <div
+                          key={model.id}
+                          id={OPTION_ID(model.id)}
+                          data-index={index}
+                          role="option"
+                          aria-selected={isSelected}
+                          tabIndex={-1}
+                          title={model.description || undefined}
+                          onMouseMove={() => setActiveIndex(index)}
+                          onClick={() => select(model)}
+                          className={cn(
+                            'flex min-h-8 cursor-pointer items-center gap-2 border-l-2 py-1 pl-2 pr-1.5 transition-colors',
+                            isSelected
+                              ? 'border-accent bg-accent-tint text-ink'
+                              : 'border-transparent text-muted hover:text-ink',
+                            isActive && !isSelected && 'bg-hover',
+                            isActive && 'outline outline-1 outline-offset-[-1px] outline-line-strong'
+                          )}
+                        >
+                          <span className="min-w-0 flex-1 truncate text-small font-medium text-ink">
                             {model.name}
                           </span>
-                          <span className="shrink-0 rounded-bench border border-line px-1 py-0.2 font-mono text-caption uppercase text-note">
-                            {model.provider}
+                          {/* Fixed slots keep the icons in columns when a model lacks one. */}
+                          <span className="flex shrink-0 items-center gap-1.5 font-mono text-caption text-note">
+                            <span className="flex size-3.5 items-center justify-center">
+                              {model.supports_vision && (
+                                <Eye className="size-3.5" aria-label="Vision" role="img">
+                                  <title>Can read images</title>
+                                </Eye>
+                              )}
+                            </span>
+                            <span className="flex size-3.5 items-center justify-center">
+                              {model.supports_tools && (
+                                <Wrench className="size-3" aria-label="Tools" role="img">
+                                  <title>Can use tools</title>
+                                </Wrench>
+                              )}
+                            </span>
+                            <span
+                              className="min-w-[3.25rem] text-right"
+                              title={`${model.context_window.toLocaleString()}-token context window`}
+                            >
+                              {formatTokens(model.context_window)}
+                            </span>
                           </span>
+                          {isSelected ? (
+                            <Check className="size-3.5 shrink-0 text-accent" />
+                          ) : (
+                            <span className="size-3.5 shrink-0" />
+                          )}
                         </div>
-                        {isSelected && <Check className="size-3.5 shrink-0 text-ink" />}
-                      </div>
-
-                      <p className="line-clamp-1 text-small leading-tight text-muted">
-                        {model.description}
-                      </p>
-
-                      <div className="mt-1 flex items-center gap-2 font-mono text-caption text-note">
-                        {model.supports_vision && (
-                          <span
-                            className="inline-flex items-center gap-0.5 text-ink/70"
-                            title="Supports image attachments"
-                          >
-                            <Eye className="size-2.5" /> Vision
-                          </span>
-                        )}
-                        {model.supports_tools && (
-                          <span
-                            className="inline-flex items-center gap-0.5"
-                            title="Supports ReAct tool calling"
-                          >
-                            <Wrench className="size-2.5" /> Tools
-                          </span>
-                        )}
-                        <span className="ml-auto text-caption">
-                          {Math.round(model.context_window / 1024)}k ctx
-                        </span>
-                      </div>
-                    </div>
-                  );
-                })}
+                      );
+                    })}
+                  </div>
+                ))}
               </div>
             )}
           </Motion.div>

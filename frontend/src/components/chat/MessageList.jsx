@@ -10,6 +10,19 @@ import { blockMode, collectBlockReplies, latestModelIndex } from '../../render/r
 // smoother. Above it, windowing keeps long transcripts responsive.
 const VIRTUALIZE_THRESHOLD = 25;
 
+// Reply indexes whose model differs from the previous reply's: the model name is
+// shown there only, so a chat on one model doesn't repeat it on every turn.
+const modelChangeIndexes = (messages) => {
+  const changed = new Set();
+  let previous = null;
+  messages.forEach((message, index) => {
+    if (message.role !== 'model') return;
+    if (message.model && message.model !== previous) changed.add(index);
+    if (message.model) previous = message.model;
+  });
+  return changed;
+};
+
 const renderMessage = (message, index, messages, isStreaming, onEditPrompt, onRegenerate, blocks) => (
   <MessageItem
     key={message.id || index}
@@ -23,6 +36,7 @@ const renderMessage = (message, index, messages, isStreaming, onEditPrompt, onRe
     blockReplies={message.role === 'model' ? blocks.replies.get(message.id) || null : null}
     blockMode={blockMode({ isLatest: index === blocks.latest, isStreaming })}
     onBlockReply={blocks.onBlockReply}
+    showModel={message.role === 'model' && blocks.modelChanged.has(index)}
   />
 );
 
@@ -45,6 +59,7 @@ export const MessageList = ({
     () => ({
       replies: collectBlockReplies(messages),
       latest: latestModelIndex(messages),
+      modelChanged: modelChangeIndexes(messages),
       onBlockReply
     }),
     [messages, onBlockReply]

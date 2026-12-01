@@ -40,11 +40,23 @@ export function parseChart(lines, arg = '') {
   });
   const [first, ...rest] = data;
   // Small models sometimes use | instead of commas.
-  const split = first && first.includes('|') && !first.includes(',') ? pipeCells : (l) => cells(l, ',');
-  const columns = first ? split(first) : [];
+  const usePipes = first && first.includes('|') && !first.includes(',');
+  const split = usePipes ? pipeCells : (l) => cells(l, ',');
+  // Unquoted thousands separators ("Top 1,000,000", "1,940") split one cell into
+  // several. When a line has more cells than its counterpart, retry with digit
+  // groups glued back together.
+  const fit = (line, width) => {
+    const c = split(line);
+    if (usePipes || !width || c.length <= width) return c;
+    const glued = cells(line.replace(/(\d),(?=\d{3}(?!\d))/g, '$1\u241F'), ',').map((x) => x.replaceAll('\u241F', ','));
+    if (glued.length < width) return c;
+    warnings.push(`unquoted thousands separator in "${line.trim()}"; quote the cell`);
+    return glued;
+  };
+  const columns = first ? fit(first, typicalWidth(rest.map(split))) : [];
   const rows = [];
   for (const line of rest) {
-    const c = split(line);
+    const c = fit(line, columns.length);
     if (c.length > columns.length) warnings.push(`row "${line.trim()}" has more cells than columns`);
     const vals = columns.slice(1).map((_, i) => num(c[i + 1]));
     if (vals.every((v) => v === null)) { warnings.push(`skipped row "${line.trim()}": no numbers`); continue; }
@@ -52,4 +64,14 @@ export function parseChart(lines, arg = '') {
   }
   if (columns.length && columns.length < 2) warnings.push('a chart needs a label column and at least one value column');
   return { type: pickType(arg || h.type), title: h.title, subtitle: h.subtitle, unit: h.unit, columns, rows, warnings };
+}
+
+// Most common cell count among data rows (ties → the wider one); 0 when there are none.
+function typicalWidth(rowCells) {
+  const counts = new Map();
+  for (const c of rowCells) counts.set(c.length, (counts.get(c.length) || 0) + 1);
+  let best = 0;
+  let bestN = 0;
+  for (const [w, n] of counts) if (n > bestN || (n === bestN && w > best)) { best = w; bestN = n; }
+  return best;
 }

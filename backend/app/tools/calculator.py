@@ -38,12 +38,12 @@ def validate_math_ast(expression: str) -> None:
             raise ValueError(f"Disallowed operation in mathematical expression: {type(node).__name__}")
 
 class CalculatorInput(BaseModel):
-    expression: str = Field(description="Mathematical expression to evaluate (e.g. 'sqrt(144) + 15 * 3')")
-    convert_to: Optional[str] = Field(default=None, description="Optional unit conversion target (e.g. 'miles', 'degC', 'kg')")
+    expression: str = Field(description="Expression, e.g. 'sqrt(144) + 15*3', or a quantity like '5 km' to convert.")
+    convert_to: Optional[str] = Field(default=None, description="Target unit, e.g. miles, degC, kg.")
 
 @tool_registry.register(
     name="calculator",
-    description="Performs exact mathematical computations and physical unit conversions without relying on LLM arithmetic.",
+    description="Exact math and unit conversion. Use it instead of doing arithmetic yourself.",
     parameters_model=CalculatorInput,
     is_safe=True,
     timeout_seconds=5.0

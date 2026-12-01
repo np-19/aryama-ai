@@ -38,6 +38,8 @@ export const ChatView = () => {
   const currentImages = useChatStore((state) => state.currentImages);
   const currentUsage = useChatStore((state) => state.currentUsage);
   const selectedModel = useChatStore((state) => state.selectedModel);
+  const isTemporaryChat = useChatStore((state) => state.isTemporaryChat);
+  const temporaryPersonalized = useChatStore((state) => state.temporaryPersonalized);
 
   const requestComposerFocus = useUIStore((state) => state.requestComposerFocus);
 
@@ -67,7 +69,7 @@ export const ChatView = () => {
       if (cancelled || consumedLocationPromptRef.current) return;
       consumedLocationPromptRef.current = true;
       const { initialPrompt, initialAttachments, initialFile, initialIsImage } = state;
-      navigate(location.pathname, {
+      navigate(location.pathname + location.search, {
         replace: true,
         state: { spaceId: state.spaceId || routeSpaceId, spaceName: state.spaceName }
       });
@@ -180,13 +182,13 @@ export const ChatView = () => {
     return (
       <div className="flex flex-1 items-center justify-center p-6">
         <div className="w-full max-w-md border border-line bg-panel p-6">
-          <p className="label">Private session</p>
+          <p className="label">Private chat</p>
           <h2 className="mt-2 text-title font-semibold tracking-[-0.02em]">
-            Sign in to open this session.
+            Sign in to open this chat.
           </h2>
           <p className="mt-2 text-small leading-6 text-muted">
-            Session history, documents, and memory are tied to your account. After
-            signing in, you will return to this session if it belongs to you.
+            Chats, files and memory belong to your account. After you sign in, you'll
+            come back to this chat if it's yours.
           </p>
           <Button
             variant="primary"
@@ -196,7 +198,7 @@ export const ChatView = () => {
             Sign in
           </Button>
           <Button variant="ghost" className="mt-1 w-full" onClick={() => navigate('/')}>
-            Back to new session
+            Start a new chat
           </Button>
         </div>
       </div>
@@ -222,7 +224,7 @@ export const ChatView = () => {
           onSend={handleSend}
           placeholder={
             activeSpace
-              ? `Ask anything about ${activeSpace.name} or uploaded documents…`
+              ? `Ask about ${activeSpace.name} or its files…`
               : undefined
           }
         />
@@ -235,9 +237,9 @@ export const ChatView = () => {
     return (
       <div className="flex flex-1 items-center justify-center p-6">
         <div className="w-full max-w-md border border-line bg-panel p-6">
-          <p className="label">{notFound ? 'Missing session' : 'Connection error'}</p>
+          <p className="label">{notFound ? 'Chat not found' : 'Connection error'}</p>
           <h2 className="mt-2 text-title font-semibold tracking-[-0.02em]">
-            {notFound ? 'This session is no longer available.' : 'Could not load the session.'}
+            {notFound ? 'This chat is no longer available.' : 'Could not load the chat.'}
           </h2>
           <p className="mt-2 text-small leading-6 text-muted">
             {notFound
@@ -249,7 +251,7 @@ export const ChatView = () => {
             className="mt-5 w-full"
             onClick={() => (notFound ? navigate('/') : sessionQuery.refetch())}
           >
-            {notFound ? 'Start a new session' : 'Retry'}
+            {notFound ? 'Start a new chat' : 'Retry'}
           </Button>
         </div>
       </div>
@@ -257,6 +259,35 @@ export const ChatView = () => {
   }
 
   const empty = displayMessages.length === 0;
+  const composerPlaceholder = activeSpace ? `Ask about ${activeSpace.name} or its files…` : undefined;
+
+  // Empty temporary chat: heading and composer in the middle of the screen.
+  if (empty && authenticated && isTemporaryChat) {
+    return (
+      <div className="flex h-full min-h-0 flex-col overflow-y-auto">
+        <div className="flex flex-1 flex-col justify-center py-10 pb-[12vh]">
+          <ChatColumn className="text-center">
+            <h1 className="text-heading font-semibold tracking-[-0.02em] text-ink">
+              Temporary chat{activeSpace ? ` in ${activeSpace.name}` : ''}
+            </h1>
+            <p className="mx-auto mt-2 max-w-lg text-body leading-6 text-muted">
+              {temporaryPersonalized
+                ? `This chat can use your saved memory${activeSpace ? ` and this Space's` : ''}, but not your earlier chats. It won't appear in your history unless you save it.`
+                : `This chat won't use your memory${activeSpace ? `, only this Space's instructions` : ''}. It won't appear in your history unless you save it.`}
+            </p>
+          </ChatColumn>
+          <div className="mt-6">
+            <ChatComposer
+              onSend={handleSend}
+              isEmpty
+              variant="centered"
+              placeholder={composerPlaceholder}
+            />
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -303,11 +334,9 @@ export const ChatView = () => {
 
       <ChatComposer
         onSend={handleSend}
-        placeholder={
-          activeSpace
-            ? `Ask anything about ${activeSpace.name} or uploaded documents…`
-            : undefined
-        }
+        messages={displayMessages}
+        isEmpty={empty}
+        placeholder={composerPlaceholder}
       />
     </div>
   );

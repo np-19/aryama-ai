@@ -6,10 +6,16 @@ import { useChatStore } from '../../store/useChatStore';
 import { useUIStore } from '../../store/useUIStore';
 import { useAuthStore } from '../../store/useAuthStore';
 import { useModels } from '../../hooks/useModels';
+import { useActiveSession } from '../../hooks/useActiveSession';
+import { useSaveTemporaryChat } from '../../hooks/useSessions';
 import { ChatColumn } from '../layout/ChatColumn';
+import { ModelSelector } from './ModelSelector';
+import { ContextUsage } from './ContextUsage';
+import { useContextUsage } from '../../hooks/useContextUsage';
 import { ALL_UPLOAD_ACCEPT, MAX_FILE_BYTES, MAX_UPLOAD_FILES } from '../../lib/constants';
 import { formatBytes } from '../../lib/format';
 import { cn } from '../../lib/cn';
+import { shortcut } from '../../lib/keys';
 
 const GUEST_MAX_BYTES = 3 * 1024 * 1024; // 3 MB for guests
 const GUEST_MAX_CHARS = 3000;
@@ -19,7 +25,14 @@ const makeAttachmentId = () =>
     ? crypto.randomUUID()
     : `att-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 
-export const ChatComposer = ({ onSend, placeholder }) => {
+// variant: 'docked' sits at the bottom of the chat; 'centered' sits mid-screen (empty temporary chat).
+export const ChatComposer = ({
+  onSend,
+  placeholder,
+  isEmpty = false,
+  variant = 'docked',
+  messages
+}) => {
   const navigate = useNavigate();
   const textareaRef = useRef(null);
   const fileInputRef = useRef(null);
@@ -35,7 +48,11 @@ export const ChatComposer = ({ onSend, placeholder }) => {
   const isStreaming = useChatStore((state) => state.isStreaming);
   const abortStream = useChatStore((state) => state.abortStream);
   const selectedModelId = useChatStore((state) => state.selectedModel);
+  const isTemporaryChat = useChatStore((state) => state.isTemporaryChat);
   const { data: models } = useModels();
+  const { sessionId } = useActiveSession();
+  const saveTemporaryChat = useSaveTemporaryChat();
+  const contextUsage = useContextUsage(messages);
 
   const activeModel =
     models?.find((m) => m.id === selectedModelId) ||
@@ -81,13 +98,13 @@ export const ChatComposer = ({ onSend, placeholder }) => {
 
     const remainingSlots = MAX_UPLOAD_FILES - attachments.length;
     if (remainingSlots <= 0) {
-      toast.error(`Maximum ${MAX_UPLOAD_FILES} files can be attached per message.`);
+      toast.error(`You can attach up to ${MAX_UPLOAD_FILES} files per message.`);
       return;
     }
 
     const toProcess = validFiles.slice(0, remainingSlots);
     if (validFiles.length > remainingSlots) {
-      toast.info(`Only the first ${remainingSlots} file(s) were added (max ${MAX_UPLOAD_FILES}).`);
+      toast.info(`Added the first ${remainingSlots} files. The limit is ${MAX_UPLOAD_FILES}.`);
     }
 
     const maxBytes = authenticated ? MAX_FILE_BYTES : GUEST_MAX_BYTES;
@@ -97,20 +114,20 @@ export const ChatComposer = ({ onSend, placeholder }) => {
       const isImage = file.type.startsWith('image/');
       if (isImage && !supportsVision) {
         toast.error(
-          `The active model (${activeModel?.name || 'Selected model'}) does not support image attachments. Please switch to a vision model.`
+          `${activeModel?.name || 'This model'} can't read images. Switch to a model marked Vision.`
         );
         continue;
       }
       if (file.size > maxBytes) {
         if (!authenticated) {
-          toast.error(`"${file.name}" exceeds the 3MB guest limit. Sign in for 10MB uploads.`, {
+          toast.error(`${file.name} is over the 3 MB guest limit. Sign in to upload up to 10 MB.`, {
             action: {
               label: 'Sign in',
               onClick: () => navigate('/login')
             }
           });
         } else {
-          toast.error(`"${file.name}" must be 10 MB or smaller.`);
+          toast.error(`${file.name} is over the 10 MB limit.`);
         }
         continue;
       }
@@ -142,14 +159,14 @@ export const ChatComposer = ({ onSend, placeholder }) => {
     const hasImage = attachments.some((att) => att.isImage);
     if (hasImage && !supportsVision) {
       toast.error(
-        `The active model (${activeModel?.name || 'Selected model'}) does not support image attachments. Please remove the image or select a vision model.`
+        `${activeModel?.name || 'This model'} can't read images. Remove the image or switch to a model marked Vision.`
       );
       return;
     }
 
     if (!authenticated && text.length > GUEST_MAX_CHARS) {
       toast.error(
-        `Guest prompts are limited to ${GUEST_MAX_CHARS.toLocaleString()} characters (currently ${text.length.toLocaleString()}). Sign in to send larger prompts.`,
+        `Guest messages are limited to ${GUEST_MAX_CHARS.toLocaleString()} characters (this one has ${text.length.toLocaleString()}). Sign in to send longer ones.`,
         {
           action: {
             label: 'Sign in',
@@ -187,6 +204,26 @@ export const ChatComposer = ({ onSend, placeholder }) => {
   };
 
   const canSend = Boolean(prompt.trim() || attachments.length > 0);
+  // The empty temporary screen says so in its heading; the marker is for a running chat.
+  const showTemporary = authenticated && isTemporaryChat && !isEmpty;
+  const showHint = isEmpty && variant === 'docked';
+
+  const saveChat = () => {
+    if (!sessionId) return;
+    saveTemporaryChat.mutate(sessionId, {
+      onSuccess: (result) => {
+        // The URL loses ?temporary-chat, so AppShell switches the chat back to normal.
+        navigate(`/c/${sessionId}`, { replace: true });
+        toast.success(
+          result?.memory_jobs > 0
+            ? "Chat saved. Aryama will remember what's useful from it."
+            : 'Chat saved to your history.'
+        );
+      },
+      onError: (err) => toast.error(err?.message || 'Could not save the chat.')
+    });
+  };
+  const showGuestCount = !authenticated && prompt.length > 2000;
 
   const handleDragEnter = (event) => {
     event.preventDefault();
@@ -213,7 +250,7 @@ export const ChatComposer = ({ onSend, placeholder }) => {
   };
 
   return (
-    <div className="shrink-0 border-t border-line bg-canvas py-3">
+    <div className={cn('shrink-0', variant === 'docked' && 'border-t border-line bg-canvas py-3')}>
       <ChatColumn
         as="form"
         onSubmit={handleSubmit}
@@ -225,7 +262,7 @@ export const ChatComposer = ({ onSend, placeholder }) => {
           'relative border bg-raised transition-colors',
           isDragging
             ? 'border-ink border-dashed bg-hover'
-            : 'border-line-strong focus-within:border-ink'
+            : 'border-line-strong focus-within:border-accent'
         )}
       >
         {isDragging && (
@@ -282,7 +319,7 @@ export const ChatComposer = ({ onSend, placeholder }) => {
           </div>
         )}
 
-        <div className="flex items-end gap-2 px-2.5 py-2">
+        <div className="flex flex-wrap items-end gap-x-2 gap-y-1 px-2.5 py-2 sm:flex-nowrap">
           <input
             ref={fileInputRef}
             type="file"
@@ -327,16 +364,20 @@ export const ChatComposer = ({ onSend, placeholder }) => {
                 attachFiles(pastedFiles);
               }
             }}
-            placeholder={placeholder || "Describe a task, ask a question, attach up to 10 files, or paste…"}
+            placeholder={placeholder || 'Ask anything or describe a task…'}
             aria-label="Message"
-            className="max-h-[200px] min-h-[36px] w-full resize-none bg-transparent py-1.5 text-body leading-6 text-ink outline-none placeholder:text-note"
+            className="order-first max-h-[200px] min-h-[36px] w-full resize-none sm:order-none sm:w-auto sm:flex-1 bg-transparent py-1.5 text-body leading-6 text-ink outline-none placeholder:text-note"
           />
+
+          <div className="ml-auto sm:ml-0">
+            <ModelSelector />
+          </div>
 
           {isStreaming ? (
             <button
               type="button"
               onClick={abortStream}
-              className="flex size-8 shrink-0 items-center justify-center border border-ink bg-inverse text-inverse-ink transition-opacity hover:opacity-90"
+              className="flex size-8 shrink-0 items-center justify-center border border-accent bg-accent text-accent-ink transition-opacity hover:opacity-90"
               aria-label="Stop generation"
               title="Stop generation"
             >
@@ -361,24 +402,40 @@ export const ChatComposer = ({ onSend, placeholder }) => {
         </div>
       </ChatColumn>
 
-      <ChatColumn className="mt-2 flex items-center justify-between px-1 font-mono text-caption uppercase tracking-[0.12em] text-note">
-        <span className="flex items-center gap-2">
-          <span>{authenticated ? 'Enter send / Shift+Enter newline' : 'Guest session'}</span>
-          {!authenticated && prompt.length > 2000 && (
-            <span
-              className={cn(
-                'rounded-bench px-1 py-0.5 font-mono text-caption font-semibold',
-                prompt.length > GUEST_MAX_CHARS ? 'bg-danger/20 text-danger' : 'text-muted'
-              )}
-            >
-              {prompt.length.toLocaleString()} / {GUEST_MAX_CHARS.toLocaleString()}
-            </span>
+      {(showTemporary || showGuestCount || showHint || contextUsage) && (
+        <ChatColumn className="mt-2 flex items-center justify-between gap-3 px-1 font-mono text-caption uppercase tracking-[0.12em] text-note">
+          <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+            {showTemporary && (
+              <span className="flex items-center gap-2 text-accent">
+                Temporary chat · not in your history
+                {sessionId && (
+                  <button
+                    type="button"
+                    onClick={saveChat}
+                    disabled={isStreaming || saveTemporaryChat.isPending}
+                    className="uppercase text-ink underline decoration-line-strong underline-offset-2 transition-colors hover:decoration-ink disabled:opacity-40"
+                  >
+                    {saveTemporaryChat.isPending ? 'Saving…' : 'Save chat'}
+                  </button>
+                )}
+              </span>
+            )}
+            {showHint && <span>Enter to send · Shift+Enter for a new line</span>}
+            {showGuestCount && (
+              <span className={prompt.length > GUEST_MAX_CHARS ? 'text-danger' : 'text-muted'}>
+                {prompt.length.toLocaleString()} / {GUEST_MAX_CHARS.toLocaleString()} characters
+              </span>
+            )}
+          </span>
+          {contextUsage ? (
+            <ContextUsage usage={contextUsage} />
+          ) : (
+            showHint && (
+              <span className="hidden shrink-0 sm:inline">{shortcut('mod', '/')} shortcuts</span>
+            )
           )}
-        </span>
-        <span className="hidden sm:inline">
-          {authenticated ? '⌘/ shortcuts' : 'Sign in to save chats'}
-        </span>
-      </ChatColumn>
+        </ChatColumn>
+      )}
     </div>
   );
 };

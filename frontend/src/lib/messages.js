@@ -85,7 +85,8 @@ export const normalizeHistory = (messages = []) => {
           duration_ms: nextMeta.duration_ms ?? null,
           model: nextMeta.model || null,
           usage,
-          interrupted: Boolean(nextMeta.interrupted)
+          interrupted: Boolean(nextMeta.interrupted),
+          stopReason: nextMeta.stop_reason || null
         });
         i++; // skip next as it is paired
       }
@@ -103,7 +104,8 @@ export const normalizeHistory = (messages = []) => {
         duration_ms: currentMeta.duration_ms ?? null,
         model: currentMeta.model || null,
         usage: null,
-        interrupted: Boolean(currentMeta.interrupted)
+        interrupted: Boolean(currentMeta.interrupted),
+        stopReason: currentMeta.stop_reason || null
       });
     }
   }

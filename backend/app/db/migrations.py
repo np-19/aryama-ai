@@ -30,6 +30,8 @@ async def ensure_memory_v2_schema(conn) -> None:
     # 4. Add columns to sessions
     await conn.execute(text("ALTER TABLE sessions ADD COLUMN IF NOT EXISTS is_temporary BOOLEAN NOT NULL DEFAULT FALSE;"))
     await conn.execute(text("ALTER TABLE sessions ADD COLUMN IF NOT EXISTS last_summarized_turn_seq INT NOT NULL DEFAULT 0;"))
+    await conn.execute(text("ALTER TABLE sessions ADD COLUMN IF NOT EXISTS context_summary TEXT NOT NULL DEFAULT '';"))
+    await conn.execute(text("ALTER TABLE sessions ADD COLUMN IF NOT EXISTS context_summary_until TIMESTAMPTZ;"))
 
     # 5. Add columns to messages
     await conn.execute(text("ALTER TABLE messages ADD COLUMN IF NOT EXISTS user_id UUID REFERENCES users(id) ON DELETE CASCADE;"))

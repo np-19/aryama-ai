@@ -32,19 +32,22 @@ class ToolRegistry:
                 "required": schema.get("required", [])
             }
             for prop_name, prop_data in schema.get("properties", {}).items():
-                p_type = prop_data.get("type", "string").upper()
-                if p_type == "INTEGER":
-                    p_type = "INTEGER"
-                elif p_type == "NUMBER":
-                    p_type = "NUMBER"
-                elif p_type == "BOOLEAN":
-                    p_type = "BOOLEAN"
-                else:
+                # Optional[X] comes as anyOf [X, null]: describe it as X.
+                base = prop_data
+                for option in prop_data.get("anyOf", []):
+                    if option.get("type") != "null":
+                        base = option
+                        break
+                p_type = str(base.get("type", "string")).upper()
+                if p_type not in ("INTEGER", "NUMBER", "BOOLEAN"):
                     p_type = "STRING"
-                clean_schema["properties"][prop_name] = {
-                    "type": p_type,
-                    "description": prop_data.get("description", "")
-                }
+                prop: Dict[str, Any] = {"type": p_type}
+                if prop_data.get("description"):
+                    prop["description"] = prop_data["description"]
+                # Literal[...] fields: the model picks from a fixed list.
+                if base.get("enum") and p_type == "STRING":
+                    prop["enum"] = [str(v) for v in base["enum"]]
+                clean_schema["properties"][prop_name] = prop
 
             self._tools[name] = func
             self._definitions[name] = ToolDefinition(

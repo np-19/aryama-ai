@@ -33,6 +33,7 @@ export const streamChatResponse = async ({
   imageFile,
   documentFile,
   isTemporary = false,
+  temporaryPersonalized = false,
   truncateFromMessageId = null,
   skipSaveUserMessage = false,
   replyTo = null,
@@ -52,6 +53,7 @@ export const streamChatResponse = async ({
   if (spaceId) form.append('space_id', spaceId);
   if (model) form.append('model', model);
   if (isTemporary) form.append('is_temporary', 'true');
+  if (isTemporary && temporaryPersonalized) form.append('temp_personalized', 'true');
   if (truncateFromMessageId) form.append('truncate_from_message_id', truncateFromMessageId);
   if (skipSaveUserMessage) form.append('skip_save_user_message', 'true');
   // Marks this turn as the answer to a choices/form block: {message_id, block_index, kind}.
@@ -100,6 +102,7 @@ export const streamChatResponse = async ({
             imageFile,
             documentFile,
             isTemporary,
+            temporaryPersonalized,
             truncateFromMessageId,
             skipSaveUserMessage,
             replyTo,

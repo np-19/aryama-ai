@@ -142,7 +142,7 @@ export function Preview() {
                   <p className="m-0 mb-1 font-mono text-caption tracking-[0.14em] text-muted uppercase">
                     You | reply to block {k}
                   </p>
-                  <p className="m-0 border border-line bg-raised px-3 py-2 font-mono text-[12.5px] leading-6 whitespace-pre-wrap">
+                  <p className="m-0 border border-line bg-raised px-3 py-2 font-mono text-small leading-6 whitespace-pre-wrap">
                     {text}
                   </p>
                 </div>

@@ -1,15 +1,21 @@
 import { create } from 'zustand';
 import { getStoredThemeMode, THEME_KEY } from '../lib/theme';
 import {
+  ACCENT_KEY,
   APP_PALETTE_KEY,
   BLOCK_PALETTE_KEY,
+  DEFAULT_ACCENT,
+  DEFAULT_TEXT_SIZE,
+  TEXT_SIZE_KEY,
+  isAccent,
   isPalette,
+  isTextSize,
   readPalettePref,
+  readPref,
   writePalettePref
 } from '../lib/palette';
 
 const SHOW_TURN_TOKENS_KEY = 'bench.showTurnTokens';
-const SHOW_CONTEXT_METER_KEY = 'bench.showContextMeter';
 
 const readBoolPref = (key, fallback = false) => {
   if (typeof window === 'undefined') return fallback;
@@ -60,6 +66,18 @@ export const useUIStore = create((set, get) => ({
     writePalettePref(APP_PALETTE_KEY, value);
     set({ appPalette: value });
   },
+  accent: readPref(ACCENT_KEY, isAccent, DEFAULT_ACCENT),
+  setAccent: (value) => {
+    if (!isAccent(value)) return;
+    writePalettePref(ACCENT_KEY, value);
+    set({ accent: value });
+  },
+  textSize: readPref(TEXT_SIZE_KEY, isTextSize, DEFAULT_TEXT_SIZE),
+  setTextSize: (value) => {
+    if (!isTextSize(value)) return;
+    writePalettePref(TEXT_SIZE_KEY, value);
+    set({ textSize: value });
+  },
 
   sidebarOpen: initialSidebarOpen,
   setSidebarOpen: (sidebarOpen) => set({ sidebarOpen }),
@@ -106,18 +124,6 @@ export const useUIStore = create((set, get) => ({
     const next = !get().showTurnTokens;
     writeBoolPref(SHOW_TURN_TOKENS_KEY, next);
     set({ showTurnTokens: next });
-  },
-
-  showContextMeter: readBoolPref(SHOW_CONTEXT_METER_KEY, false),
-  setShowContextMeter: (value) => {
-    const next = Boolean(value);
-    writeBoolPref(SHOW_CONTEXT_METER_KEY, next);
-    set({ showContextMeter: next });
-  },
-  toggleShowContextMeter: () => {
-    const next = !get().showContextMeter;
-    writeBoolPref(SHOW_CONTEXT_METER_KEY, next);
-    set({ showContextMeter: next });
   },
 
   settingsOpen: false,

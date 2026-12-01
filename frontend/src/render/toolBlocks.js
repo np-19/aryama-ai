@@ -24,6 +24,13 @@ export const stepDetail = (tool) => {
       return firstLine(args.code);
     case 'remember_fact':
       return args.fact || '';
+    case 'forget_fact':
+      return ''; // only a memory id, nothing readable
+    case 'compact_context':
+      if (!args.messages) return '';
+      return tool.status === 'running'
+        ? `summarizing ${args.messages} older messages`
+        : `${args.messages} older messages summarized`;
     default: {
       if (typeof args.query === 'string') return args.query;
       const firstString = Object.values(args).find((v) => typeof v === 'string' && v.trim());

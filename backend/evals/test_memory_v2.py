@@ -240,6 +240,9 @@ async def test_incognito_mode_clean_slate_and_disabled_memory():
         db.add(test_user)
         await db.commit()
         await db.refresh(test_user)
+        # The profile is read from live memory rows, not compiled_memory_profile.
+        db.add(UserMemory(user_id=test_user.id, fact_content="Prefers PyTorch over JAX", category="preference"))
+        await db.commit()
 
         sess = DbSession(user_id=test_user.id, title="Temp Chat", is_temporary=True)
         db.add(sess)
@@ -255,6 +258,22 @@ async def test_incognito_mode_clean_slate_and_disabled_memory():
         )
         temp_ctx = await temp_orch._build_memory_context()
         assert temp_ctx["core_profile"] == ""
+
+        # 1b. Personalized temporary chat reads the profile (it still writes nothing)
+        pers_orch = AgentOrchestrator(
+            db=db,
+            session_id=str(sess.id),
+            user_id=str(test_user.id),
+            is_temporary=True,
+            temp_personalized=True
+        )
+        pers_ctx = await pers_orch._build_memory_context()
+        assert "Prefers PyTorch" in pers_ctx["core_profile"]
+
+        # temp_personalized is ignored outside a temporary chat
+        assert AgentOrchestrator(
+            db=db, session_id=str(sess.id), user_id=str(test_user.id), temp_personalized=True
+        ).temp_personalized is False
 
         # 2. Regular chat loads compiled profile
         reg_sess = DbSession(user_id=test_user.id, title="Regular Chat", is_temporary=False)

@@ -90,6 +90,20 @@ for (const theme of THEMES) {
   }
 }
 
+// Code surfaces (code blocks, raw output) carry their own text and background tokens.
+for (const theme of THEMES) {
+  for (const [token, minimum] of [['code-ink', 7], ['code-muted', 4.5]]) {
+    for (const surface of ['code-bg', 'code-panel']) {
+      const foreground = resolve(theme.tokens, token);
+      const background = resolve(theme.tokens, surface);
+      const value = foreground && background ? ratio(foreground, background) : 0;
+      const ok = value >= minimum;
+      if (!ok) failures += 1;
+      console.log(`${ok ? '✓' : '✗'} ${theme.name.padEnd(5)} --${token} on ${surface.padEnd(10)} ${value.toFixed(2)} (min ${minimum})`);
+    }
+  }
+}
+
 // App accent: used as link text on every surface, and as a fill under --accent-ink.
 const APP_PALETTES = ['mono', 'soft', 'rich'];
 const check = (label, foreground, background, minimum) => {
@@ -104,18 +118,26 @@ const check = (label, foreground, background, minimum) => {
   console.log(`${ok ? '✓' : '✗'} ${label.padEnd(42)} ${value.toFixed(2)} (min ${minimum})`);
 };
 
+const ACCENTS = ['blue', 'teal', 'green', 'amber', 'orange', 'rose', 'purple'];
+
 for (const theme of THEMES) {
   for (const palette of APP_PALETTES) {
     const selector = `[data-app-palette="${palette}"]`;
     // Dark palettes inherit light values unless the dark rule overrides them (mono uses var() refs).
     const darkRule = theme.paletteScope ? RULES.get(`${theme.paletteScope}${selector}`) || {} : {};
-    const tokens = { ...theme.tokens, ...block(selector), ...darkRule };
-    const accent = resolve(tokens, 'accent');
-    const accentInk = resolve(tokens, 'accent-ink');
-    for (const surface of SURFACES) {
-      check(`${theme.name} ${palette} --accent on ${surface}`, accent, resolve(tokens, surface), 4.5);
+    // Mono ignores the hue; soft and rich are checked for every hue.
+    for (const hue of palette === 'mono' ? ['blue'] : ACCENTS) {
+      const hueSelector = `[data-accent="${hue}"]`;
+      const darkHue = theme.paletteScope ? RULES.get(`${theme.paletteScope}${hueSelector}`) || {} : {};
+      const tokens = { ...theme.tokens, ...block(hueSelector), ...darkHue, ...block(selector), ...darkRule };
+      const accent = resolve(tokens, 'accent');
+      const accentInk = resolve(tokens, 'accent-ink');
+      const name = palette === 'mono' ? `${theme.name} mono` : `${theme.name} ${palette} ${hue}`;
+      for (const surface of SURFACES) {
+        check(`${name} --accent on ${surface}`, accent, resolve(tokens, surface), 4.5);
+      }
+      check(`${name} --accent-ink on --accent`, accentInk, accent, 4.5);
     }
-    check(`${theme.name} ${palette} --accent-ink on --accent`, accentInk, accent, 4.5);
   }
 }
 

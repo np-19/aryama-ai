@@ -1,19 +1,20 @@
 import { useState } from 'react';
 import { X } from 'lucide-react';
-import { toast } from 'sonner';
 import { Modal } from '../components/ui/Modal';
 import { cn } from '../lib/cn';
 
 // Ledger chrome around every rich block: kind label + title + status, actions,
-// the content, and an optional source panel. The kind colour (--k) comes from
+// the content. The raw text only shows when a block fails to render. The kind colour (--k) comes from
 // `data-kind` in index.css (chart/sources c1, compare c2, timeline c3, stats c4,
 // steps c5, choices/form accent).
 //
 // Props:
 //   kind, title, status, statusTone ('muted' | 'warn')
 //   actions   [{id, label, onClick, pressed}]  block-specific actions (TABLE/CHART …)
-//   source    the fence text (model) or tool event JSON (app)
+//   source    the fence text, shown only as the fallback when rendering fails
 //   origin    'model' | 'app'
+//   expandable shows EXPAND (opt-in: only where a bigger view shows more)
+//   bare      no hover actions at all; only `toggle` shows
 //   streaming hides actions, status reads "streaming" (or `liveStatus` when given)
 //   liveStatus status shown while streaming instead of "streaming" ('' shows none)
 //   toggle    {label, onClick, pressed} one action that is always visible, even on
@@ -21,6 +22,7 @@ import { cn } from '../lib/cn';
 //   empty     with streaming, shows a one-line placeholder instead of children
 //   error     render the source view with "Could not render this block"
 //   children  the block body (rendered again inside the EXPAND modal)
+// Blocks have no COPY or SOURCE action: the raw text is just code to the user.
 
 const ORIGIN_LABEL = {
   model: 'Written by the model',
@@ -46,7 +48,7 @@ export const ActionButton = ({ label, onClick, pressed }) => (
 export const SourcePanel = ({ source, origin = 'model', note }) => (
   <pre
     data-testid="block-source"
-    className="mt-2.5 max-h-[340px] overflow-auto bg-code-bg px-3 py-2.5 font-mono text-[12px] leading-[1.6] whitespace-pre text-code-ink"
+    className="mt-2.5 max-h-[340px] overflow-auto bg-code-bg px-3 py-2.5 font-mono text-block leading-[1.6] whitespace-pre text-code-ink"
   >
     <span className="mb-1.5 block whitespace-normal text-code-muted">
       {note ? `${note} · ` : ''}
@@ -64,6 +66,8 @@ const FrameBody = ({
   actions,
   source,
   origin,
+  expandable,
+  bare,
   streaming,
   liveStatus,
   toggle,
@@ -74,36 +78,15 @@ const FrameBody = ({
   onClose,
   children
 }) => {
-  const [showSource, setShowSource] = useState(false);
   const [revealed, setRevealed] = useState(false);
   const shownStatus = streaming ? (liveStatus ?? 'streaming') : error ? 'error' : status;
   const tone = error ? 'warn' : statusTone;
 
-  const copySource = async () => {
-    try {
-      await navigator.clipboard.writeText(source || '');
-      toast.success('Block copied.');
-    } catch {
-      toast.error('Could not copy block.');
-    }
-  };
-
-  const allActions = streaming
+  const allActions = streaming || bare
     ? []
     : [
         ...(error ? [] : actions || []),
-        ...(error
-          ? []
-          : [
-              {
-                id: 'source',
-                label: 'Source',
-                pressed: showSource,
-                onClick: () => setShowSource((v) => !v)
-              }
-            ]),
-        ...(origin === 'model' ? [{ id: 'copy', label: 'Copy', onClick: copySource }] : []),
-        ...(expanded || error || !onExpand
+        ...(expanded || error || !expandable || !onExpand
           ? []
           : [{ id: 'expand', label: 'Expand', onClick: onExpand }])
       ];
@@ -131,7 +114,7 @@ const FrameBody = ({
           {shownStatus ? (
             <span
               data-testid="block-status"
-              className={cn('shrink-0', tone === 'warn' ? 'text-warning' : 'text-faint')}
+              className={cn('shrink-0', tone === 'warn' ? 'text-warning' : 'text-note')}
             >
               {shownStatus}
             </span>
@@ -183,12 +166,12 @@ const FrameBody = ({
       </header>
 
       {error ? null : streaming && empty ? (
-        <p className="py-[18px] font-mono text-[12px] text-faint">Waiting for rows…</p>
+        <p className="py-[18px] font-mono text-block text-note">Waiting for rows…</p>
       ) : (
         <div className="min-w-0">{children}</div>
       )}
 
-      {showSource || error ? (
+      {error ? (
         <SourcePanel
           source={source}
           origin={origin}

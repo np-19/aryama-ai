@@ -48,8 +48,25 @@ export const useChatStore = create((set, get) => ({
   currentMemoriesUsed: [],
   activeSessionId: null,
   setActiveSessionId: (activeSessionId) => set({ activeSessionId }),
-  isTemporaryChat: false,
+  // Starts from the URL so a temporary link doesn't flash the normal screen first;
+  // AppShell keeps it in sync (and turns it off for guests).
+  isTemporaryChat:
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('temporary-chat') === 'true',
   setIsTemporaryChat: (isTemporaryChat) => set({ isTemporaryChat }),
+  // Personalized temporary chats read memory (never write it). Default on, as in ChatGPT.
+  temporaryPersonalized:
+    typeof window !== 'undefined'
+      ? localStorage.getItem('bench.temporaryPersonalized') !== 'false'
+      : true,
+  setTemporaryPersonalized: (temporaryPersonalized) => {
+    try {
+      localStorage.setItem('bench.temporaryPersonalized', String(Boolean(temporaryPersonalized)));
+    } catch {
+      /* ignore */
+    }
+    set({ temporaryPersonalized: Boolean(temporaryPersonalized) });
+  },
   setCurrentMemoriesUsed: (currentMemoriesUsed) => set({ currentMemoriesUsed }),
   currentUsage: null,
   abortController: null,

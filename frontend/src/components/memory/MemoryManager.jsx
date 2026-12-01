@@ -2,10 +2,10 @@ import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import {
   AlertTriangle,
+  ArrowUpToLine,
   Check,
   CheckCircle,
   Clock,
-  Globe,
   Lock,
   Pencil,
   Plus,
@@ -15,6 +15,8 @@ import {
 } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { Skeleton } from '../ui/Skeleton';
+import { FieldLabel, Select, Textarea } from '../ui/Field';
+import { deleteWithUndo, usePendingDeletes } from '../../lib/deleteWithUndo';
 import {
   useCreateMemory,
   useDeleteMemory,
@@ -66,7 +68,11 @@ export const MemoryManager = ({ active = true, spaceId = null, spaceName = null 
   const deleteMemory = useDeleteMemory();
   const resolveConflict = useResolveMemoryConflict();
 
-  const memories = useMemo(() => memoriesQuery.data || [], [memoriesQuery.data]);
+  const pendingDeletes = usePendingDeletes((state) => state.ids);
+  const memories = useMemo(
+    () => (memoriesQuery.data || []).filter((m) => !pendingDeletes.has(m.id)),
+    [memoriesQuery.data, pendingDeletes]
+  );
   const conflicts = conflictsQuery.data || [];
 
   const filteredMemories = useMemo(() => {
@@ -121,10 +127,12 @@ export const MemoryManager = ({ active = true, spaceId = null, spaceName = null 
   };
 
   const handleForget = (memory) => {
-    const confirmed = window.confirm(
-      `Permanently erase this memory?\n\n“${memory.fact}”\n\nThe original chat will remain unchanged.`
-    );
-    if (confirmed) deleteMemory.mutate(memory.id);
+    deleteWithUndo({
+      id: memory.id,
+      message: 'Memory forgotten. The chat it came from is unchanged.',
+      commit: () => deleteMemory.mutateAsync(memory.id),
+      errorMessage: 'Could not forget the memory.'
+    });
   };
 
   return (
@@ -132,7 +140,7 @@ export const MemoryManager = ({ active = true, spaceId = null, spaceName = null 
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-center gap-1 border border-line bg-raised p-0.5">
           {[
-            { id: 'facts', label: isSpaceMode ? 'Space Facts' : 'Global Facts' },
+            { id: 'facts', label: 'Facts' },
             {
               id: 'conflicts',
               label: 'Conflicts',
@@ -144,17 +152,23 @@ export const MemoryManager = ({ active = true, spaceId = null, spaceName = null 
               <button
                 key={tab.id}
                 type="button"
+                aria-pressed={activeSub}
                 onClick={() => setSubTab(tab.id)}
                 className={cn(
-                  'flex items-center gap-1.5 px-2.5 py-1 text-small font-medium transition-colors',
+                  'flex h-7 items-center gap-1.5 border px-2.5 font-mono text-caption uppercase tracking-[0.12em] transition-colors',
                   activeSub
-                    ? 'bg-panel text-ink'
-                    : 'text-muted hover:text-ink'
+                    ? 'border-accent bg-accent text-accent-ink'
+                    : 'border-transparent text-muted hover:bg-hover hover:text-ink'
                 )}
               >
                 <span>{tab.label}</span>
                 {tab.badge && (
-                  <span className="flex size-4 items-center justify-center rounded-full bg-amber-500 font-mono text-caption font-bold text-black">
+                  <span
+                    className={cn(
+                      'flex h-4 min-w-4 items-center justify-center border px-0.5 font-mono text-caption leading-none',
+                      activeSub ? 'border-accent-ink/60 text-accent-ink' : 'border-warning text-warning'
+                    )}
+                  >
                     {tab.badge}
                   </span>
                 )}
@@ -169,17 +183,17 @@ export const MemoryManager = ({ active = true, spaceId = null, spaceName = null 
           className="shrink-0 self-start sm:self-auto"
           onClick={() => setShowForm((v) => !v)}
         >
-          <Plus className="mr-1 size-3.5" />
-          {showForm ? 'Cancel' : isSpaceMode ? 'Add Space Fact' : 'Add Global Fact'}
+          {showForm ? null : <Plus className="size-3.5" />}
+          {showForm ? 'Cancel' : 'Add fact'}
         </Button>
       </div>
 
       {showForm && (
         <form onSubmit={handleSubmit} className="space-y-3 border border-line bg-raised p-3.5">
-          <label className="label block" htmlFor={`memory-fact-input-${spaceId || 'global'}`}>
-            {isSpaceMode ? `New Fact or Rule for ${spaceName || 'Space'}` : 'New Global Fact or Preference'}
-          </label>
-          <textarea
+          <FieldLabel htmlFor={`memory-fact-input-${spaceId || 'global'}`}>
+            {isSpaceMode ? `New fact for ${spaceName || 'this Space'}` : 'New fact or preference'}
+          </FieldLabel>
+          <Textarea
             id={`memory-fact-input-${spaceId || 'global'}`}
             rows={2}
             maxLength={500}
@@ -190,37 +204,37 @@ export const MemoryManager = ({ active = true, spaceId = null, spaceName = null 
                 ? 'e.g. Uses PostgreSQL 16 with halfvec(1024) and pytest from Backend-Python/.'
                 : 'e.g. Always answer concisely with runnable examples.'
             }
-            className="w-full resize-none border border-line bg-panel p-2 text-small leading-5 outline-none focus:border-ink"
           />
 
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             <div>
-              <label className="label block text-caption">Category</label>
-              <select
+              <FieldLabel htmlFor="memory-category">Category</FieldLabel>
+              <Select
+                id="memory-category"
                 value={category}
                 onChange={(e) => setCategory(e.target.value)}
-                className="mt-1 h-8 w-full border border-line bg-panel px-2 font-mono text-caption uppercase text-muted outline-none focus:border-ink"
+                className="capitalize"
               >
                 {MEMORY_CATEGORIES.map((c) => (
                   <option key={c} value={c}>
                     {c}
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
 
             <div>
-              <label className="label block text-caption">Expiration (TTL)</label>
-              <select
+              <FieldLabel htmlFor="memory-expires">Forget after</FieldLabel>
+              <Select
+                id="memory-expires"
                 value={formTtlDays}
                 onChange={(e) => setFormTtlDays(e.target.value)}
-                className="mt-1 h-8 w-full border border-line bg-panel px-2 font-mono text-caption text-muted outline-none focus:border-ink"
               >
-                <option value="">Permanent (No TTL)</option>
-                <option value="7">7 Days (Sprint / Temp)</option>
-                <option value="30">30 Days (Monthly)</option>
-                <option value="90">90 Days (Quarterly)</option>
-              </select>
+                <option value="">Never</option>
+                <option value="7">7 days</option>
+                <option value="30">30 days</option>
+                <option value="90">90 days</option>
+              </Select>
             </div>
           </div>
 
@@ -233,12 +247,12 @@ export const MemoryManager = ({ active = true, spaceId = null, spaceName = null 
               {formLocked ? (
                 <>
                   <Lock className="size-3 text-warning" />
-                  <span>Locked (Protected against auto-overwrites)</span>
+                  <span>Locked: Aryama won't change it</span>
                 </>
               ) : (
                 <>
                   <Unlock className="size-3 text-note" />
-                  <span>Unlocked (Refinable by background dreaming)</span>
+                  <span>Unlocked: Aryama can refine it from later chats</span>
                 </>
               )}
             </button>
@@ -248,7 +262,7 @@ export const MemoryManager = ({ active = true, spaceId = null, spaceName = null 
               size="sm"
               disabled={!fact.trim() || createMemory.isPending}
             >
-              {createMemory.isPending ? 'Saving…' : 'Save Fact'}
+              {createMemory.isPending ? 'Saving…' : 'Save fact'}
             </Button>
           </div>
         </form>
@@ -266,7 +280,7 @@ export const MemoryManager = ({ active = true, spaceId = null, spaceName = null 
               <CheckCircle className="mx-auto size-5 text-success" />
               <p className="mt-2 text-small font-medium text-ink">No unresolved conflicts</p>
               <p className="mt-1 text-small text-note">
-                When background extraction proposes changes that contradict locked facts, they appear here for review.
+                When a chat suggests changing a locked fact, it shows up here for you to review.
               </p>
             </div>
           ) : (
@@ -285,11 +299,11 @@ export const MemoryManager = ({ active = true, spaceId = null, spaceName = null 
 
                   <div className="grid grid-cols-1 gap-2 text-small sm:grid-cols-2">
                     <div className="border border-line bg-panel p-2">
-                      <span className="label block text-caption text-warning">Existing (Locked)</span>
+                      <span className="label block text-warning">Current (locked)</span>
                       <p className="mt-1 text-ink">{c.existing_fact}</p>
                     </div>
                     <div className="border border-line bg-panel p-2">
-                      <span className="label block text-caption text-success">Proposed New Fact</span>
+                      <span className="label block text-success">Suggested</span>
                       <p className="mt-1 text-ink">{c.proposed_fact}</p>
                     </div>
                   </div>
@@ -305,7 +319,7 @@ export const MemoryManager = ({ active = true, spaceId = null, spaceName = null 
                       onClick={() => resolveConflict.mutate({ conflictId: c.id, action: 'dismiss' })}
                       disabled={resolveConflict.isPending}
                     >
-                      Keep Current
+                      Keep current
                     </Button>
                     <Button
                       variant="primary"
@@ -315,7 +329,7 @@ export const MemoryManager = ({ active = true, spaceId = null, spaceName = null 
                       }
                       disabled={resolveConflict.isPending}
                     >
-                      Accept New Fact
+                      Use suggested
                     </Button>
                   </div>
                 </div>
@@ -325,7 +339,7 @@ export const MemoryManager = ({ active = true, spaceId = null, spaceName = null 
         </div>
       ) : (
         <>
-          <div className="flex items-center gap-2 border border-line bg-raised px-2.5 py-1.5">
+          <div className="flex h-8 items-center gap-2 border border-line bg-raised px-2.5 transition-colors focus-within:border-accent hover:border-line-strong">
             <Search className="size-3.5 text-muted" />
             <input
               type="text"
@@ -333,9 +347,10 @@ export const MemoryManager = ({ active = true, spaceId = null, spaceName = null 
               onChange={(e) => setSearch(e.target.value)}
               placeholder={
                 isSpaceMode
-                  ? `Search ${spaceName || 'Space'} facts or rules…`
-                  : 'Search global facts, preferences, or categories…'
+                  ? `Search ${spaceName || 'Space'} facts…`
+                  : 'Search facts or categories…'
               }
+              aria-label="Search memories"
               className="w-full bg-transparent text-small text-ink outline-none placeholder:text-note"
             />
             {search && (
@@ -364,13 +379,13 @@ export const MemoryManager = ({ active = true, spaceId = null, spaceName = null 
                 {search
                   ? 'No memories match your search.'
                   : isSpaceMode
-                    ? `No project memories stored for ${spaceName || 'this Space'} yet.`
-                    : 'No global memories stored yet.'}
+                    ? `No facts saved for ${spaceName || 'this Space'} yet.`
+                    : 'No facts saved yet.'}
               </p>
               <p className="mt-1 text-small text-note">
                 {isSpaceMode
-                  ? 'Facts specific to this Space appear here as you chat inside it, or you can add rules above.'
-                  : 'Aryama learns your global preferences and identity across chats, or you can add them above.'}
+                  ? 'Facts about this project appear here as you chat in the Space. You can also add them.'
+                  : 'Aryama picks up your preferences as you chat. You can also add them.'}
               </p>
             </div>
           ) : (
@@ -420,25 +435,26 @@ export const MemoryManager = ({ active = true, spaceId = null, spaceName = null 
 
                       {isEditing ? (
                         <div className="mt-2 space-y-2">
-                          <textarea
+                          <Textarea
                             rows={2}
                             maxLength={500}
                             value={editDraft}
+                            aria-label="Fact"
                             onChange={(e) => setEditDraft(e.target.value)}
-                            className="w-full resize-none border border-line bg-raised p-2 text-small leading-5 outline-none focus:border-ink"
                           />
                           <div className="flex items-center justify-between gap-2">
-                            <select
+                            <Select
                               value={editCategory}
+                              aria-label="Category"
                               onChange={(e) => setEditCategory(e.target.value)}
-                              className="h-7 border border-line bg-raised px-2 font-mono text-caption uppercase text-muted outline-none"
+                              className="h-7 w-auto capitalize"
                             >
                               {MEMORY_CATEGORIES.map((c) => (
                                 <option key={c} value={c}>
                                   {c}
                                 </option>
                               ))}
-                            </select>
+                            </Select>
                             <div className="flex items-center gap-1.5">
                               <Button
                                 size="xs"
@@ -453,7 +469,7 @@ export const MemoryManager = ({ active = true, spaceId = null, spaceName = null 
                                 onClick={() => handleSaveEdit(m.id)}
                                 disabled={updateMemory.isPending}
                               >
-                                <Check className="mr-1 size-3" />
+                                <Check className="size-3" />
                                 Save
                               </Button>
                             </div>
@@ -470,11 +486,11 @@ export const MemoryManager = ({ active = true, spaceId = null, spaceName = null 
                     </div>
 
                     {!isEditing && (
-                      <div className="flex shrink-0 items-center gap-1 opacity-100 transition-opacity md:opacity-80 md:group-hover:opacity-100 md:group-focus-within:opacity-100">
+                      <div className="flex shrink-0 items-center gap-1 opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100">
                         <button
                           type="button"
                           onClick={() => updateMemory.mutate({ id: m.id, is_locked: !m.is_locked })}
-                          title={m.is_locked ? 'Unlock memory' : 'Lock memory (prevent auto-overwrite)'}
+                          title={m.is_locked ? 'Unlock: let Aryama refine it' : "Lock: Aryama won't change it"}
                           aria-label={m.is_locked ? 'Unlock memory' : 'Lock memory'}
                           className="p-1 text-note transition-colors hover:text-ink"
                         >
@@ -485,11 +501,11 @@ export const MemoryManager = ({ active = true, spaceId = null, spaceName = null 
                           <button
                             type="button"
                             onClick={() => updateMemory.mutate({ id: m.id, promote_to_global: true })}
-                            title="Promote to Global Memory (shared across all chats)"
-                            aria-label="Promote to Global Memory"
+                            title="Move to global memory (used in every chat)"
+                            aria-label="Move to global memory"
                             className="p-1 text-note transition-colors hover:text-ink"
                           >
-                            <Globe className="size-3.5" />
+                            <ArrowUpToLine className="size-3.5" />
                           </button>
                         )}
 

@@ -3,14 +3,14 @@ import { Check, Copy, FileText, Pencil, RotateCw, UserRound, X } from 'lucide-re
 import { toast } from 'sonner';
 import { BenchMark } from '../ui/BenchMark';
 import { Button } from '../ui/Button';
+import { Textarea } from '../ui/Field';
 import { MessageContent } from '../../render/MessageContent';
 import { StepsBlock } from '../../render/blocks/StepsBlock';
-import { SourcesBlock } from '../../render/blocks/SourcesBlock';
 import { useUIStore } from '../../store/useUIStore';
 import { useChatStore } from '../../store/useChatStore';
 import { assetUrl } from '../../lib/api';
 import { formatBytes, formatTime, formatModelLabel, formatTokens } from '../../lib/format';
-import { isUtilityTool, toolLabel } from '../../lib/constants';
+import { isUtilityTool, toolRunningText } from '../../lib/constants';
 import { cn } from '../../lib/cn';
 
 const ActionButton = ({ icon, label, onClick, disabled }) => (
@@ -33,7 +33,8 @@ export const MessageItem = ({
   onRegenerate,
   blockReplies = null,
   blockMode = 'locked',
-  onBlockReply = null
+  onBlockReply = null,
+  showModel = true
 }) => {
   const [copied, setCopied] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -69,7 +70,6 @@ export const MessageItem = ({
     try {
       await navigator.clipboard.writeText(message.content || '');
       setCopied(true);
-      toast.success('Message copied.');
       window.setTimeout(() => setCopied(false), 1600);
     } catch {
       toast.error('Could not copy message.');
@@ -108,7 +108,7 @@ export const MessageItem = ({
               </span>
             </>
           )}
-          {!isUser && message.model && (
+          {!isUser && message.model && showModel && (
             <>
               <span className="text-caption text-note select-none">|</span>
               <span className="font-mono text-caption tracking-wide text-muted">
@@ -116,13 +116,17 @@ export const MessageItem = ({
               </span>
             </>
           )}
-          <span className="text-caption text-note select-none">|</span>
-          <span className="font-mono text-caption text-note">
-            {formatTime(message.createdAt)}
-          </span>
+          {message.createdAt && (
+            <span className="flex items-center gap-2 transition-opacity md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100">
+              <span className="text-caption text-note select-none">|</span>
+              <time dateTime={message.createdAt} className="font-mono text-caption text-note">
+                {formatTime(message.createdAt)}
+              </time>
+            </span>
+          )}
           {message.interrupted && (
             <span className="border border-dashed border-ink px-1.5 py-0.5 font-mono text-caption uppercase tracking-[0.1em] text-muted">
-              Interrupted
+              {message.stopReason === 'stopped' ? 'Stopped' : 'Interrupted'}
             </span>
           )}
         </div>
@@ -153,7 +157,7 @@ export const MessageItem = ({
                 {onRegenerate && (
                   <ActionButton
                     icon={<RotateCw className="size-3" />}
-                    label="Re-run"
+                    label="Regenerate"
                     onClick={onRegenerate}
                   />
                 )}
@@ -168,7 +172,7 @@ export const MessageItem = ({
           className={cn(
             'border border-line bg-raised text-ink',
             replyLabel && !editing
-              ? 'px-3 py-2 font-mono text-[12.5px] leading-6'
+              ? 'px-3 py-2 font-mono text-small leading-6'
               : 'px-4 py-3 text-body leading-7'
           )}
         >
@@ -222,9 +226,10 @@ export const MessageItem = ({
 
           {editing ? (
             <div className="space-y-2.5">
-              <textarea
+              <Textarea
                 rows={3}
                 autoFocus
+                aria-label="Edit message"
                 value={editDraft}
                 onChange={(e) => setEditDraft(e.target.value)}
                 onKeyDown={(e) => {
@@ -236,7 +241,7 @@ export const MessageItem = ({
                     submitEdit();
                   }
                 }}
-                className="w-full resize-y border border-line-strong bg-panel p-2.5 text-body leading-6 text-ink focus:border-ink focus:outline-none"
+                className="resize-y p-2.5 text-body leading-6"
               />
               <div className="flex items-center justify-between gap-2">
                 <span className="meta text-caption text-note">
@@ -260,7 +265,7 @@ export const MessageItem = ({
                     disabled={!editDraft.trim()}
                   >
                     <Check className="size-3" />
-                    Save &amp; Submit
+                    Save and send
                   </Button>
                 </div>
               </div>
@@ -324,7 +329,7 @@ export const MessageItem = ({
             <div className="flex items-center gap-2 py-1 font-mono text-caption uppercase tracking-[0.12em] text-muted">
               <span className="size-1.5 animate-pulse bg-ink" />
               {runningTool
-                ? `${toolLabel(runningTool.name)} running`
+                ? toolRunningText(runningTool.name)
                 : activeAttachments.length > 0
                   ? `Reading ${activeAttachments.length} ${activeAttachments.length === 1 ? 'file' : 'files'}`
                   : 'Generating'}
@@ -334,8 +339,6 @@ export const MessageItem = ({
               No content
             </p>
           )}
-
-          {!isStreaming && tools.length > 0 && <SourcesBlock tools={tools} />}
 
           {showTurnTokens && usage && !isStreaming && (
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2 font-mono text-caption text-muted">

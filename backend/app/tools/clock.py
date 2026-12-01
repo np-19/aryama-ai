@@ -1,6 +1,6 @@
 from datetime import datetime, timezone as dt_timezone, timedelta
 import zoneinfo
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, Literal
 from pydantic import BaseModel, Field
 from app.orchestrator.registry import tool_registry
 
@@ -68,34 +68,19 @@ def resolve_timezone(tz_name: Optional[str]) -> zoneinfo.ZoneInfo:
             return zoneinfo.ZoneInfo("UTC")
 
 class ClockInput(BaseModel):
-    timezone: Optional[str] = Field(
-        default="local",
-        description="IANA Timezone name or common alias, e.g. 'local', 'Asia/Kolkata', 'America/New_York', 'Europe/London', 'Asia/Tokyo', 'IST', 'PST', 'UTC'. Defaults to 'local'."
-    )
-    operation: Optional[str] = Field(
+    timezone: Optional[str] = Field(default="local", description="IANA name or alias, e.g. local, Asia/Kolkata, UTC, IST.")
+    operation: Literal["now", "convert", "offset", "diff"] = Field(
         default="now",
-        description="Operation: 'now' (current date and time), 'convert' (convert between timezones), 'offset' (calculate past/future date), 'diff' (difference between two dates)."
+        description="now: current time. convert: to target_timezone. offset: base_date + days_offset. diff: target_date minus base_date."
     )
-    target_timezone: Optional[str] = Field(
-        default=None,
-        description="Target timezone for conversion (e.g. 'Asia/Tokyo', 'Europe/London')"
-    )
-    base_date: Optional[str] = Field(
-        default=None,
-        description="Base date/time string in ISO or 'YYYY-MM-DD' format (for offset and diff operations)."
-    )
-    target_date: Optional[str] = Field(
-        default=None,
-        description="Second date string for diff operations."
-    )
-    days_offset: Optional[int] = Field(
-        default=None,
-        description="Number of days to add (positive) or subtract (negative) from base_date."
-    )
+    target_timezone: Optional[str] = Field(default=None, description="Timezone to convert to (convert).")
+    base_date: Optional[str] = Field(default=None, description="ISO date or YYYY-MM-DD (offset, diff).")
+    target_date: Optional[str] = Field(default=None, description="Second date (diff).")
+    days_offset: Optional[int] = Field(default=None, description="Days to add; negative subtracts (offset).")
 
 @tool_registry.register(
     name="clock",
-    description="Provides real-time clock access, current date/time, day of the week, timezone conversions, and calendar/date calculations.",
+    description="Current date and time, timezone conversion and date math.",
     parameters_model=ClockInput,
     is_safe=True,
     timeout_seconds=3.0

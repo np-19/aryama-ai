@@ -2,28 +2,29 @@ import { Modal } from '../ui/Modal';
 import { Kbd } from '../ui/Kbd';
 import { useUIStore } from '../../store/useUIStore';
 import { useAuthStore } from '../../store/useAuthStore';
+import { keys } from '../../lib/keys';
 
 const GROUPS = [
   {
     label: 'Navigation',
     items: [
-      { keys: ['⌘', 'K'], label: 'Search sessions and actions' },
-      { keys: ['⌘', 'B'], label: 'Toggle sidebar' },
-      { keys: ['⌘', 'J'], label: 'Toggle inspector' },
-      { keys: ['⌘', '⇧', 'O'], label: 'New session' }
+      { keys: keys('mod', 'K'), label: 'Search chats and commands' },
+      { keys: keys('mod', 'B'), label: 'Toggle sidebar' },
+      { keys: keys('mod', 'J'), label: 'Toggle inspector' },
+      { keys: keys('mod', 'shift', 'O'), label: 'New chat' }
     ]
   },
   {
     label: 'Composer',
     items: [
       { keys: ['Enter'], label: 'Send message' },
-      { keys: ['⇧', 'Enter'], label: 'New line' },
-      { keys: ['Esc'], label: 'Stop / close the active surface' }
+      { keys: keys('shift', 'Enter'), label: 'New line' },
+      { keys: ['Esc'], label: 'Stop the reply, or close the open panel' }
     ]
   },
   {
     label: 'Help',
-    items: [{ keys: ['⌘', '/'], label: 'Open this shortcut sheet' }]
+    items: [{ keys: keys('mod', '/'), label: 'Open this shortcut sheet' }]
   }
 ];
 
@@ -39,7 +40,7 @@ export const ShortcutsOverlay = () => {
         ...GROUPS.slice(0, 2),
         {
           label: 'Account',
-          items: [{ keys: ['⌘', ','], label: 'Open settings' }]
+          items: [{ keys: keys('mod', ','), label: 'Open settings' }]
         },
         GROUPS[2]
       ]

@@ -13,10 +13,11 @@ const variants = {
   quiet:
     'border border-transparent bg-transparent text-ink hover:bg-hover',
   danger:
-    'border border-dashed border-line-strong bg-transparent text-ink hover:bg-hover'
+    'border border-danger/50 bg-transparent text-danger hover:border-danger hover:bg-danger/10 active:bg-danger/15'
 };
 
 const sizes = {
+  xs: 'h-7 gap-1.5 px-2.5 text-small',
   sm: 'h-8 gap-1.5 px-2.5 text-small',
   md: 'h-9 gap-2 px-3 text-small',
   lg: 'h-10 gap-2 px-4 text-small',

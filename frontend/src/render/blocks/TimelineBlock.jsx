@@ -73,7 +73,7 @@ export const TimelineBlock = ({ model, source, streaming }) => {
           ))}
         </div>
       ) : (
-        <p className="py-2 font-mono text-[12px] text-faint">No steps.</p>
+        <p className="py-2 font-mono text-block text-note">No steps.</p>
       )}
     </BlockFrame>
   );

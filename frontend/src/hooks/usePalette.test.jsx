@@ -10,9 +10,11 @@ const Probe = () => {
 
 describe('usePalette', () => {
   beforeEach(() => {
-    useUIStore.setState({ blockPalette: 'soft', appPalette: 'soft' });
+    useUIStore.setState({ blockPalette: 'soft', appPalette: 'soft', accent: 'blue', textSize: 'default' });
     delete document.documentElement.dataset.blockPalette;
     delete document.documentElement.dataset.appPalette;
+    delete document.documentElement.dataset.accent;
+    delete document.documentElement.dataset.textSize;
   });
 
   it('applies both palettes to <html> and follows changes', () => {
@@ -27,5 +29,19 @@ describe('usePalette', () => {
     });
     expect(root.getAttribute('data-block-palette')).toBe('mono');
     expect(root.getAttribute('data-app-palette')).toBe('rich');
+  });
+
+  it('applies the accent hue and text size', () => {
+    render(<Probe />);
+    const root = document.documentElement;
+    expect(root.getAttribute('data-accent')).toBe('blue');
+    expect(root.getAttribute('data-text-size')).toBe('default');
+
+    act(() => {
+      useUIStore.getState().setAccent('teal');
+      useUIStore.getState().setTextSize('large');
+    });
+    expect(root.getAttribute('data-accent')).toBe('teal');
+    expect(root.getAttribute('data-text-size')).toBe('large');
   });
 });

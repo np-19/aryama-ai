@@ -13,7 +13,7 @@ import { cn } from '../../lib/cn';
 
 const LABEL = 'font-mono text-caption tracking-[0.08em] text-muted uppercase';
 const INPUT =
-  'w-full min-w-0 border border-line bg-raised px-2 py-1.5 text-[14px] text-ink outline-none focus:border-accent disabled:opacity-60 aria-invalid:border-warning';
+  'w-full min-w-0 border border-line bg-raised px-2 py-1.5 text-field text-ink outline-none focus:border-accent disabled:opacity-60 aria-invalid:border-warning';
 
 const Req = () => (
   <span className="text-ink" aria-hidden="true">
@@ -78,7 +78,7 @@ function Field({ field, id, value, disabled, invalid, onChange }) {
           {label}
           {required ? <Req /> : null}
         </legend>
-        <div className="flex flex-wrap gap-x-3.5 gap-y-1 text-[14px] text-ink">
+        <div className="flex flex-wrap gap-x-3.5 gap-y-1 text-field text-ink">
           {options.map((o, k) => (
             <label key={o} className="flex items-center gap-1.5">
               <input
@@ -104,7 +104,7 @@ function Field({ field, id, value, disabled, invalid, onChange }) {
   if (type === 'checkbox') {
     return (
       <div className="flex min-w-0 flex-col justify-end gap-1">
-        <label className="flex items-center gap-1.5 py-1.5 text-[14px] text-ink">
+        <label className="flex items-center gap-1.5 py-1.5 text-field text-ink">
           <input
             type="checkbox"
             id={id}
@@ -154,7 +154,7 @@ function FormBody({ model, values, setValue, missing, disabled, sent, mode, onSu
       className="@container"
     >
       {model.description ? (
-        <p className="mt-0 mb-2.5 text-[13px] text-muted">{model.description}</p>
+        <p className="mt-0 mb-2.5 text-aside text-muted">{model.description}</p>
       ) : null}
       <div className="grid grid-cols-1 gap-x-3.5 gap-y-2.5 @[520px]:grid-cols-2">
         {fields.map((f) => (
@@ -249,7 +249,7 @@ export const FormBlock = ({ model, source, streaming, interaction }) => {
           onSubmit={submit}
         />
       ) : (
-        <p className="py-2 font-mono text-[12px] text-faint">No fields.</p>
+        <p className="py-2 font-mono text-block text-note">No fields.</p>
       )}
     </BlockFrame>
   );

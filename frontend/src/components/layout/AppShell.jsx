@@ -6,6 +6,8 @@ import { InspectorDrawer } from './InspectorDrawer';
 import { ErrorBoundary } from '../ui/ErrorBoundary';
 import { Skeleton } from '../ui/Skeleton';
 import { useUIStore } from '../../store/useUIStore';
+import { useChatStore } from '../../store/useChatStore';
+import { isTemporarySearch } from '../../lib/temporaryChat';
 import { useSessionDetail } from '../../hooks/useSessions';
 import { useActiveSession } from '../../hooks/useActiveSession';
 
@@ -36,8 +38,13 @@ export const AppShell = () => {
   const sessionQuery = useSessionDetail(sessionId, { enabled });
   const sessionTitle = sessionId
     ? sessionQuery.data?.session?.title ||
-      (sessionQuery.isLoading ? 'Loading session…' : 'Session')
-    : 'New session';
+      (sessionQuery.isLoading ? 'Loading chat…' : 'Untitled chat')
+    : 'New chat';
+
+  // The URL decides whether this is a temporary chat (guests never get one).
+  useEffect(() => {
+    useChatStore.getState().setIsTemporaryChat(authenticated && isTemporarySearch(location.search));
+  }, [authenticated, location.search]);
 
   useEffect(() => {
     if (!isMobileViewport()) return;
@@ -86,6 +93,13 @@ export const AppShell = () => {
 
       if (event.key === 'Escape') {
         if (document.querySelector('[data-modal-open="true"]')) return;
+        // Esc stops a reply that is still generating before anything else.
+        const chat = useChatStore.getState();
+        if (chat.isStreaming) {
+          event.preventDefault();
+          chat.abortStream();
+          return;
+        }
         if (isTypingTarget(event.target) && document.activeElement === event.target) {
           event.target.blur();
           return;

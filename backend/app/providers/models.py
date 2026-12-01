@@ -22,14 +22,22 @@ class LLMToolDeclaration(BaseModel):
     description: str
     parameters: Dict[str, Any]
 
-    def to_openai_schema(self) -> Dict[str, Any]:
-        """Translates parameters to standard JSON schema (lowercase types)."""
+    def _props(self, upper: bool) -> Dict[str, Any]:
+        """Each parameter's type, plus description and enum when set (empty ones cost tokens)."""
         props = {}
         for p_name, p_val in self.parameters.get("properties", {}).items():
-            props[p_name] = {
-                "type": p_val.get("type", "string").lower(),
-                "description": p_val.get("description", "")
-            }
+            p_type = str(p_val.get("type", "string"))
+            prop: Dict[str, Any] = {"type": p_type.upper() if upper else p_type.lower()}
+            if p_val.get("description"):
+                prop["description"] = p_val["description"]
+            if p_val.get("enum"):
+                prop["enum"] = list(p_val["enum"])
+            props[p_name] = prop
+        return props
+
+    def to_openai_schema(self) -> Dict[str, Any]:
+        """Translates parameters to standard JSON schema (lowercase types)."""
+        props = self._props(upper=False)
         return {
             "type": "function",
             "function": {
@@ -45,12 +53,7 @@ class LLMToolDeclaration(BaseModel):
 
     def to_gemini_schema(self) -> Dict[str, Any]:
         """Translates parameters to Gemini schema (uppercase types)."""
-        props = {}
-        for p_name, p_val in self.parameters.get("properties", {}).items():
-            props[p_name] = {
-                "type": p_val.get("type", "STRING").upper(),
-                "description": p_val.get("description", "")
-            }
+        props = self._props(upper=True)
         return {
             "name": self.name,
             "description": self.description,

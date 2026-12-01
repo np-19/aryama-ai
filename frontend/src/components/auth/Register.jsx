@@ -85,7 +85,7 @@ export const Register = () => {
     <AuthLayout
       eyebrow="Authentication / 02"
       title="Create an account."
-      description="Set up a workspace for saved sessions, indexed documents, and durable memory."
+      description="Save your chats, files and memory in one place."
       footer={
         <div className="space-y-4">
           <p className="text-center text-small text-muted">

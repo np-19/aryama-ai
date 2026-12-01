@@ -625,6 +625,69 @@ async def rename_session(
     return {"id": str(session.id), "title": session.title}
 
 
+def pair_turns(messages) -> List[tuple]:
+    """(user prompt, assistant reply) pairs in order: each user message with the next model reply."""
+    pairs, pending_prompt = [], None
+    for msg in messages:
+        if msg.role == "user":
+            pending_prompt = msg.content
+        elif msg.role == "model" and pending_prompt is not None and (msg.content or "").strip():
+            pairs.append((pending_prompt, msg.content))
+            pending_prompt = None
+    return pairs
+
+
+@router.post("/sessions/{session_id}/save")
+async def save_temporary_session(
+    session_id: str,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Turns a temporary chat into a normal one: it joins the history, and when memory
+    is on, Aryama learns from the whole conversation as if it had never been temporary.
+    """
+    try:
+        sid = uuid.UUID(str(session_id))
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid session ID")
+
+    session = (
+        await db.execute(select(DbSession).where((DbSession.id == sid) & (DbSession.user_id == current_user.id)))
+    ).scalar_one_or_none()
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    if not session.is_temporary:
+        return {"id": str(session.id), "saved": True, "memory_jobs": 0}
+
+    session.is_temporary = False
+    session.updated_at = datetime.now(dt_timezone.utc)
+    await db.commit()
+
+    memory_jobs = 0
+    if getattr(current_user, "memory_enabled", True):
+        messages = (
+            await db.execute(
+                select(Message)
+                .where(Message.session_id == sid)
+                .order_by(Message.turn_seq, Message.created_at)
+            )
+        ).scalars().all()
+        pairs = pair_turns(messages)
+        if pairs:
+            from app.core.queue import enqueue_memory_task
+            payload = {"user_id": str(current_user.id), "session_id": str(sid)}
+            jobs = [
+                enqueue_memory_task("extract_turn_facts", {**payload, "user_prompt": prompt, "assistant_response": reply})
+                for prompt, reply in pairs
+            ]
+            jobs.append(enqueue_memory_task("maybe_summarize_episode", payload))
+            results = await asyncio.gather(*jobs, return_exceptions=True)
+            memory_jobs = sum(1 for result in results if result is True)
+
+    return {"id": str(session.id), "saved": True, "memory_jobs": memory_jobs}
+
+
 @router.delete("/sessions/{session_id}")
 async def delete_session(
     session_id: str,
@@ -800,6 +863,7 @@ async def chat_stream(
     files: Optional[List[UploadFile]] = File(None),
     timezone: Optional[str] = Form(None),
     is_temporary: Optional[bool] = Form(False),
+    temp_personalized: Optional[bool] = Form(False),
     truncate_from_message_id: Optional[str] = Form(None),
     skip_save_user_message: Optional[bool] = Form(False),
     reply_to: Optional[str] = Form(None),
@@ -991,6 +1055,11 @@ async def chat_stream(
                             (Message.created_at >= trunc_target.created_at)
                         )
                     )
+                    # An edit inside the compacted part makes the summary describe a past
+                    # that no longer exists: drop it and let the next turn compact again.
+                    if session.context_summary_until and trunc_target.created_at <= session.context_summary_until:
+                        session.context_summary = ""
+                        session.context_summary_until = None
                     await db.commit()
             except ValueError:
                 pass
@@ -1019,6 +1088,16 @@ async def chat_stream(
             ).scalar_one_or_none()
 
         if existing_turn_msg:
+            # Regenerate replaces every reply to this message, e.g. a stopped one whose
+            # id the browser never received, so the new answer isn't stacked under it.
+            await db.execute(
+                delete(Message).where(
+                    (Message.session_id == session.id) &
+                    (Message.role != "user") &
+                    (Message.created_at > existing_turn_msg.created_at)
+                )
+            )
+            await db.commit()
             saved_user_msg_id = str(existing_turn_msg.id)
             prompt = existing_turn_msg.content
             # Rehydrate prior image attachments if re-running a turn that had images
@@ -1083,7 +1162,7 @@ async def chat_stream(
         )
         msg_res = await db.execute(msg_stmt)
         history = [
-            {"role": m.role, "content": m.content, "meta": m.meta or {}}
+            {"role": m.role, "content": m.content, "meta": m.meta or {}, "created_at": m.created_at}
             for m in msg_res.scalars().all()
             if m.role in ["user", "model", "assistant"]
         ]
@@ -1164,7 +1243,8 @@ async def chat_stream(
         space_id=resolved_space_id,
         model_id=model,
         client_timezone=client_tz,
-        is_temporary=resolved_is_temporary if current_user else False
+        is_temporary=resolved_is_temporary if current_user else False,
+        temp_personalized=bool(temp_personalized) and bool(current_user) and resolved_is_temporary
     )
 
     async def event_generator():
@@ -1181,6 +1261,8 @@ async def chat_stream(
             image_attachment_meta=attachment_meta,
             image_attachment_metas=attachment_metas,
             user_message_already_persisted=True,
+            # Stop before any text undoes a new message, never one being regenerated.
+            undo_on_stop=not skip_save_user_message,
         ):
             yield chunk
 

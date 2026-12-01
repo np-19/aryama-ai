@@ -1,13 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import {
-  Brain,
   Check,
   FileText,
   FolderOpen,
   Loader2,
-  MessageSquare,
   Pencil,
   Plus,
   Trash2,
@@ -16,7 +14,8 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '../ui/Button';
-import { Modal } from '../ui/Modal';
+import { ConfirmDialog } from '../ui/ConfirmDialog';
+import { FieldLabel, Input, Textarea } from '../ui/Field';
 import { Skeleton } from '../ui/Skeleton';
 import { ToggleSwitch } from '../ui/ToggleSwitch';
 import { ChatComposer } from '../chat/ChatComposer';
@@ -34,6 +33,7 @@ import { uploadWithProgress } from '../../lib/api';
 import { DOC_ACCEPT } from '../../lib/constants';
 import { formatBytes, formatRelative } from '../../lib/format';
 import { cn } from '../../lib/cn';
+import { deleteWithUndo, usePendingDeletes } from '../../lib/deleteWithUndo';
 
 export const SpaceView = () => {
   const { spaceId } = useParams();
@@ -57,23 +57,17 @@ export const SpaceView = () => {
   const [editStrictKb, setEditStrictKb] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(null);
   const [memoryModalOpen, setMemoryModalOpen] = useState(false);
-  const [confirmChatId, setConfirmChatId] = useState(null);
+  const pendingDeletes = usePendingDeletes((state) => state.ids);
 
   const spaceMemoriesQuery = useMemories({ spaceId, scope: 'space', enabled: Boolean(spaceId) });
   const spaceConflictsQuery = useMemoryConflicts({ spaceId, enabled: Boolean(spaceId) });
   const spaceMemoriesCount = (spaceMemoriesQuery.data || []).length;
   const spaceConflictsCount = (spaceConflictsQuery.data || []).length;
 
-  useEffect(() => {
-    if (!confirmChatId) return undefined;
-    const timer = window.setTimeout(() => setConfirmChatId(null), 4000);
-    return () => window.clearTimeout(timer);
-  }, [confirmChatId]);
-
   const data = spaceQuery.data;
   const space = data?.space;
   const files = data?.files || [];
-  const sessions = data?.sessions || [];
+  const sessions = (data?.sessions || []).filter((s) => !pendingDeletes.has(s.id));
 
   const startEdit = () => {
     if (!space) return;
@@ -99,10 +93,10 @@ export const SpaceView = () => {
       },
       {
         onSuccess: () => {
-          toast.success('Space updated.');
+          toast.success('Space saved.');
           setEditing(false);
         },
-        onError: (err) => toast.error(err?.message || 'Failed to update Space.')
+        onError: (err) => toast.error(err?.message || 'Could not save the Space.')
       }
     );
   };
@@ -112,19 +106,19 @@ export const SpaceView = () => {
     if (confirmDelete.type === 'space' && space) {
       deleteSpace.mutate(space.id, {
         onSuccess: () => {
-          toast.success(`Space "${space.name}" deleted.`);
+          toast.success(`Deleted ${space.name}.`);
           setConfirmDelete(null);
           navigate('/');
         },
-        onError: (err) => toast.error(err?.message || 'Failed to delete Space.')
+        onError: (err) => toast.error(err?.message || 'Could not delete the Space.')
       });
     } else if (confirmDelete.type === 'file' && confirmDelete.doc) {
       deleteFile.mutate(confirmDelete.doc.id, {
         onSuccess: () => {
-          toast.success(`Removed "${confirmDelete.doc.filename}".`);
+          toast.success(`Removed ${confirmDelete.doc.filename}.`);
           setConfirmDelete(null);
         },
-        onError: (err) => toast.error(err?.message || 'Failed to remove file.')
+        onError: (err) => toast.error(err?.message || 'Could not remove the file.')
       });
     }
   };
@@ -195,13 +189,13 @@ export const SpaceView = () => {
     if (succeeded > 0 && failed === 0) {
       toast.success(
         succeeded === 1
-          ? `Indexed "${batchItems[0].name}" into ${space?.name || 'Space'}.`
-          : `Indexed ${succeeded} files into ${space?.name || 'Space'}.`
+          ? `Added ${batchItems[0].name} to ${space?.name || 'the Space'}.`
+          : `Added ${succeeded} files to ${space?.name || 'the Space'}.`
       );
     } else if (succeeded > 0 && failed > 0) {
-      toast.warning(`Indexed ${succeeded} file(s); ${failed} failed.`);
+      toast.warning(`Added ${succeeded} of ${succeeded + failed} files. ${failed} failed.`);
     } else if (failed > 0) {
-      toast.error(`Failed to index ${failed} file(s).`);
+      toast.error(failed === 1 ? 'Could not add the file.' : `Could not add ${failed} files.`);
     }
 
     window.setTimeout(() => {
@@ -256,35 +250,34 @@ export const SpaceView = () => {
             {editing ? (
               <form onSubmit={saveEdit} className="space-y-3">
                 <div>
-                  <label className="label block">Space Name</label>
-                  <input
-                    type="text"
+                  <FieldLabel htmlFor="space-edit-name">Name</FieldLabel>
+                  <Input
+                    id="space-edit-name"
                     value={editName}
                     onChange={(e) => setEditName(e.target.value)}
                     maxLength={120}
-                    className="mt-1 w-full border border-line-strong bg-raised px-3 py-1.5 text-body font-semibold text-ink focus:border-ink focus:outline-none"
+                    className="h-9 text-body font-semibold"
                   />
                 </div>
                 <div>
-                  <label className="label block">Description</label>
-                  <input
-                    type="text"
+                  <FieldLabel htmlFor="space-edit-desc">Description</FieldLabel>
+                  <Input
+                    id="space-edit-desc"
                     value={editDesc}
                     onChange={(e) => setEditDesc(e.target.value)}
-                    placeholder="Short description..."
+                    placeholder="One line about this Space"
                     maxLength={1000}
-                    className="mt-1 w-full border border-line bg-raised px-3 py-1.5 text-small text-ink focus:border-ink focus:outline-none"
                   />
                 </div>
                 <div>
-                  <label className="label block">Custom Instructions</label>
-                  <textarea
+                  <FieldLabel htmlFor="space-edit-inst">Instructions</FieldLabel>
+                  <Textarea
+                    id="space-edit-inst"
                     rows={3}
                     value={editInst}
                     onChange={(e) => setEditInst(e.target.value)}
-                    placeholder="Instructions automatically applied to every chat in this Space..."
+                    placeholder="Applied to every chat in this Space"
                     maxLength={6000}
-                    className="mt-1 w-full resize-none border border-line bg-raised px-3 py-2 text-small leading-5 text-ink focus:border-ink focus:outline-none"
                   />
                 </div>
                 <div className="divide-y divide-line border border-line bg-raised px-3 py-1">
@@ -295,8 +288,8 @@ export const SpaceView = () => {
                       setEditAlwaysKb(val);
                       if (!val) setEditStrictKb(false);
                     }}
-                    label="Always search KB first"
-                    description="Pre-retrieve matching passages from Space files before answering."
+                    label="Search files first"
+                    description="Look up matching passages in this Space's files before answering."
                   />
                   <ToggleSwitch
                     id={`edit-strict-kb-${space.id}`}
@@ -305,8 +298,8 @@ export const SpaceView = () => {
                       setEditStrictKb(val);
                       if (val) setEditAlwaysKb(true);
                     }}
-                    label="Only use KB files"
-                    description="Disable web search and restrict answers strictly to uploaded files."
+                    label="Use only these files"
+                    description="No web search. Answers come only from this Space's files."
                   />
                 </div>
                 <div className="flex justify-end gap-2 pt-1">
@@ -316,7 +309,7 @@ export const SpaceView = () => {
                   </Button>
                   <Button type="submit" variant="primary" size="sm" disabled={!editName.trim() || updateSpace.isPending}>
                     <Check className="size-3.5" />
-                    {updateSpace.isPending ? 'Saving...' : 'Save'}
+                    {updateSpace.isPending ? 'Saving…' : 'Save'}
                   </Button>
                 </div>
               </form>
@@ -351,9 +344,8 @@ export const SpaceView = () => {
                       variant="outline"
                       size="sm"
                       onClick={() => setMemoryModalOpen(true)}
-                      title="Manage Project Memory for this Space"
+                      title="What Aryama remembers about this Space"
                     >
-                      <Brain className="size-3.5" />
                       <span>Memory</span>
                       {spaceMemoriesCount > 0 && (
                         <span className="font-mono text-caption text-muted">
@@ -362,7 +354,7 @@ export const SpaceView = () => {
                       )}
                       {spaceConflictsCount > 0 && (
                         <span
-                          className="size-1.5 rounded-full bg-warning"
+                          className="size-1.5 bg-warning"
                           title={`${spaceConflictsCount} unresolved memory conflict(s)`}
                         />
                       )}
@@ -377,6 +369,7 @@ export const SpaceView = () => {
                       onClick={() => setConfirmDelete({ type: 'space' })}
                       disabled={deleteSpace.isPending}
                       title="Delete Space"
+                      aria-label="Delete Space"
                       className="text-muted hover:text-danger"
                     >
                       <Trash2 className="size-3.5" />
@@ -386,7 +379,7 @@ export const SpaceView = () => {
 
                 {space.system_instruction && (
                   <div className="mt-4 border-t border-line pt-3">
-                    <span className="label block">Custom Instructions</span>
+                    <span className="label block">Instructions</span>
                     <p className="mt-1 whitespace-pre-wrap text-small leading-5 text-muted">
                       {space.system_instruction}
                     </p>
@@ -401,7 +394,7 @@ export const SpaceView = () => {
             {/* Space Files */}
             <section className="border border-line bg-panel p-4">
               <div className="flex items-center justify-between border-b border-line pb-2.5">
-                <span className="label">Space Knowledge Base</span>
+                <span className="label">Files</span>
                 <span className="meta">{String(files.length).padStart(2, '0')}</span>
               </div>
 
@@ -435,10 +428,10 @@ export const SpaceView = () => {
               >
                 <Upload className="size-4 text-muted" />
                 <p className="mt-1.5 text-small font-medium text-ink">
-                  Add files to this Space (up to 10 at once)
+                  Drop files here, up to 10 at once
                 </p>
-                <p className="meta mt-0.5 text-caption text-note">
-                  Indexed only for chats inside {space.name}
+                <p className="meta mt-0.5 text-note">
+                  Only chats in {space.name} can use them
                 </p>
                 <Button
                   variant="outline"
@@ -447,14 +440,14 @@ export const SpaceView = () => {
                   disabled={isUploading}
                   onClick={() => fileInputRef.current?.click()}
                 >
-                  {isUploading ? 'Uploading & Indexing...' : 'Select Files'}
+                  {isUploading ? 'Adding files…' : 'Choose files'}
                 </Button>
               </div>
 
               {uploadQueue.length > 0 && (
                 <div className="mt-3 space-y-2 border border-line bg-raised p-2.5">
                   <div className="flex items-center justify-between">
-                    <span className="label text-caption">Upload Progress</span>
+                    <span className="label">Uploading</span>
                     <span className="font-mono text-caption text-note">
                       {uploadQueue.filter((i) => i.status === 'done').length} / {uploadQueue.length}
                     </span>
@@ -468,7 +461,7 @@ export const SpaceView = () => {
                               <Loader2 className="size-3 shrink-0 animate-spin text-ink" />
                             )}
                             {item.status === 'done' && (
-                              <Check className="size-3 shrink-0 text-emerald-500" />
+                              <Check className="size-3 shrink-0 text-success" />
                             )}
                             <span className="truncate text-small font-medium text-ink" title={item.name}>
                               {item.name}
@@ -477,8 +470,8 @@ export const SpaceView = () => {
                           <span className="shrink-0 font-mono text-caption text-muted">
                             {item.status === 'queued' && `Queued · ${formatBytes(item.size)}`}
                             {item.status === 'uploading' && `Uploading ${item.percent}%`}
-                            {item.status === 'indexing' && 'Embedding chunks...'}
-                            {item.status === 'done' && 'Indexed'}
+                            {item.status === 'indexing' && 'Processing…'}
+                            {item.status === 'done' && 'Added'}
                             {item.status === 'error' && (
                               <button
                                 type="button"
@@ -519,7 +512,7 @@ export const SpaceView = () => {
 
               {files.length === 0 ? (
                 <p className="mt-4 text-center text-small text-note">
-                  No files indexed in this Space yet.
+                  No files yet.
                 </p>
               ) : (
                 <div className="mt-3 divide-y divide-line border border-line">
@@ -535,7 +528,7 @@ export const SpaceView = () => {
                             {doc.filename}
                           </p>
                           <p className="meta text-caption text-note">
-                            {doc.total_pages} {doc.total_pages === 1 ? 'pg' : 'pgs'} · {doc.chunks_count} chunks
+                            {doc.total_pages} {doc.total_pages === 1 ? 'page' : 'pages'}
                           </p>
                         </div>
                       </div>
@@ -544,7 +537,8 @@ export const SpaceView = () => {
                         onClick={() => setConfirmDelete({ type: 'file', doc })}
                         disabled={deleteFile.isPending}
                         className="shrink-0 p-1 text-note hover:text-danger"
-                        title="Remove file from Space"
+                        title="Remove file"
+                        aria-label={`Remove ${doc.filename}`}
                       >
                         <Trash2 className="size-3.5" />
                       </button>
@@ -557,89 +551,55 @@ export const SpaceView = () => {
             {/* Space Chats */}
             <section className="border border-line bg-panel p-4">
               <div className="flex items-center justify-between border-b border-line pb-2.5">
-                <span className="label">Chats in this Space</span>
+                <span className="label">Chats</span>
                 <span className="meta">{String(sessions.length).padStart(2, '0')}</span>
               </div>
 
               {sessions.length === 0 ? (
-                <div className="py-10 text-center">
-                  <MessageSquare className="mx-auto size-4 text-note" />
-                  <p className="mt-2 text-small text-muted">No chats yet.</p>
-                  <p className="mt-1 text-small text-note">
-                    Use the composer below to start a conversation scoped to this Space.
+                <div className="py-6">
+                  <p className="label">No chats yet</p>
+                  <p className="mt-2 text-small leading-5 text-muted">
+                    Ask something below to start a chat in this Space.
                   </p>
                 </div>
               ) : (
                 <div className="mt-3 divide-y divide-line border border-line">
-                  {sessions.map((s) => {
-                    const isConfirming = confirmChatId === s.id;
-                    return (
-                      <div
-                        key={s.id}
-                        className="group flex w-full items-center justify-between gap-2 bg-raised/40 px-3 py-2.5 transition-colors hover:bg-hover"
+                  {sessions.map((s) => (
+                    <div
+                      key={s.id}
+                      className="group flex w-full items-center justify-between gap-2 bg-raised/40 px-3 py-2.5 transition-colors hover:bg-hover"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => navigate(`/c/${s.id}`)}
+                        className="flex min-w-0 flex-1 items-center justify-between gap-3 text-left"
                       >
-                        <button
-                          type="button"
-                          onClick={() => navigate(`/c/${s.id}`)}
-                          className="flex min-w-0 flex-1 items-center justify-between gap-3 text-left"
-                        >
-                          <span className="truncate text-small font-medium text-ink">
-                            {s.title || 'Untitled session'}
-                          </span>
-                          <span className="meta shrink-0 text-caption text-note">
-                            {formatRelative(s.updated_at || s.created_at)}
-                          </span>
-                        </button>
-                        {isConfirming ? (
-                          <div className="flex shrink-0 items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setConfirmChatId(null);
-                                deleteSession.mutate(s.id, {
-                                  onSuccess: () => toast.success('Chat deleted and unshared session memories cleared'),
-                                  onError: (err) => toast.error(err?.message || 'Failed to delete session')
-                                });
-                              }}
-                              disabled={deleteSession.isPending}
-                              title="Confirm delete chat"
-                              aria-label="Confirm delete chat"
-                              className="flex size-6 items-center justify-center border border-danger/40 bg-danger/10 text-danger hover:bg-danger hover:text-white transition-colors"
-                            >
-                              <Check className="size-3" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setConfirmChatId(null);
-                              }}
-                              title="Cancel delete"
-                              aria-label="Cancel delete"
-                              className="flex size-6 items-center justify-center border border-line text-muted hover:text-ink transition-colors"
-                            >
-                              <X className="size-3" />
-                            </button>
-                          </div>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setConfirmChatId(s.id);
-                            }}
-                            disabled={deleteSession.isPending}
-                            title="Delete chat"
-                            aria-label={`Delete ${s.title || 'chat'}`}
-                            className="shrink-0 p-1 text-note opacity-100 transition-opacity hover:text-danger md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100"
-                          >
-                            <Trash2 className="size-3.5" />
-                          </button>
-                        )}
-                      </div>
-                    );
-                  })}
+                        <span className="truncate text-small font-medium text-ink">
+                          {s.title || 'Untitled chat'}
+                        </span>
+                        <span className="meta shrink-0 text-note">
+                          {formatRelative(s.updated_at || s.created_at)}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          deleteWithUndo({
+                            id: s.id,
+                            message: 'Chat deleted.',
+                            commit: () => deleteSession.mutateAsync(s.id),
+                            errorMessage: 'Could not delete the chat.'
+                          });
+                        }}
+                        title="Delete chat"
+                        aria-label={`Delete ${s.title || 'chat'}`}
+                        className="shrink-0 p-1 text-note opacity-100 transition-opacity hover:text-danger md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100"
+                      >
+                        <Trash2 className="size-3.5" />
+                      </button>
+                    </div>
+                  ))}
                 </div>
               )}
             </section>
@@ -655,38 +615,23 @@ export const SpaceView = () => {
         space={space}
       />
 
-      <Modal
+      <ConfirmDialog
         open={Boolean(confirmDelete)}
         onClose={() => setConfirmDelete(null)}
-        ariaLabel={confirmDelete?.type === 'space' ? 'Confirm delete Space' : 'Confirm remove file'}
-        className="max-w-sm p-5"
-      >
-        <p className="label">Confirm deletion</p>
-        <h3 className="mt-2 text-title font-semibold text-ink">
-          {confirmDelete?.type === 'space'
-            ? `Delete "${space.name}"?`
-            : `Remove "${confirmDelete?.doc?.filename}"?`}
-        </h3>
-        <p className="mt-1.5 text-small leading-5 text-muted">
-          {confirmDelete?.type === 'space'
-            ? 'This permanently deletes the Space, its indexed files, and all chats inside it.'
-            : 'This removes the file and its indexed chunks from this Space.'}
-        </p>
-        <div className="mt-5 flex justify-end gap-2">
-          <Button variant="ghost" size="sm" onClick={() => setConfirmDelete(null)}>
-            Cancel
-          </Button>
-          <Button
-            variant="primary"
-            size="sm"
-            onClick={handleConfirmDelete}
-            disabled={deleteSpace.isPending || deleteFile.isPending}
-            className="bg-danger text-white hover:bg-danger/90"
-          >
-            {deleteSpace.isPending || deleteFile.isPending ? 'Deleting...' : 'Delete'}
-          </Button>
-        </div>
-      </Modal>
+        onConfirm={handleConfirmDelete}
+        busy={deleteSpace.isPending || deleteFile.isPending}
+        title={
+          confirmDelete?.type === 'space'
+            ? `Delete ${space.name}?`
+            : `Remove ${confirmDelete?.doc?.filename}?`
+        }
+        description={
+          confirmDelete?.type === 'space'
+            ? 'This deletes the Space, its files and every chat in it.'
+            : 'Chats in this Space will no longer be able to use this file.'
+        }
+        confirmLabel={confirmDelete?.type === 'space' ? 'Delete Space' : 'Remove file'}
+      />
     </div>
   );
 };

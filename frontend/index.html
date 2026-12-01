@@ -39,10 +39,18 @@
           var app = localStorage.getItem('bench.appPalette');
           document.documentElement.dataset.blockPalette = palettes.indexOf(block) >= 0 ? block : 'soft';
           document.documentElement.dataset.appPalette = palettes.indexOf(app) >= 0 ? app : 'soft';
+          var accents = ['blue', 'teal', 'green', 'amber', 'orange', 'rose', 'purple'];
+          var accent = localStorage.getItem('bench.accent');
+          document.documentElement.dataset.accent = accents.indexOf(accent) >= 0 ? accent : 'blue';
+          var sizes = ['small', 'default', 'large'];
+          var size = localStorage.getItem('bench.textSize');
+          document.documentElement.dataset.textSize = sizes.indexOf(size) >= 0 ? size : 'default';
         } catch (error) {
           document.documentElement.dataset.theme = 'light';
           document.documentElement.dataset.blockPalette = 'soft';
           document.documentElement.dataset.appPalette = 'soft';
+          document.documentElement.dataset.accent = 'blue';
+          document.documentElement.dataset.textSize = 'default';
         }
       })();
     </script>

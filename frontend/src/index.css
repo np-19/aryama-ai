@@ -36,18 +36,27 @@
   --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", "Cascadia Mono", Menlo, monospace;
 
-  /* Type scale: 11px floor. Technical look comes from mono + tracking, not tiny type. */
-  --text-caption: 11px;
+  /*
+   * Type scale. Every size is a base px value times --fs (the Text size setting,
+   * see [data-text-size] below), so the whole UI scales together. 11px floor at Small.
+   * Technical look comes from mono + tracking, not tiny type.
+   */
+  --text-tiny: calc(10.5px * var(--fs));
+  --text-caption: calc(11px * var(--fs));
   --text-caption--line-height: 1.45;
-  --text-small: 12.5px;
+  --text-block: calc(12px * var(--fs));
+  --text-small: calc(12.5px * var(--fs));
   --text-small--line-height: 1.5;
-  --text-body: 14.5px;
+  --text-aside: calc(13px * var(--fs));
+  --text-field: calc(14px * var(--fs));
+  --text-body: calc(14.5px * var(--fs));
   --text-body--line-height: 1.6;
-  --text-title: 18px;
+  --text-title: calc(18px * var(--fs));
   --text-title--line-height: 1.4;
-  --text-heading: 24px;
+  --text-figure: calc(22px * var(--fs));
+  --text-heading: calc(24px * var(--fs));
   --text-heading--line-height: 1.25;
-  --text-display: 32px;
+  --text-display: calc(32px * var(--fs));
   --text-display--line-height: 1.1;
 
   --color-canvas: var(--canvas);
@@ -106,11 +115,12 @@
   --hover: rgb(21 21 19 / 0.055);
   --active: rgb(21 21 19 / 0.1);
   --scrim: rgb(21 21 19 / 0.45);
-  --code-bg: #171715;
-  --code-panel: #20201d;
-  --code-line: #30302c;
-  --code-ink: #e8e8e2;
-  --code-muted: #8c8c84;
+  /* Code surfaces follow the theme: a white sheet with a warm header strip. */
+  --code-bg: #ffffff;
+  --code-panel: #fafaf7;
+  --code-line: #d9d9d2;
+  --code-ink: #151513;
+  --code-muted: #6a6a64;
   --success: #059669;
   --warning: #d97706;
   --danger: #dc2626;
@@ -213,7 +223,107 @@
   --pick-tint: rgb(96 165 250 / 0.1);
 }
 
-/* App palette: links, send/primary buttons, focus rings, selected items. */
+/*
+ * Text size setting: [data-text-size] on <html>. Small is the original scale.
+ */
+:root,
+[data-text-size="default"] {
+  --fs: 1.07;
+}
+
+[data-text-size="small"] {
+  --fs: 1;
+}
+
+[data-text-size="large"] {
+  --fs: 1.15;
+}
+
+/*
+ * App accent: links, send/primary buttons, focus rings, selected items.
+ * Two settings: the style ([data-app-palette] mono/soft/rich) and the hue
+ * ([data-accent]). Each hue gives a soft and a rich shade per theme; mono ignores
+ * the hue. Light shades carry white text, dark shades carry near-black text, and
+ * scripts/check-contrast.mjs checks every hue x style x theme.
+ */
+:root,
+[data-accent="blue"] {
+  --accent-soft: #4a6fa5;
+  --accent-rich: #2563eb;
+}
+
+[data-accent="teal"] {
+  --accent-soft: #3a7672;
+  --accent-rich: #0f766e;
+}
+
+[data-accent="green"] {
+  --accent-soft: #4a7a49;
+  --accent-rich: #15803d;
+}
+
+[data-accent="amber"] {
+  --accent-soft: #85641b;
+  --accent-rich: #92580a;
+}
+
+[data-accent="orange"] {
+  --accent-soft: #a65a2a;
+  --accent-rich: #c2410c;
+}
+
+[data-accent="rose"] {
+  --accent-soft: #a64b58;
+  --accent-rich: #be123c;
+}
+
+[data-accent="purple"] {
+  --accent-soft: #7a5aa6;
+  --accent-rich: #9333ea;
+}
+
+[data-theme="dark"][data-accent="blue"],
+[data-theme="dark"] [data-accent="blue"] {
+  --accent-soft: #8aa8d6;
+  --accent-rich: #60a5fa;
+}
+
+[data-theme="dark"][data-accent="teal"],
+[data-theme="dark"] [data-accent="teal"] {
+  --accent-soft: #7fbdb7;
+  --accent-rich: #2dd4bf;
+}
+
+[data-theme="dark"][data-accent="green"],
+[data-theme="dark"] [data-accent="green"] {
+  --accent-soft: #8fba8c;
+  --accent-rich: #4ade80;
+}
+
+[data-theme="dark"][data-accent="amber"],
+[data-theme="dark"] [data-accent="amber"] {
+  --accent-soft: #d9b468;
+  --accent-rich: #fbbf24;
+}
+
+[data-theme="dark"][data-accent="orange"],
+[data-theme="dark"] [data-accent="orange"] {
+  --accent-soft: #dc9a6c;
+  --accent-rich: #fb923c;
+}
+
+[data-theme="dark"][data-accent="rose"],
+[data-theme="dark"] [data-accent="rose"] {
+  --accent-soft: #e0959c;
+  --accent-rich: #fb7185;
+}
+
+[data-theme="dark"][data-accent="purple"],
+[data-theme="dark"] [data-accent="purple"] {
+  --accent-soft: #b8a1da;
+  --accent-rich: #c084fc;
+}
+
 :root,
 [data-app-palette="mono"] {
   --accent: var(--ink);
@@ -222,29 +332,27 @@
 }
 
 [data-app-palette="soft"] {
-  --accent: #4a6fa5;
+  --accent: var(--accent-soft);
   --accent-ink: #ffffff;
-  --accent-tint: rgb(74 111 165 / 0.09);
+  --accent-tint: color-mix(in srgb, var(--accent-soft) 9%, transparent);
 }
 
 [data-app-palette="rich"] {
-  --accent: #2563eb;
+  --accent: var(--accent-rich);
   --accent-ink: #ffffff;
-  --accent-tint: rgb(37 99 235 / 0.08);
+  --accent-tint: color-mix(in srgb, var(--accent-rich) 8%, transparent);
 }
 
 [data-theme="dark"][data-app-palette="soft"],
 [data-theme="dark"] [data-app-palette="soft"] {
-  --accent: #8aa8d6;
   --accent-ink: #121210;
-  --accent-tint: rgb(138 168 214 / 0.1);
+  --accent-tint: color-mix(in srgb, var(--accent-soft) 10%, transparent);
 }
 
 [data-theme="dark"][data-app-palette="rich"],
 [data-theme="dark"] [data-app-palette="rich"] {
-  --accent: #60a5fa;
-  --accent-ink: #0b1220;
-  --accent-tint: rgb(96 165 250 / 0.1);
+  --accent-ink: #121210;
+  --accent-tint: color-mix(in srgb, var(--accent-rich) 10%, transparent);
 }
 
 @layer base {
@@ -264,7 +372,7 @@
     background-color: var(--canvas);
     color: var(--ink);
     font-family: var(--font-sans);
-    font-size: 14px;
+    font-size: calc(14px * var(--fs));
     line-height: 1.5;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
@@ -343,7 +451,7 @@
 
 .label {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: calc(11px * var(--fs));
   line-height: 1;
   letter-spacing: 0.14em;
   text-transform: uppercase;
@@ -352,7 +460,7 @@
 
 .meta {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: calc(11px * var(--fs));
   line-height: 1.45;
   letter-spacing: 0.03em;
   color: var(--muted);
@@ -382,7 +490,7 @@
 .md {
   overflow-wrap: anywhere;
   color: var(--ink-soft);
-  font-size: 14.5px;
+  font-size: calc(14.5px * var(--fs));
   line-height: 1.75;
 }
 
@@ -410,16 +518,16 @@
 }
 
 .md h1 {
-  font-size: 1.35rem;
+  font-size: calc(21.6px * var(--fs));
 }
 
 .md h2 {
-  font-size: 1.15rem;
+  font-size: calc(18.4px * var(--fs));
 }
 
 .md h3,
 .md h4 {
-  font-size: 1rem;
+  font-size: calc(16px * var(--fs));
 }
 
 .md ul,
@@ -480,7 +588,7 @@
   width: 100%;
   margin: 1rem 0;
   border-collapse: collapse;
-  font-size: 12.5px;
+  font-size: calc(12.5px * var(--fs));
 }
 
 .md th {
@@ -488,7 +596,7 @@
   padding: 0.5rem 0.75rem;
   text-align: left;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: calc(11px * var(--fs));
   font-weight: 500;
   letter-spacing: 0.1em;
   text-transform: uppercase;
