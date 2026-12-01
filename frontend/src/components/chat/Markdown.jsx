@@ -146,7 +146,7 @@ export const Markdown = ({ children, tools = [] }) => {
           href={href}
           target={external ? '_blank' : undefined}
           rel={external ? 'noreferrer noopener' : undefined}
-          className="inline items-baseline text-ink underline underline-offset-2 transition-colors hover:text-muted"
+          className="inline items-baseline text-accent underline underline-offset-2 transition-colors hover:opacity-80"
           {...props}
         >
           {children}

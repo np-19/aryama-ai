@@ -257,7 +257,7 @@ export const Sidebar = () => {
                           className={cn(
                             'group flex items-center justify-between border-l-2 px-1.5 py-1 transition-colors',
                             isActiveSpace
-                              ? 'border-ink bg-raised text-ink'
+                              ? 'border-accent bg-raised text-ink'
                               : 'border-transparent text-muted hover:bg-hover hover:text-ink'
                           )}
                         >
@@ -312,7 +312,7 @@ export const Sidebar = () => {
                                   key={s.id}
                                   className={cn(
                                     'group flex items-center justify-between px-1.5 py-1 text-left transition-colors',
-                                    active ? 'bg-raised text-ink' : 'text-muted hover:bg-hover hover:text-ink'
+                                    active ? 'bg-accent-tint text-ink' : 'text-muted hover:bg-hover hover:text-ink'
                                   )}
                                 >
                                   {isRenaming ? (
@@ -462,7 +462,7 @@ export const Sidebar = () => {
                           className={cn(
                             'group flex w-full items-center justify-between border-l-2 px-2 py-1.5 text-left transition-colors',
                             active
-                              ? 'border-ink bg-raised text-ink'
+                              ? 'border-accent bg-raised text-ink'
                               : 'border-transparent text-muted hover:bg-hover hover:text-ink'
                           )}
                         >
@@ -496,7 +496,7 @@ export const Sidebar = () => {
                                 <span
                                   className={cn(
                                     'mt-[7px] size-1.5 shrink-0',
-                                    active ? 'bg-ink' : 'bg-line-strong group-hover:bg-muted'
+                                    active ? 'bg-accent' : 'bg-line-strong group-hover:bg-muted'
                                   )}
                                 />
                                 <span className="min-w-0 flex-1">

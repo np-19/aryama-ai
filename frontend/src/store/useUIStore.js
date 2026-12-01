@@ -1,5 +1,12 @@
 import { create } from 'zustand';
 import { getStoredThemeMode, THEME_KEY } from '../lib/theme';
+import {
+  APP_PALETTE_KEY,
+  BLOCK_PALETTE_KEY,
+  isPalette,
+  readPalettePref,
+  writePalettePref
+} from '../lib/palette';
 
 const SHOW_TURN_TOKENS_KEY = 'bench.showTurnTokens';
 const SHOW_CONTEXT_METER_KEY = 'bench.showContextMeter';
@@ -39,6 +46,19 @@ export const useUIStore = create((set, get) => ({
   toggleTheme: () => {
     const resolved = document.documentElement.dataset.theme || 'light';
     get().setThemeMode(resolved === 'dark' ? 'light' : 'dark');
+  },
+
+  blockPalette: readPalettePref(BLOCK_PALETTE_KEY),
+  setBlockPalette: (value) => {
+    if (!isPalette(value)) return;
+    writePalettePref(BLOCK_PALETTE_KEY, value);
+    set({ blockPalette: value });
+  },
+  appPalette: readPalettePref(APP_PALETTE_KEY),
+  setAppPalette: (value) => {
+    if (!isPalette(value)) return;
+    writePalettePref(APP_PALETTE_KEY, value);
+    set({ appPalette: value });
   },
 
   sidebarOpen: initialSidebarOpen,

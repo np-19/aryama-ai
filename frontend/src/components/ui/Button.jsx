@@ -3,7 +3,7 @@ import { cn } from '../../lib/cn';
 
 const variants = {
   primary:
-    'border border-inverse bg-inverse text-inverse-ink hover:opacity-90 active:opacity-80',
+    'border border-accent bg-accent text-accent-ink hover:opacity-90 active:opacity-80',
   secondary:
     'border border-line-strong bg-transparent text-ink hover:bg-hover active:bg-active',
   outline:

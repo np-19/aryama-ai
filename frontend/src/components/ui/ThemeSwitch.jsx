@@ -35,7 +35,7 @@ export const ThemeSwitch = ({ className }) => {
             className={cn(
               'flex h-7 items-center justify-center gap-1.5 border border-transparent text-caption font-medium transition-colors',
               active
-                ? 'border-inverse bg-inverse text-inverse-ink'
+                ? 'border-accent bg-accent text-accent-ink'
                 : 'text-muted hover:bg-hover hover:text-ink'
             )}
           >

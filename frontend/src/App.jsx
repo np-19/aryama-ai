@@ -10,6 +10,7 @@ import { Button } from './components/ui/Button';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { useAuthBootstrap } from './hooks/useAuth';
 import { useTheme } from './hooks/useTheme';
+import { usePalette } from './hooks/usePalette';
 import { useAuthStore } from './store/useAuthStore';
 
 // Secondary routes and overlays are split out of the initial bundle.
@@ -115,6 +116,7 @@ const NotFound = () => {
 export function App() {
   useAuthBootstrap();
   const resolvedTheme = useTheme();
+  usePalette();
 
   const status = useAuthStore((state) => state.status);
   const token = useAuthStore((state) => state.token);

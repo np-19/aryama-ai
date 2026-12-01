@@ -1,6 +1,7 @@
 import { useNavigate } from 'react-router';
 import {
   Brain,
+  Check,
   Gauge,
   LogOut,
   Settings as SettingsIcon,
@@ -25,6 +26,7 @@ import { useModels } from '../../hooks/useModels';
 import { useAccountUsage } from '../../hooks/useUsage';
 import { useChatStore } from '../../store/useChatStore';
 import { formatModelLabel, formatTokens, initialsFor } from '../../lib/format';
+import { PALETTES } from '../../lib/palette';
 import { cn } from '../../lib/cn';
 
 const TABS = [
@@ -33,6 +35,96 @@ const TABS = [
   { id: 'account', label: 'Account', icon: UserIcon },
   { id: 'memory', label: 'Memory', icon: Brain }
 ];
+
+const BlockSwatches = ({ palette }) => (
+  <span data-block-palette={palette} className="flex items-center gap-1" aria-hidden="true">
+    {['bg-c1', 'bg-c2', 'bg-c3', 'bg-c4', 'bg-c5'].map((tone) => (
+      <span key={tone} className={cn('size-3.5', tone)} />
+    ))}
+  </span>
+);
+
+// How the accent is used: fill, tint, text, text on accent, focus ring.
+const AccentSwatches = ({ palette }) => (
+  <span data-app-palette={palette} className="flex items-center gap-1" aria-hidden="true">
+    <span className="size-3.5 bg-accent" />
+    <span className="size-3.5 border border-line bg-accent-tint" />
+    <span className="flex size-3.5 items-center justify-center font-mono text-[10px] font-medium leading-none text-accent">
+      Aa
+    </span>
+    <span className="flex size-3.5 items-center justify-center bg-accent font-mono text-[10px] font-medium leading-none text-accent-ink">
+      A
+    </span>
+    <span className="size-3.5 outline-1 -outline-offset-1 outline-accent outline-dashed" />
+  </span>
+);
+
+const PaletteRow = ({ id, label, value, onChange, swatches }) => (
+  <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+    <span id={id} className="w-28 shrink-0 text-small font-medium text-ink">
+      {label}
+    </span>
+    <div
+      className="grid w-[204px] grid-cols-3 border border-line bg-raised p-0.5"
+      role="group"
+      aria-labelledby={id}
+    >
+      {PALETTES.map((palette) => {
+        const active = value === palette;
+        return (
+          <button
+            key={palette}
+            type="button"
+            aria-pressed={active}
+            onClick={() => onChange(palette)}
+            className={cn(
+              'flex h-7 items-center justify-center border border-transparent font-mono text-caption uppercase tracking-[0.12em] transition-colors',
+              active
+                ? 'border-accent bg-accent text-accent-ink'
+                : 'text-muted hover:bg-hover hover:text-ink'
+            )}
+          >
+            {palette}
+          </button>
+        );
+      })}
+    </div>
+    {swatches}
+  </div>
+);
+
+export const ColoursSection = () => {
+  const blockPalette = useUIStore((state) => state.blockPalette);
+  const setBlockPalette = useUIStore((state) => state.setBlockPalette);
+  const appPalette = useUIStore((state) => state.appPalette);
+  const setAppPalette = useUIStore((state) => state.setAppPalette);
+
+  return (
+    <div className="border-t border-line pt-5">
+      <h3 className="text-body font-semibold tracking-[-0.01em] text-ink">Colours</h3>
+      <p className="mt-1 text-small text-muted">
+        Block colours tint charts, timelines and other blocks in replies. The app accent marks
+        links, buttons, focus and selection. Text and surfaces stay monochrome.
+      </p>
+      <div className="mt-3 space-y-2.5">
+        <PaletteRow
+          id="settings-block-palette"
+          label="Block colours"
+          value={blockPalette}
+          onChange={setBlockPalette}
+          swatches={<BlockSwatches palette={blockPalette} />}
+        />
+        <PaletteRow
+          id="settings-app-palette"
+          label="App accent"
+          value={appPalette}
+          onChange={setAppPalette}
+          swatches={<AccentSwatches palette={appPalette} />}
+        />
+      </div>
+    </div>
+  );
+};
 
 const GeneralPanel = () => {
   const { data: models = [] } = useModels();
@@ -50,6 +142,8 @@ const GeneralPanel = () => {
           <ThemeSwitch />
         </div>
       </div>
+
+      <ColoursSection />
 
       <div className="border-t border-line pt-5">
         <h3 className="text-body font-semibold tracking-[-0.01em] text-ink">Preferred Model</h3>

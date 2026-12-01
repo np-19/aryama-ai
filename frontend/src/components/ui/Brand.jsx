@@ -80,7 +80,7 @@ export const Brand = ({
       type="button"
       onClick={handleClick}
       aria-label={`${APP_NAME} homepage`}
-      className="inline-flex items-center text-left focus:outline-none focus-visible:ring-1 focus-visible:ring-ink"
+      className="inline-flex items-center text-left focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
     >
       {mark}
     </button>

@@ -74,6 +74,19 @@
   --color-warning: var(--warning);
   --color-danger: var(--danger);
 
+  --color-c1: var(--c1);
+  --color-c2: var(--c2);
+  --color-c3: var(--c3);
+  --color-c4: var(--c4);
+  --color-c5: var(--c5);
+  --color-ok: var(--ok);
+  --color-now: var(--now);
+  --color-pick-tint: var(--pick-tint);
+  --color-k: var(--k);
+  --color-accent: var(--accent);
+  --color-accent-ink: var(--accent-ink);
+  --color-accent-tint: var(--accent-tint);
+
   --radius-bench: 2px;
 }
 
@@ -129,6 +142,111 @@
   --danger: #f87171;
 }
 
+/*
+ * Palettes. Two independent settings, each set as a data attribute on <html>
+ * (index.html before first paint, then usePalette). The selectors are not tied
+ * to :root so a preview element (Settings swatches) can carry its own palette.
+ * Text, surfaces and lines stay monochrome in every palette.
+ *
+ * Block palette: --c1…--c5 series/kind colours, --ok done, --now in progress,
+ * --pick-tint picked row/option background, --k current block's kind colour.
+ */
+:root,
+[data-block-palette="mono"] {
+  --c1: var(--ink);
+  --c2: var(--line-strong);
+  --c3: var(--faint);
+  --c4: var(--ink-soft);
+  --c5: var(--muted);
+  --ok: var(--ink);
+  --now: var(--ink);
+  --pick-tint: var(--hover);
+}
+
+:root {
+  --k: var(--line-strong);
+}
+
+[data-block-palette="soft"] {
+  --c1: #4a6fa5;
+  --c2: #c2703d;
+  --c3: #5b8a5a;
+  --c4: #8a6bb0;
+  --c5: #b5893a;
+  --ok: #5b8a5a;
+  --now: #b5893a;
+  --pick-tint: rgb(74 111 165 / 0.09);
+}
+
+[data-block-palette="rich"] {
+  --c1: #2563eb;
+  --c2: #ea580c;
+  --c3: #16a34a;
+  --c4: #9333ea;
+  --c5: #ca8a04;
+  --ok: #16a34a;
+  --now: #ca8a04;
+  --pick-tint: rgb(37 99 235 / 0.08);
+}
+
+[data-theme="dark"][data-block-palette="soft"],
+[data-theme="dark"] [data-block-palette="soft"] {
+  --c1: #8aa8d6;
+  --c2: #dc9a6c;
+  --c3: #8fba8c;
+  --c4: #b8a1da;
+  --c5: #d9b468;
+  --ok: #8fba8c;
+  --now: #d9b468;
+  --pick-tint: rgb(138 168 214 / 0.1);
+}
+
+[data-theme="dark"][data-block-palette="rich"],
+[data-theme="dark"] [data-block-palette="rich"] {
+  --c1: #60a5fa;
+  --c2: #fb923c;
+  --c3: #4ade80;
+  --c4: #c084fc;
+  --c5: #facc15;
+  --ok: #4ade80;
+  --now: #facc15;
+  --pick-tint: rgb(96 165 250 / 0.1);
+}
+
+/* App palette: links, send/primary buttons, focus rings, selected items. */
+:root,
+[data-app-palette="mono"] {
+  --accent: var(--ink);
+  --accent-ink: var(--inverse-ink);
+  --accent-tint: var(--hover);
+}
+
+[data-app-palette="soft"] {
+  --accent: #4a6fa5;
+  --accent-ink: #ffffff;
+  --accent-tint: rgb(74 111 165 / 0.09);
+}
+
+[data-app-palette="rich"] {
+  --accent: #2563eb;
+  --accent-ink: #ffffff;
+  --accent-tint: rgb(37 99 235 / 0.08);
+}
+
+[data-theme="dark"][data-app-palette="soft"],
+[data-theme="dark"] [data-app-palette="soft"] {
+  --accent: #8aa8d6;
+  --accent-ink: #121210;
+  --accent-tint: rgb(138 168 214 / 0.1);
+}
+
+[data-theme="dark"][data-app-palette="rich"],
+[data-theme="dark"] [data-app-palette="rich"] {
+  --accent: #60a5fa;
+  --accent-ink: #0b1220;
+  --accent-tint: rgb(96 165 250 / 0.1);
+}
+
 @layer base {
   html,
   body,
@@ -174,7 +292,7 @@
   }
 
   :focus-visible {
-    outline: 1px solid var(--ink);
+    outline: 1px solid var(--accent);
     outline-offset: 2px;
   }
 
@@ -329,14 +447,14 @@
 }
 
 .md a {
-  color: var(--ink);
+  color: var(--accent);
   text-decoration: underline;
   text-decoration-color: var(--line-strong);
   text-underline-offset: 3px;
 }
 
 .md a:hover {
-  text-decoration-color: var(--ink);
+  text-decoration-color: var(--accent);
 }
 
 .md strong {

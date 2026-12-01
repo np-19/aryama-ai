@@ -349,7 +349,7 @@ export const ChatComposer = ({ onSend, placeholder }) => {
               className={cn(
                 'flex size-8 shrink-0 items-center justify-center border transition-colors',
                 canSend
-                  ? 'border-ink bg-inverse text-inverse-ink hover:opacity-90'
+                  ? 'border-accent bg-accent text-accent-ink hover:opacity-90'
                   : 'border-line bg-transparent text-note'
               )}
               aria-label="Send message"

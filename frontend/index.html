@@ -34,8 +34,15 @@
             (mode === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
           document.documentElement.dataset.theme = dark ? 'dark' : 'light';
           document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
+          var palettes = ['mono', 'soft', 'rich'];
+          var block = localStorage.getItem('bench.blockPalette');
+          var app = localStorage.getItem('bench.appPalette');
+          document.documentElement.dataset.blockPalette = palettes.indexOf(block) >= 0 ? block : 'soft';
+          document.documentElement.dataset.appPalette = palettes.indexOf(app) >= 0 ? app : 'soft';
         } catch (error) {
           document.documentElement.dataset.theme = 'light';
+          document.documentElement.dataset.blockPalette = 'soft';
+          document.documentElement.dataset.appPalette = 'soft';
         }
       })();
     </script>
