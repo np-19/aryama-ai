@@ -38,7 +38,8 @@ describe('MessageContent', () => {
     const { container } = render(<MessageContent content={text} />);
 
     expect(blocks(container)).toHaveLength(0);
-    expect(await screen.findByText('python')).toBeInTheDocument();
+    // CodeBlock is lazy; its first import can take over 1s when the worker pool is busy.
+    expect(await screen.findByText('python', {}, { timeout: 5000 })).toBeInTheDocument();
     expect(container.textContent).toContain('print("hi")');
   });
 

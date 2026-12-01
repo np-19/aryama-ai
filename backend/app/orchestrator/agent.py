@@ -18,6 +18,8 @@ from app.orchestrator.permissions import ParameterSanitizer
 from app.orchestrator.loop_limiter import LoopLimiter, LoopBudgetExceededException
 from app.orchestrator.timeout_guard import TimeoutSentinel
 from app.orchestrator.audit import AuditLogger
+from app.presentation.guide import RENDER_GUIDE
+from app.presentation.compact import compact_history
 from app.providers import (
     LLMProviderRegistry,
     Role,
@@ -43,6 +45,60 @@ import app.tools.web_search
 import app.tools.code_executor
 import app.tools.file_search
 import app.tools.memory_tool
+
+
+def build_system_instruction(mode: str, time_context: str, space_block: str = "", memory_block: str = "") -> str:
+    """
+    System prompt for one turn. ``mode`` is "guest", "temporary" or "normal".
+    RENDER_GUIDE sits after the fixed instructions and before the per-turn
+    context (time, space, memory), so the prefix up to the end of the guide is
+    byte-identical across turns and can be cached by the provider.
+    """
+    if mode == "guest":
+        system_instruction = (
+            "You are Aryama, an expert, highly capable autonomous AI assistant.\n"
+            "You are operating in Guest Mode. You have access to the 'clock' tool for real-time date/timezone queries and the 'calculator' tool for exact math and unit conversions.\n"
+            "Advanced developer tools like Sandboxed Python execution, Live Web Search, Document Search, and Long-Term Memory are reserved for registered accounts.\n"
+            "If the user asks to run Python code, search the web, or access files/memory, politely inform them to sign in or create an account to unlock those tools.\n"
+            "Adhere strictly to safety standards: refuse to generate exploit payloads, malware, or bypass access controls.\n"
+            f"\n{RENDER_GUIDE}\n"
+            f"{time_context}"
+        )
+    elif mode == "temporary":
+        system_instruction = (
+            "You are Aryama, an expert, highly capable autonomous AI software engineering assistant.\n"
+            "TEMPORARY CHAT DIRECTIVE: This chat session is in Temporary / Incognito mode. "
+            "Memories, user profiles, and past conversation history are neither read nor saved in this mode. "
+            "Answer purely based on the active dialogue in this session. Do not reference or persist any memories.\n"
+            "You have access to tools: 'clock', 'calculator', 'execute_python_code', and web search.\n"
+            f"\n{RENDER_GUIDE}\n"
+            f"{time_context}"
+            f"{space_block}"
+        )
+    else:
+        system_instruction = (
+            "You are Aryama, an expert, highly capable autonomous AI software engineering assistant.\n"
+            "You have access to verified tools: 'clock' (real-time clock, timezone conversions, date math), "
+            "'calculator' (exact math/units), 'search_web' and 'fetch_web_page', "
+            "'execute_python_code' (sandboxed execution with pandas/matplotlib), 'search_knowledge_base' (page-level RAG), "
+            "'remember_fact', 'forget_fact', 'search_memories' (user profile & preference recall), and 'search_past_conversations' (episodic & historical chat recall).\n"
+            "Always use the calculator for math. Use web search for current facts and technical standards. Use the clock tool for timezone differences and date offsets.\n"
+            "PYTHON EXECUTION DIRECTIVE: Use 'execute_python_code' for data processing, math modeling, and chart generation. The environment is pre-configured with pandas, numpy, and matplotlib (headless Agg). Any plots created via matplotlib or saved images are automatically captured and presented visually. Network calls (requests/sockets) and shell/system commands are restricted for security.\n"
+            "MEMORY HIERARCHY & PRECEDENCE DIRECTIVE:\n"
+            "1. Space Custom Instructions & Space Memories (<SpaceMemoryProfile>) have highest priority.\n"
+            "2. Pinned Global Memories in <CoreProfile> have second priority.\n"
+            "3. Inferred auto-memories have standard priority.\n"
+            "Whenever the user shares a personal fact, preference, operating system, hardware, technical constraint, or background detail, or explicitly says 'remember that...', invoke 'remember_fact' immediately.\n"
+            "If the user asks about other preferences, hobbies, or background not in <CoreProfile>, invoke 'search_memories'.\n"
+            "If the user asks about past conversations, previous chats, or earlier topics, invoke 'search_past_conversations'.\n"
+            "Cite sources clearly using [Source Name](url) or [Document: name, Page: X].\n"
+            f"\n{RENDER_GUIDE}\n"
+            f"{time_context}"
+            f"{space_block}"
+            f"{memory_block}"
+        )
+    return system_instruction
+
 
 class AgentOrchestrator:
     def __init__(
@@ -574,46 +630,8 @@ class AgentOrchestrator:
             f"</TemporalContext>\n"
         )
 
-        if is_guest:
-            system_instruction = (
-                "You are Bench, an expert, highly capable autonomous AI assistant.\n"
-                "You are operating in Guest Mode. You have access to the 'clock' tool for real-time date/timezone queries and the 'calculator' tool for exact math and unit conversions.\n"
-                "Advanced developer tools like Sandboxed Python execution, Live Web Search, Document Search, and Long-Term Memory are reserved for registered accounts.\n"
-                "If the user asks to run Python code, search the web, or access files/memory, politely inform them to sign in or create an account to unlock those tools.\n"
-                "Adhere strictly to safety standards: refuse to generate exploit payloads, malware, or bypass access controls.\n"
-                f"{time_context}"
-            )
-        elif self.is_temporary:
-            system_instruction = (
-                "You are Bench, an expert, highly capable autonomous AI software engineering assistant.\n"
-                "TEMPORARY CHAT DIRECTIVE: This chat session is in Temporary / Incognito mode. "
-                "Memories, user profiles, and past conversation history are neither read nor saved in this mode. "
-                "Answer purely based on the active dialogue in this session. Do not reference or persist any memories.\n"
-                "You have access to tools: 'clock', 'calculator', 'execute_python_code', and web search.\n"
-                f"{time_context}"
-                f"{space_block}"
-            )
-        else:
-            system_instruction = (
-                "You are Bench, an expert, highly capable autonomous AI software engineering assistant.\n"
-                "You have access to verified tools: 'clock' (real-time clock, timezone conversions, date math), "
-                "'calculator' (exact math/units), 'search_web' and 'fetch_web_page', "
-                "'execute_python_code' (sandboxed execution with pandas/matplotlib), 'search_knowledge_base' (page-level RAG), "
-                "'remember_fact', 'forget_fact', 'search_memories' (user profile & preference recall), and 'search_past_conversations' (episodic & historical chat recall).\n"
-                "Always use the calculator for math. Use web search for current facts and technical standards. Use the clock tool for timezone differences and date offsets.\n"
-                "PYTHON EXECUTION DIRECTIVE: Use 'execute_python_code' for data processing, math modeling, and chart generation. The environment is pre-configured with pandas, numpy, and matplotlib (headless Agg). Any plots created via matplotlib or saved images are automatically captured and presented visually. Network calls (requests/sockets) and shell/system commands are restricted for security.\n"
-                "MEMORY HIERARCHY & PRECEDENCE DIRECTIVE:\n"
-                "1. Space Custom Instructions & Space Memories (<SpaceMemoryProfile>) have highest priority.\n"
-                "2. Pinned Global Memories in <CoreProfile> have second priority.\n"
-                "3. Inferred auto-memories have standard priority.\n"
-                "Whenever the user shares a personal fact, preference, operating system, hardware, technical constraint, or background detail, or explicitly says 'remember that...', invoke 'remember_fact' immediately.\n"
-                "If the user asks about other preferences, hobbies, or background not in <CoreProfile>, invoke 'search_memories'.\n"
-                "If the user asks about past conversations, previous chats, or earlier topics, invoke 'search_past_conversations'.\n"
-                "Cite sources clearly using [Source Name](url) or [Document: name, Page: X].\n"
-                f"{time_context}"
-                f"{space_block}"
-                f"{memory_block}"
-            )
+        mode = "guest" if is_guest else ("temporary" if self.is_temporary else "normal")
+        system_instruction = build_system_instruction(mode, time_context, space_block, memory_block)
 
         # 2. Build domain messages list
         model_spec = find_model_spec(self.provider.model_id)
@@ -623,7 +641,8 @@ class AgentOrchestrator:
 
         messages: List[LLMMessage] = []
         if chat_history:
-            for msg in chat_history:
+            # Older replies' block fences become one-line summaries (model-facing only).
+            for msg in compact_history(chat_history):
                 role = Role.USER if msg.get("role") == "user" else Role.ASSISTANT
                 hist_atts: List[Dict[str, Any]] = []
                 if role == Role.USER and supports_vision:
