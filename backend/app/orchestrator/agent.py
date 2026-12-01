@@ -814,131 +814,131 @@ class AgentOrchestrator:
                     yield f"data: {json.dumps({'type': 'done', 'duration_ms': round((time.perf_counter() - start_time) * 1000, 1), 'model': self.provider.model_id, 'usage': turn_usage, 'message_id': persisted_model_id})}\n\n"
                     break
 
-            # Process each requested tool call
-            for call in function_calls:
-                tool_name = call.get("name", "")
-                tool_args = call.get("args", {})
-                call_id = call.get("id", str(uuid.uuid4()))
+                # Process each requested tool call
+                for call in function_calls:
+                    tool_name = call.get("name", "")
+                    tool_args = call.get("args", {})
+                    call_id = call.get("id", str(uuid.uuid4()))
 
-                try:
-                    # 1. Loop Limiter check
-                    self.loop_limiter.increment()
+                    try:
+                        # 1. Loop Limiter check
+                        self.loop_limiter.increment()
 
-                    # 2. Yield tool_start event to UI
-                    yield f"data: {json.dumps({'type': 'tool_start', 'tool': tool_name, 'args': tool_args})}\n\n"
+                        # 2. Yield tool_start event to UI
+                        yield f"data: {json.dumps({'type': 'tool_start', 'tool': tool_name, 'args': tool_args})}\n\n"
 
-                    # 3. Parameter Sanitizer check (enforces tool gating & syntax security)
-                    ParameterSanitizer.sanitize(tool_name, tool_args, is_guest=is_guest)
+                        # 3. Parameter Sanitizer check (enforces tool gating & syntax security)
+                        ParameterSanitizer.sanitize(tool_name, tool_args, is_guest=is_guest)
 
-                    # 4. Dispatch with Timeout Sentinel
-                    tool_func = tool_registry.get_tool(tool_name)
-                    if not tool_func:
-                        raise ValueError(f"Tool '{tool_name}' not registered.")
+                        # 4. Dispatch with Timeout Sentinel
+                        tool_func = tool_registry.get_tool(tool_name)
+                        if not tool_func:
+                            raise ValueError(f"Tool '{tool_name}' not registered.")
 
-                    tool_start_t = time.perf_counter()
-                    defn = tool_registry.get_definition(tool_name)
-                    if tool_name == "forget_fact":
-                        raise PermissionError("This action requires explicit user confirmation in the Memory Manager.")
-                    timeout_val = defn.timeout_seconds if defn else settings.TOOL_TIMEOUT_SECONDS
+                        tool_start_t = time.perf_counter()
+                        defn = tool_registry.get_definition(tool_name)
+                        if tool_name == "forget_fact":
+                            raise PermissionError("This action requires explicit user confirmation in the Memory Manager.")
+                        timeout_val = defn.timeout_seconds if defn else settings.TOOL_TIMEOUT_SECONDS
 
-                    # Inject contextual DB session or user_id if tool accepts them
-                    kwargs = tool_args.copy()
-                    if tool_name in ["search_knowledge_base", "remember_fact", "forget_fact", "search_memories", "search_past_conversations"]:
-                        async with AsyncSessionLocal() as tool_db:
-                            sig = inspect.signature(tool_func)
-                            has_var_keyword = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+                        # Inject contextual DB session or user_id if tool accepts them
+                        kwargs = tool_args.copy()
+                        if tool_name in ["search_knowledge_base", "remember_fact", "forget_fact", "search_memories", "search_past_conversations"]:
+                            async with AsyncSessionLocal() as tool_db:
+                                sig = inspect.signature(tool_func)
+                                has_var_keyword = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
 
-                            if "db" in sig.parameters or has_var_keyword:
-                                kwargs["db"] = tool_db
-                            if self.user_id and ("user_id" in sig.parameters or has_var_keyword):
-                                kwargs["user_id"] = self.user_id
-                            if self.session_id and ("session_id" in sig.parameters or has_var_keyword):
-                                kwargs["session_id"] = self.session_id
-                            if self.space_id and ("space_id" in sig.parameters or has_var_keyword):
-                                kwargs["space_id"] = self.space_id
+                                if "db" in sig.parameters or has_var_keyword:
+                                    kwargs["db"] = tool_db
+                                if self.user_id and ("user_id" in sig.parameters or has_var_keyword):
+                                    kwargs["user_id"] = self.user_id
+                                if self.session_id and ("session_id" in sig.parameters or has_var_keyword):
+                                    kwargs["session_id"] = self.session_id
+                                if self.space_id and ("space_id" in sig.parameters or has_var_keyword):
+                                    kwargs["space_id"] = self.space_id
 
+                                observation = await TimeoutSentinel.execute_with_timeout(
+                                    tool_func,
+                                    timeout_seconds=timeout_val,
+                                    **kwargs
+                                )
+                                await tool_db.commit()
+                        else:
                             observation = await TimeoutSentinel.execute_with_timeout(
                                 tool_func,
                                 timeout_seconds=timeout_val,
                                 **kwargs
                             )
-                            await tool_db.commit()
-                    else:
-                        observation = await TimeoutSentinel.execute_with_timeout(
-                            tool_func,
-                            timeout_seconds=timeout_val,
-                            **kwargs
-                        )
 
-                    # 5. Cryptographic Audit Logging (persisted for authenticated accounts)
-                    if self.user_id:
-                        async with AsyncSessionLocal() as audit_db:
-                            await AuditLogger.log_call(
-                                db=audit_db,
-                                session_id=self.session_id,
-                                tool_name=tool_name,
-                                input_args=tool_args,
-                                output_payload=observation,
-                                status="SUCCESS",
-                                start_time=tool_start_t
-                            )
-                            await audit_db.commit()
+                        # 5. Cryptographic Audit Logging (persisted for authenticated accounts)
+                        if self.user_id:
+                            async with AsyncSessionLocal() as audit_db:
+                                await AuditLogger.log_call(
+                                    db=audit_db,
+                                    session_id=self.session_id,
+                                    tool_name=tool_name,
+                                    input_args=tool_args,
+                                    output_payload=observation,
+                                    status="SUCCESS",
+                                    start_time=tool_start_t
+                                )
+                                await audit_db.commit()
 
-                    # 6. Check for generated plot images
-                    if isinstance(observation, dict) and "images" in observation:
-                        for img_url in observation["images"]:
-                            turn_images.append(img_url)
-                            yield f"data: {json.dumps({'type': 'artifact', 'artifact_type': 'image', 'url': img_url})}\n\n"
+                        # 6. Check for generated plot images
+                        if isinstance(observation, dict) and "images" in observation:
+                            for img_url in observation["images"]:
+                                turn_images.append(img_url)
+                                yield f"data: {json.dumps({'type': 'artifact', 'artifact_type': 'image', 'url': img_url})}\n\n"
 
-                    # 7. Yield tool_end event to UI
-                    duration_ms = round((time.perf_counter() - tool_start_t) * 1000, 1)
-                    engine = None
-                    if isinstance(observation, list) and observation and isinstance(observation[0], dict):
-                        engine = observation[0].get("engine")
-                    elif isinstance(observation, dict):
-                        engine = observation.get("engine")
+                        # 7. Yield tool_end event to UI
+                        duration_ms = round((time.perf_counter() - tool_start_t) * 1000, 1)
+                        engine = None
+                        if isinstance(observation, list) and observation and isinstance(observation[0], dict):
+                            engine = observation[0].get("engine")
+                        elif isinstance(observation, dict):
+                            engine = observation.get("engine")
 
-                    tool_has_error = isinstance(observation, dict) and "error" in observation
-                    turn_executed_tools.append({
-                        "name": tool_name,
-                        "tool": tool_name,
-                        "engine": engine,
-                        "args": tool_args,
-                        "result": observation,
-                        "duration_ms": duration_ms,
-                        "status": "error" if tool_has_error else "success"
-                    })
-                    yield f"data: {json.dumps({'type': 'tool_end', 'tool': tool_name, 'engine': engine, 'result': observation, 'duration_ms': duration_ms, 'error': tool_has_error})}\n\n"
-                    if tool_name in ["remember_fact", "forget_fact"] and not tool_has_error:
-                        yield f"data: {json.dumps({'type': 'memory_updated', 'tool': tool_name, 'result': observation})}\n\n"
+                        tool_has_error = isinstance(observation, dict) and "error" in observation
+                        turn_executed_tools.append({
+                            "name": tool_name,
+                            "tool": tool_name,
+                            "engine": engine,
+                            "args": tool_args,
+                            "result": observation,
+                            "duration_ms": duration_ms,
+                            "status": "error" if tool_has_error else "success"
+                        })
+                        yield f"data: {json.dumps({'type': 'tool_end', 'tool': tool_name, 'engine': engine, 'result': observation, 'duration_ms': duration_ms, 'error': tool_has_error})}\n\n"
+                        if tool_name in ["remember_fact", "forget_fact"] and not tool_has_error:
+                            yield f"data: {json.dumps({'type': 'memory_updated', 'tool': tool_name, 'result': observation})}\n\n"
 
-                except LoopBudgetExceededException as le:
-                    observation = {"error": str(le)}
-                    yield f"data: {json.dumps({'type': 'tool_end', 'tool': tool_name, 'result': observation, 'error': True})}\n\n"
+                    except LoopBudgetExceededException as le:
+                        observation = {"error": str(le)}
+                        yield f"data: {json.dumps({'type': 'tool_end', 'tool': tool_name, 'result': observation, 'error': True})}\n\n"
+                        messages.append(LLMMessage(
+                            role=Role.TOOL,
+                            name=tool_name,
+                            tool_call_id=call_id,
+                            content=json.dumps(observation)
+                        ))
+                        break
+
+                    except asyncio.TimeoutError:
+                        observation = {"error": f"Tool execution timed out after {timeout_val} seconds."}
+                        yield f"data: {json.dumps({'type': 'tool_end', 'tool': tool_name, 'result': observation, 'error': True})}\n\n"
+
+                    except Exception as e:
+                        observation = {"error": f"Tool failed: {str(e)}"}
+                        yield f"data: {json.dumps({'type': 'tool_end', 'tool': tool_name, 'result': observation, 'error': True})}\n\n"
+
+                    # Append tool observation to conversation for next model step
+                    obs_content = json.dumps(observation) if not isinstance(observation, str) else observation
                     messages.append(LLMMessage(
                         role=Role.TOOL,
                         name=tool_name,
                         tool_call_id=call_id,
-                        content=json.dumps(observation)
+                        content=obs_content
                     ))
-                    break
-
-                except asyncio.TimeoutError:
-                    observation = {"error": f"Tool execution timed out after {timeout_val} seconds."}
-                    yield f"data: {json.dumps({'type': 'tool_end', 'tool': tool_name, 'result': observation, 'error': True})}\n\n"
-
-                except Exception as e:
-                    observation = {"error": f"Tool failed: {str(e)}"}
-                    yield f"data: {json.dumps({'type': 'tool_end', 'tool': tool_name, 'result': observation, 'error': True})}\n\n"
-
-                # Append tool observation to conversation for next model step
-                obs_content = json.dumps(observation) if not isinstance(observation, str) else observation
-                messages.append(LLMMessage(
-                    role=Role.TOOL,
-                    name=tool_name,
-                    tool_call_id=call_id,
-                    content=obs_content
-                ))
         except asyncio.CancelledError:
             if not turn_persisted:
                 partial_text = "".join(text_accumulator) if text_accumulator else ""
