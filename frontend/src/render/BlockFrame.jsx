@@ -1,0 +1,205 @@
+import { useState } from 'react';
+import { X } from 'lucide-react';
+import { toast } from 'sonner';
+import { Modal } from '../components/ui/Modal';
+import { cn } from '../lib/cn';
+
+// Ledger chrome around every rich block: kind label + title + status, actions,
+// the content, and an optional source panel. The kind colour (--k) comes from
+// `data-kind` in index.css (chart/sources c1, compare c2, timeline c3, stats c4,
+// steps c5, choices/form accent).
+//
+// Props:
+//   kind, title, status, statusTone ('muted' | 'warn')
+//   actions   [{id, label, onClick, pressed}]  block-specific actions (TABLE/CHART …)
+//   source    the fence text (model) or tool event JSON (app)
+//   origin    'model' | 'app'
+//   streaming hides actions, status reads "streaming"
+//   empty     with streaming, shows a one-line placeholder instead of children
+//   error     render the source view with "Could not render this block"
+//   children  the block body (rendered again inside the EXPAND modal)
+
+const ORIGIN_LABEL = {
+  model: 'Written by the model',
+  app: 'Built by the app from a tool event. The model never writes this.'
+};
+
+const canHover = () =>
+  typeof window === 'undefined' || !window.matchMedia
+    ? true
+    : !window.matchMedia('(hover: none)').matches;
+
+export const ActionButton = ({ label, onClick, pressed }) => (
+  <button
+    type="button"
+    onClick={onClick}
+    aria-pressed={pressed === undefined ? undefined : Boolean(pressed)}
+    className="h-6 px-1.5 font-mono text-caption uppercase tracking-[0.08em] text-muted transition-colors hover:bg-hover hover:text-ink aria-pressed:bg-active aria-pressed:text-ink"
+  >
+    {label}
+  </button>
+);
+
+export const SourcePanel = ({ source, origin = 'model', note }) => (
+  <pre
+    data-testid="block-source"
+    className="mt-2.5 max-h-[340px] overflow-auto bg-code-bg px-3 py-2.5 font-mono text-[12px] leading-[1.6] whitespace-pre text-code-ink"
+  >
+    <span className="mb-1.5 block whitespace-normal text-code-muted">
+      {note ? `${note} · ` : ''}
+      {ORIGIN_LABEL[origin] || ORIGIN_LABEL.model}
+    </span>
+    {source}
+  </pre>
+);
+
+const FrameBody = ({
+  kind,
+  title,
+  status,
+  statusTone,
+  actions,
+  source,
+  origin,
+  streaming,
+  empty,
+  error,
+  expanded,
+  onExpand,
+  onClose,
+  children
+}) => {
+  const [showSource, setShowSource] = useState(false);
+  const [revealed, setRevealed] = useState(false);
+  const shownStatus = streaming ? 'streaming' : error ? 'error' : status;
+  const tone = error ? 'warn' : statusTone;
+
+  const copySource = async () => {
+    try {
+      await navigator.clipboard.writeText(source || '');
+      toast.success('Block copied.');
+    } catch {
+      toast.error('Could not copy block.');
+    }
+  };
+
+  const allActions = streaming
+    ? []
+    : [
+        ...(error ? [] : actions || []),
+        ...(error
+          ? []
+          : [
+              {
+                id: 'source',
+                label: 'Source',
+                pressed: showSource,
+                onClick: () => setShowSource((v) => !v)
+              }
+            ]),
+        ...(origin === 'model' ? [{ id: 'copy', label: 'Copy', onClick: copySource }] : []),
+        ...(expanded || error || !onExpand
+          ? []
+          : [{ id: 'expand', label: 'Expand', onClick: onExpand }])
+      ];
+
+  // Touch devices have no hover: tapping the header reveals the actions.
+  const onHeaderClick = (event) => {
+    if (expanded || event.target.closest('button')) return;
+    if (!canHover()) setRevealed((v) => !v);
+  };
+
+  return (
+    <section
+      data-kind={kind}
+      data-origin={origin}
+      data-streaming={streaming ? 'true' : undefined}
+      className={cn('ledger-block group/blk', expanded && 'ledger-block--expanded')}
+    >
+      <header
+        onClick={onHeaderClick}
+        className="flex min-h-[30px] items-center justify-between gap-2.5 pt-1 pb-1.5"
+      >
+        <div className="flex min-w-0 items-baseline gap-2.5 font-mono text-caption">
+          <span className="ledger-kind shrink-0 uppercase tracking-[0.14em]">{kind}</span>
+          {title ? <span className="truncate text-ink">{title}</span> : null}
+          {shownStatus ? (
+            <span
+              data-testid="block-status"
+              className={cn('shrink-0', tone === 'warn' ? 'text-warning' : 'text-faint')}
+            >
+              {shownStatus}
+            </span>
+          ) : null}
+        </div>
+        {allActions.length > 0 || expanded ? (
+          <div
+            data-testid="block-actions"
+            data-revealed={revealed ? 'true' : undefined}
+            className={cn(
+              '-mr-1.5 flex shrink-0 items-center transition-opacity',
+              expanded || revealed
+                ? 'opacity-100'
+                : // On touch screens they also leave the layout so titles get the full width.
+                  'opacity-0 group-focus-within/blk:opacity-100 group-hover/blk:opacity-100 [@media(hover:none)]:hidden'
+            )}
+          >
+            {allActions.map((action) => (
+              <ActionButton
+                key={action.id}
+                label={action.label}
+                onClick={action.onClick}
+                pressed={action.pressed}
+              />
+            ))}
+            {expanded && onClose ? (
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Close"
+                className="ml-1 flex size-6 items-center justify-center text-muted transition-colors hover:bg-hover hover:text-ink"
+              >
+                <X className="size-3.5" />
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+      </header>
+
+      {error ? null : streaming && empty ? (
+        <p className="py-[18px] font-mono text-[12px] text-faint">Waiting for rows…</p>
+      ) : (
+        <div className="min-w-0">{children}</div>
+      )}
+
+      {showSource || error ? (
+        <SourcePanel
+          source={source}
+          origin={origin}
+          note={error ? 'Could not render this block' : undefined}
+        />
+      ) : null}
+    </section>
+  );
+};
+
+export const BlockFrame = (props) => {
+  const [open, setOpen] = useState(false);
+  const { kind, title } = props;
+
+  return (
+    <>
+      <FrameBody {...props} onExpand={() => setOpen(true)} />
+      {open ? (
+        <Modal
+          open={open}
+          onClose={() => setOpen(false)}
+          ariaLabel={`${kind}${title ? `: ${title}` : ''}`}
+          className="max-w-5xl px-5 pt-3 pb-5"
+        >
+          <FrameBody {...props} expanded onClose={() => setOpen(false)} />
+        </Modal>
+      ) : null}
+    </>
+  );
+};

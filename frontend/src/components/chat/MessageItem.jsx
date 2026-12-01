@@ -4,7 +4,7 @@ import { toast } from 'sonner';
 import { BenchMark } from '../ui/BenchMark';
 import { Button } from '../ui/Button';
 import { ToolTrace } from './ToolTrace';
-import { Markdown } from './Markdown';
+import { MessageContent } from '../../render/MessageContent';
 import { useUIStore } from '../../store/useUIStore';
 import { useChatStore } from '../../store/useChatStore';
 import { assetUrl } from '../../lib/api';
@@ -281,7 +281,7 @@ export const MessageItem = ({ message, onEditPrompt, onRegenerate }) => {
 
           {message.content ? (
             <>
-              <Markdown tools={tools}>{message.content}</Markdown>
+              <MessageContent content={message.content} tools={tools} isStreaming={isStreaming} />
               {isStreaming && <span className="stream-caret" aria-hidden="true" />}
             </>
           ) : isStreaming ? (

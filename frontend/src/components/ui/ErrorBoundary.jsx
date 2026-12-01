@@ -16,10 +16,19 @@ export class ErrorBoundary extends Component {
     console.error('Aryama UI error:', error, info);
   }
 
+  // A changed `resetKey` (e.g. a streaming block's source) clears the error and retries.
+  componentDidUpdate(prevProps) {
+    if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({ hasError: false });
+    }
+  }
+
   render() {
     if (!this.state.hasError) return this.props.children;
 
-    const { compact = false } = this.props;
+    const { compact = false, fallback } = this.props;
+
+    if (fallback !== undefined) return fallback;
 
     if (compact) {
       return (

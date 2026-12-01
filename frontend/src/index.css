@@ -529,3 +529,64 @@
     scroll-behavior: auto !important;
   }
 }
+
+/*
+ * Ledger blocks (render/BlockFrame.jsx). No box: a top rule in the block kind's
+ * colour (--k), a mono header, the content and a light rule below. Each kind keeps
+ * one colour. In the Mono block palette the rule is 1px --line-strong and the
+ * label stays muted, as in the demo.
+ */
+.ledger-block {
+  --k: var(--line-strong);
+  border-top: 2px solid var(--k);
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 12px;
+  margin-block: 20px;
+  min-width: 0;
+}
+
+.ledger-block[data-kind="chart"],
+.ledger-block[data-kind="sources"] {
+  --k: var(--c1);
+}
+.ledger-block[data-kind="compare"] {
+  --k: var(--c2);
+}
+.ledger-block[data-kind="timeline"] {
+  --k: var(--c3);
+}
+.ledger-block[data-kind="stats"] {
+  --k: var(--c4);
+}
+.ledger-block[data-kind="steps"] {
+  --k: var(--c5);
+}
+.ledger-block[data-kind="choices"],
+.ledger-block[data-kind="form"] {
+  --k: var(--accent);
+}
+.ledger-block[data-kind="approval"] {
+  --k: var(--warning);
+}
+
+.ledger-block .ledger-kind {
+  color: var(--k);
+}
+
+:root:not([data-block-palette]) .ledger-block,
+[data-block-palette="mono"] .ledger-block {
+  --k: var(--line-strong);
+  border-top-width: 1px;
+}
+
+:root:not([data-block-palette]) .ledger-block .ledger-kind,
+[data-block-palette="mono"] .ledger-block .ledger-kind {
+  color: var(--muted);
+}
+
+/* The expanded (EXPAND) view sits in a modal: no outer margin. */
+.ledger-block.ledger-block--expanded {
+  margin-block: 0;
+  border-bottom: 0;
+  padding-bottom: 0;
+}

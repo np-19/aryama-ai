@@ -1,0 +1,161 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { act, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MessageContent } from './MessageContent';
+import { BLOCK_RENDERERS } from './blocks';
+import { CHART, STATS } from './__fixtures__/samples';
+
+const F = '```';
+const blocks = (container) => container.querySelectorAll('section.ledger-block');
+
+describe('MessageContent', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('splits markdown and blocks in order', () => {
+    const text = `Intro paragraph.\n\n${CHART}\n\nBetween.\n\n${STATS}\n\nOutro.`;
+    const { container } = render(<MessageContent content={text} />);
+
+    const secs = blocks(container);
+    expect(secs).toHaveLength(2);
+    expect(secs[0]).toHaveAttribute('data-kind', 'chart');
+    expect(secs[1]).toHaveAttribute('data-kind', 'stats');
+    expect(within(secs[0]).getByText('p95 latency by concurrent users')).toBeInTheDocument();
+    expect(within(secs[1]).getByText('Peak throughput')).toBeInTheDocument();
+
+    const mds = container.querySelectorAll('.md');
+    expect(mds).toHaveLength(3);
+    expect(mds[0]).toHaveTextContent('Intro paragraph.');
+    expect(mds[1]).toHaveTextContent('Between.');
+    expect(mds[2]).toHaveTextContent('Outro.');
+    // No fence text leaks into markdown.
+    expect(container.textContent).not.toContain(F);
+  });
+
+  it('sends an unknown fence language to the code block', async () => {
+    const text = `Code:\n\n${F}python\nprint("hi")\n${F}\n`;
+    const { container } = render(<MessageContent content={text} />);
+
+    expect(blocks(container)).toHaveLength(0);
+    expect(await screen.findByText('python')).toBeInTheDocument();
+    expect(container.textContent).toContain('print("hi")');
+  });
+
+  it('shows the source view when a block fails to render', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const original = BLOCK_RENDERERS.chart;
+    BLOCK_RENDERERS.chart = () => {
+      throw new Error('boom');
+    };
+    try {
+      const { container } = render(<MessageContent content={CHART} />);
+      const sec = blocks(container)[0];
+      expect(sec).toHaveAttribute('data-kind', 'chart');
+      expect(within(sec).getByText(/Could not render this block/)).toBeInTheDocument();
+      expect(within(sec).getByTestId('block-source')).toHaveTextContent('users, keyword, vector');
+      expect(within(sec).getByTestId('block-status')).toHaveTextContent('error');
+    } finally {
+      BLOCK_RENDERERS.chart = original;
+    }
+  });
+
+  it('hides block actions until hover or focus', () => {
+    const { container } = render(<MessageContent content={CHART} />);
+    const sec = blocks(container)[0];
+    expect(sec.className).toContain('group/blk');
+
+    const actions = within(sec).getByTestId('block-actions');
+    expect(actions.className).toContain('opacity-0');
+    expect(actions.className).toContain('group-hover/blk:opacity-100');
+    expect(actions.className).toContain('group-focus-within/blk:opacity-100');
+    expect(within(actions).getAllByRole('button').map((b) => b.textContent)).toEqual([
+      'Source',
+      'Copy',
+      'Expand'
+    ]);
+  });
+
+  it('marks a block that is still arriving as streaming, without actions', () => {
+    const partial = `Here:\n\n${F}chart line\ntitle: Latency\nunit: ms\nusers, p95\n25, 3`;
+    const { container } = render(<MessageContent content={partial} isStreaming />);
+    const sec = blocks(container)[0];
+
+    expect(within(sec).getByTestId('block-status')).toHaveTextContent('streaming');
+    expect(within(sec).queryByTestId('block-actions')).toBeNull();
+    // The partial last row ("25, 3") is ignored, so there are no rows yet.
+    expect(within(sec).getByText('Waiting for rows…')).toBeInTheDocument();
+  });
+
+  it('reads every line of an unclosed block once the reply has finished', () => {
+    const cut = `${F}chart line\ntitle: Latency\nusers, p95\n25, 34`;
+    const { container } = render(<MessageContent content={cut} />);
+    const sec = blocks(container)[0];
+
+    expect(within(sec).queryByTestId('block-status')).toBeNull();
+    expect(within(sec).getByText('34')).toBeInTheDocument();
+  });
+
+  it('does not re-render a finished block while later tokens stream in', () => {
+    const original = BLOCK_RENDERERS.stats;
+    const renders = vi.fn();
+    BLOCK_RENDERERS.stats = (props) => {
+      renders();
+      return original(props);
+    };
+    try {
+      const { rerender } = render(<MessageContent content={`${STATS}\n\nAfter`} isStreaming />);
+      expect(renders).toHaveBeenCalledTimes(1);
+      rerender(<MessageContent content={`${STATS}\n\nAfter the block`} isStreaming />);
+      rerender(<MessageContent content={`${STATS}\n\nAfter the block, more`} isStreaming />);
+      expect(renders).toHaveBeenCalledTimes(1);
+      expect(screen.getByText('After the block, more')).toBeInTheDocument();
+    } finally {
+      BLOCK_RENDERERS.stats = original;
+    }
+  });
+
+  it('SOURCE shows the fence text, COPY copies it, EXPAND opens a dialog', async () => {
+    const user = userEvent.setup();
+    const writeText = vi.fn().mockResolvedValue();
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+
+    const { container } = render(<MessageContent content={STATS} />);
+    const sec = blocks(container)[0];
+
+    await user.click(within(sec).getByRole('button', { name: 'Source' }));
+    const src = within(sec).getByTestId('block-source');
+    expect(src).toHaveTextContent('Written by the model');
+    expect(src).toHaveTextContent('Peak throughput: 1,940 q/s');
+    expect(within(sec).getByRole('button', { name: 'Source' })).toHaveAttribute('aria-pressed', 'true');
+
+    await user.click(within(sec).getByRole('button', { name: 'Copy' }));
+    expect(writeText).toHaveBeenCalledWith(STATS);
+
+    await user.click(within(sec).getByRole('button', { name: 'Expand' }));
+    const dialog = await screen.findByRole('dialog');
+    const expanded = within(dialog).getByTestId('block-actions');
+    expect(expanded.className).toContain('opacity-100');
+    expect(expanded.className).not.toContain('opacity-0');
+    expect(within(dialog).queryByRole('button', { name: 'Expand' })).toBeNull();
+    expect(within(dialog).getByText('Peak throughput')).toBeInTheDocument();
+  });
+
+  it('reveals actions when the header is tapped on a touch device', async () => {
+    const user = userEvent.setup();
+    const matchMedia = window.matchMedia;
+    window.matchMedia = (query) => ({ ...matchMedia(query), matches: query === '(hover: none)' });
+    try {
+      const { container } = render(<MessageContent content={STATS} />);
+      const sec = blocks(container)[0];
+      const actions = within(sec).getByTestId('block-actions');
+      expect(actions.className).toContain('opacity-0');
+      await act(() => user.click(within(sec).getByText('loadtest.csv, 6 runs')));
+      expect(actions).toHaveAttribute('data-revealed', 'true');
+      expect(actions.className).toContain('opacity-100');
+      expect(actions.className).not.toContain('opacity-0');
+    } finally {
+      window.matchMedia = matchMedia;
+    }
+  });
+});
