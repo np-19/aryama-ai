@@ -18,7 +18,7 @@ from app.orchestrator.permissions import ParameterSanitizer
 from app.orchestrator.loop_limiter import LoopLimiter, LoopBudgetExceededException
 from app.orchestrator.timeout_guard import TimeoutSentinel
 from app.orchestrator.audit import AuditLogger
-from app.presentation.guide import RENDER_GUIDE
+from app.presentation.guide import MODEL_BLOCK_KINDS, RENDER_GUIDE
 from app.presentation.compact import compact_history
 from app.providers import (
     LLMProviderRegistry,
@@ -833,6 +833,10 @@ class AgentOrchestrator:
                         # 4. Dispatch with Timeout Sentinel
                         tool_func = tool_registry.get_tool(tool_name)
                         if not tool_func:
+                            if str(tool_name).lower() in MODEL_BLOCK_KINDS:
+                                # Small models call block types as tools; point them back at the fence.
+                                kind = str(tool_name).lower()
+                                raise ValueError(f"'{tool_name}' is not a tool. Write it in your reply text as a ```{kind} fenced block, as shown under RICH BLOCKS.")
                             raise ValueError(f"Tool '{tool_name}' not registered.")
 
                         tool_start_t = time.perf_counter()

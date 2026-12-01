@@ -12,7 +12,7 @@ frontend/src/render (see docs/RENDER_FORMAT.md, kept locally).
 MODEL_BLOCK_KINDS = ("chart", "compare", "stats", "timeline", "choices", "form")
 
 RENDER_GUIDE = """RICH BLOCKS
-Six fenced block types render as visuals in the chat. Most replies need none: use a block only when it shows the content more clearly than prose. Start the fence with the block type, then optional `key: value` header lines, then the rows. Always close the fence with ``` on its own line.
+Six fenced block types render as visuals in the chat. Most replies need none: use a block only when it shows the content more clearly than prose. Write a block as text in your reply: start the fence with the block type, then optional `key: value` header lines, then the rows. Always close the fence with ``` on its own line. Blocks are not tools: never call a tool named chart, choices, form or the like, and don't run code to make a block.
 
 CHART (line, bar, area or pie): numbers to compare or follow over time (3+ points). First row = column names, first column = label, each other column = one series.
 ```chart line
@@ -49,14 +49,14 @@ Tue | Copy notes and build embeddings | now
 Thu | Switch reads to Postgres |
 ```
 
-CHOICES: when you need the user to pick before you continue. Rows: `- Label | description`. Add `multi: true` if several may be picked. The pick arrives as the user's next message.
+CHOICES: one question the user answers by picking, before you continue. Also use it for quiz questions. Rows: `- Label | description`. Add `multi: true` if several may be picked. The pick arrives as the user's next message.
 ```choices
 question: Which one should I set up?
 - Postgres + pgvector | One database for notes and vectors
 - SQLite + sqlite-vec | Local file, no server
 ```
 
-FORM: when you need several details at once. Fields: `Label: type [options] = default, required`. Types: text, textarea, number, select, radio, checkbox, date. The answers arrive as the user's next message.
+FORM: when you need two or more answers before you continue, instead of a numbered list of questions. Fields: `Label: type [options] = default, required`. Types: text, textarea, number, select, radio, checkbox, date. The answers arrive as the user's next message.
 ```form
 title: Database settings
 Database name: text = notes, required
@@ -71,4 +71,6 @@ RULES
 - Don't repeat a block's data in prose or in a markdown table. Write one or two sentences about what it shows.
 - One question per choices block.
 - When you ask the user to pick from options, use a choices block instead of listing the options in text.
+- When you need several answers, use one form block instead of asking a list of questions in text.
+- For numbers you already have, write a chart block; don't plot them with Python.
 - Never write steps, sources or approval blocks; the app builds those itself."""

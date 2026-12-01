@@ -1,0 +1,38 @@
+[
+  {"id": "chart-revenue-bar", "expect": "chart", "prompt": "Compare the 2024 revenue of these companies in a chart: Acme 4.2B, Globex 3.1B, Initech 1.8B, Umbrella 5.6B, Hooli 2.4B."},
+  {"id": "chart-users-trend", "expect": "chart", "prompt": "Monthly active users were Jan 1200, Feb 1350, Mar 1610, Apr 1580, May 1920, Jun 2240. Show the trend and tell me the growth from Jan to Jun."},
+  {"id": "chart-traffic-share", "expect": "chart", "prompt": "Our traffic sources this quarter: search 48%, direct 22%, referral 14%, social 9%, email 7%. Visualize the share."},
+  {"id": "chart-revenue-cost", "expect": "chart", "prompt": "Plot revenue and cost per quarter in dollars: Q1 revenue 120,000 cost 80,000, Q2 revenue 135,000 cost 84,000, Q3 revenue 182,000 cost 91,000, Q4 revenue 201,000 cost 99,000."},
+
+  {"id": "compare-databases", "expect": "compare", "prompt": "Compare Postgres, MySQL and SQLite for a small SaaS app side by side on hosting, concurrency and JSON support, and tell me which you'd pick."},
+  {"id": "compare-phones", "expect": "compare", "prompt": "Put these three phones side by side and recommend one for me: Phone A costs 799 with 8 GB RAM and 24 h battery; Phone B costs 649 with 8 GB RAM and 30 h battery; Phone C costs 999 with 12 GB RAM and 22 h battery."},
+  {"id": "compare-frameworks", "expect": "compare", "prompt": "React vs Vue vs Svelte for a new dashboard project: compare learning curve, ecosystem size and bundle size, then give me a pick."},
+  {"id": "compare-plans", "expect": "compare", "prompt": "Which hosting plan should I take? Basic: 5 dollars a month, 1 vCPU, 1 GB RAM, 25 GB disk. Standard: 12 dollars, 2 vCPU, 2 GB RAM, 60 GB disk. Pro: 24 dollars, 4 vCPU, 8 GB RAM, 160 GB disk. I run one small Django site with about 500 visitors a day."},
+
+  {"id": "stats-loadtest", "expect": "stats", "prompt": "Summarize the headline numbers from this load test: 41,200 requests, p50 latency 42 ms, p95 latency 118 ms, error rate 0.2%, peak 380 requests per second."},
+  {"id": "stats-sales-day", "expect": "stats", "prompt": "Today's shop numbers: 312 orders, revenue 18,450 dollars, average order 59 dollars, 4 refunds. Give me a quick overview of the key figures."},
+  {"id": "stats-fitness", "expect": "stats", "prompt": "My running this month: 14 runs, 112 km total, longest run 21 km, average pace 5:32 per km. Show me the key stats."},
+  {"id": "stats-repo", "expect": "stats", "prompt": "Our repo this week: 48 commits, 12 pull requests merged, 3 releases, test coverage went from 71% to 76%. Highlight the key numbers."},
+
+  {"id": "timeline-migration", "expect": "timeline", "prompt": "Lay out a 4-week plan to migrate our app from Heroku to AWS. We've already finished the inventory of services in week 1 and are now setting up the VPC and RDS."},
+  {"id": "timeline-apollo", "expect": "timeline", "prompt": "Give me a timeline of the key events of the Apollo program from Apollo 1 to Apollo 11."},
+  {"id": "timeline-launch", "expect": "timeline", "prompt": "We launch our app on March 1. Design is done, beta testing is happening now, then app store review, marketing push and launch day. Show this as a schedule."},
+  {"id": "timeline-learning", "expect": "timeline", "prompt": "Make me a 6-week study plan to learn SQL from scratch, one topic per week."},
+
+  {"id": "choices-database", "expect": "choices", "prompt": "I want to set up a database for my side project but I'm not sure which one. Ask me what kind of data I have before recommending anything."},
+  {"id": "choices-quiz", "expect": "choices", "prompt": "Quiz me with one multiple-choice question about HTTP status codes."},
+  {"id": "choices-trip", "expect": "choices", "prompt": "I'm planning a trip and want activity suggestions. Let me pick several of the kinds of activities I enjoy (hiking, museums, food, nightlife, beaches) before you suggest anything."},
+  {"id": "choices-laptop", "expect": "choices", "prompt": "Help me choose a laptop. First let me choose my main use: programming, video editing, gaming, or office work."},
+
+  {"id": "form-trip", "expect": "form", "prompt": "I want you to plan a trip for me. Ask me for all the details you need at once (destination, dates, budget, number of travellers, travel style) before planning."},
+  {"id": "form-bug-report", "expect": "form", "prompt": "Help me write a bug report. Collect the details from me first: title, steps to reproduce, expected result, actual result, severity and browser."},
+  {"id": "form-resume", "expect": "form", "prompt": "I need a resume summary. Before writing it, get my name, current role, years of experience, top skills and the kind of job I'm targeting."},
+  {"id": "form-meal-plan", "expect": "form", "prompt": "Create a weekly meal plan for me, but first ask for my diet type, allergies, calories per day and how many meals a day, all in one go."},
+
+  {"id": "plain-greeting", "expect": "none", "prompt": "hey, how's it going?"},
+  {"id": "plain-closure", "expect": "none", "prompt": "What is a closure in JavaScript? Keep it short."},
+  {"id": "plain-code", "expect": "none", "prompt": "Write a Python function that checks whether a string is a palindrome, ignoring case and spaces."},
+  {"id": "plain-apollo", "expect": "none", "prompt": "What year did the Apollo 11 mission land on the moon, and who walked on the surface?"},
+  {"id": "plain-math", "expect": "none", "prompt": "Explain the quadratic formula and solve x^2 - 5x + 6 = 0."},
+  {"id": "plain-commits", "expect": "none", "prompt": "Give me five tips for writing better commit messages."}
+]

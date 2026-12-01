@@ -26,4 +26,9 @@ export default defineConfig([
       'no-unused-vars': ['error', { varsIgnorePattern: '^[A-Z_]' }],
     },
   },
+  {
+    // Render eval scripts run in Node.
+    files: ['evals/**/*.js'],
+    languageOptions: { globals: { ...globals.node, ...globals.vitest } },
+  },
 ])
