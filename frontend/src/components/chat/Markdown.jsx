@@ -5,6 +5,7 @@ import { ArrowUpRight, BookOpen } from 'lucide-react';
 import { useUIStore } from '../../store/useUIStore';
 import { assetUrl } from '../../lib/api';
 import { Tag } from '../ui/Tag';
+import { hasMath, prepareMath, useMathPlugins } from '../../render/math';
 
 // The syntax highlighter is the heaviest dependency in the transcript; keep it
 // out of the initial chat bundle and load it on the first fenced code block.
@@ -60,7 +61,10 @@ const extractText = (node) => {
 export const Markdown = ({ children, tools = [] }) => {
   const setLightboxUrl = useUIStore((state) => state.setLightboxUrl);
   const setActiveSource = useUIStore((state) => state.setActiveSource);
-  const processedContent = linkifyCitations(children);
+  const cited = linkifyCitations(children);
+  const needMath = hasMath(cited);
+  const math = useMathPlugins(needMath);
+  const processedContent = math ? prepareMath(cited) : cited;
 
   const components = {
     pre({ children }) {
@@ -180,7 +184,11 @@ export const Markdown = ({ children, tools = [] }) => {
 
   return (
     <div className="md">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
+      <ReactMarkdown
+        remarkPlugins={math ? [remarkGfm, math.remark] : [remarkGfm]}
+        rehypePlugins={math ? [math.rehype] : []}
+        components={components}
+      >
         {processedContent}
       </ReactMarkdown>
     </div>

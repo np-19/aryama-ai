@@ -32,6 +32,8 @@ _HEADERS = {
     "choices": ("question", "multi"),
     "form": ("title", "description", "submit"),
     "ui": ("title", "label"),
+    "mermaid": ("title",),
+    "svg": (),
 }
 _TITLE_KEY = {"choices": "question"}
 _FORM_FIELD_RE = re.compile(
@@ -45,6 +47,8 @@ _UNIT = {
     "choices": ("option", "options"),
     "form": ("field", "fields"),
     "ui": ("element", "elements"),
+    "mermaid": ("line", "lines"),
+    "svg": ("line", "lines"),
 }
 
 
@@ -82,7 +86,11 @@ def summarise_block(kind: str, lines: List[str]) -> str:
     title, count = "", 0
     body = "\n".join(lines).strip()
     parsed = _summarise_json(kind, body) if body[:1] in ("{", "[") else None
-    if parsed:
+    if kind == "svg":
+        m = re.search(r"<title[^>]*>([^<]*)</title>", body, re.I)
+        title = m.group(1).strip() if m else ""
+        count = sum(1 for line in lines if line.strip())
+    elif parsed:
         title, count = parsed
     else:
         title_key = _TITLE_KEY.get(kind, "title")

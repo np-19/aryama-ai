@@ -39,6 +39,10 @@ const BlockSegment = memo(
     const fallback = (
       <BlockFrame kind={seg.lang} source={source} origin="model" error />
     );
+    // Shown while a lazily loaded renderer (svg) arrives.
+    const loading = (
+      <BlockFrame kind={seg.lang} source={source} origin="model" streaming empty emptyText="Loading…" liveStatus="" />
+    );
     const model = parseBlock(seg, { partial: streaming });
     if (!streaming && !hasBlockContent(model)) {
       return (
@@ -67,13 +71,15 @@ const BlockSegment = memo(
       : undefined;
     return (
       <ErrorBoundary fallback={fallback} resetKey={source}>
-        <Renderer
-          model={model}
-          seg={seg}
-          source={source}
-          streaming={streaming}
-          interaction={interaction}
-        />
+        <Suspense fallback={loading}>
+          <Renderer
+            model={model}
+            seg={seg}
+            source={source}
+            streaming={streaming}
+            interaction={interaction}
+          />
+        </Suspense>
       </ErrorBoundary>
     );
   },
@@ -110,6 +116,11 @@ export const MessageContent = ({
     }
     // Counts every fence, code included, so the index is stable for reply_to.
     fenceIndex += 1;
+    if (seg.lang === 'math') {
+      // A ```math fence is one display equation (KaTeX via Markdown).
+      const tex = seg.lines.join('\n').trim().replace(/^\$\$|\$\$$/g, '').trim();
+      return tex ? <MdSegment key={index} text={`$$\n${tex}\n$$`} tools={tools} /> : null;
+    }
     if (!BLOCK_RENDERERS[seg.lang]) {
       return <CodeSegment key={index} lang={seg.lang} code={seg.lines.join('\n')} />;
     }

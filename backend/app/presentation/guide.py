@@ -9,10 +9,10 @@ frontend/src/render (see docs/RENDER_FORMAT.md, kept locally).
 
 # Block types the model may write. steps / sources / approval are built by the
 # app from tool events and must never be written by the model.
-MODEL_BLOCK_KINDS = ("chart", "compare", "stats", "timeline", "choices", "form", "ui")
+MODEL_BLOCK_KINDS = ("chart", "compare", "stats", "timeline", "choices", "form", "ui", "mermaid", "svg")
 
 RENDER_GUIDE = """RICH BLOCKS
-Seven fenced block types render as visuals. Most replies need none; use one only when it beats prose. Write it as text in your reply: fence opened with the block type, optional `key: value` headers, then rows, closed with ``` on its own line. Blocks are not tools: never call a tool named chart, choices, form etc., and never run Python as a placeholder or to make a block.
+Nine fenced block types render as visuals. Most replies need none; use one only when it beats prose. Write it as text in your reply: fence opened with the block type, optional `key: value` headers, then rows, closed with ``` on its own line. Blocks are not tools: never call a tool named chart, choices, form etc., and never run Python as a placeholder or to make a block.
 
 CHART (line, bar, area or pie): 3+ numbers to compare or track over time. First row = column names, first column = label, other columns = series.
 ```chart line
@@ -86,6 +86,22 @@ row
   button Make it cheaper -> reply: Cut the budget to 800 USD
   button Add a day | primary
 ```
+
+MERMAID: a diagram of a flow, process, sequence, architecture, states, data model (ER), mind map or gantt. Mermaid syntax; optional `title:` first line. Short labels; quote ones with punctuation: A["Load (v2)"].
+```mermaid
+title: Sign-in flow
+flowchart LR
+  A[Open app] --> B{Has session?}
+  B -- yes --> C[Dashboard]
+  B -- no --> D[Sign in] --> C
+```
+
+SVG: a simple drawing nothing else can show (a shape, layout sketch, icon, geometry figure). One <svg> with a viewBox; colours currentColor and var(--c1) to var(--c5) so it fits the theme; no scripts, links or images.
+```svg
+<svg viewBox="0 0 160 60"><title>Request path</title><rect x="4" y="14" width="44" height="32" fill="none" stroke="currentColor"/><path d="M48 30h60" stroke="var(--c1)" stroke-width="2"/><circle cx="130" cy="30" r="16" fill="var(--c2)"/></svg>
+```
+
+MATH: write LaTeX in the text: $x^2$ inline, $$...$$ on its own lines for display. Never put math in code blocks; write money as $5, never $5$.
 
 RULES
 - Chart numbers are plain: 1940, not 1,940, $1940 or 12%. Unit goes in `unit:`.

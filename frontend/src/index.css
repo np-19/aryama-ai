@@ -675,7 +675,9 @@
 .ledger-block[data-kind="ui"] {
   --k: var(--c1);
 }
-.ledger-block[data-kind="compare"] {
+.ledger-block[data-kind="compare"],
+.ledger-block[data-kind="diagram"],
+.ledger-block[data-kind="drawing"] {
   --k: var(--c2);
 }
 .ledger-block[data-kind="timeline"] {
@@ -735,4 +737,29 @@
 }
 .ledger-block--expanded [data-fold-control] {
   display: none;
+}
+
+/* KaTeX (render/math.js): long display equations scroll instead of overflowing. */
+.md .katex-display {
+  margin-block: 0.9em;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-block: 2px;
+}
+.md .katex {
+  font-size: 1.08em;
+}
+
+/* Mermaid output (render/blocks/MermaidBlock.jsx) uses class names such as
+   .label that the app also styles; keep the app's rules out of diagrams. */
+.mermaid-view .label {
+  font: inherit;
+  line-height: normal;
+  letter-spacing: normal;
+  text-transform: none;
+  color: inherit;
+}
+/* No shadows, ever: Mermaid adds drop shadows to some shapes. */
+.mermaid-view svg * {
+  filter: none !important;
 }

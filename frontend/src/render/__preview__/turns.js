@@ -196,5 +196,51 @@ section Your details
   input Equipment at home: checkbox [Dumbbells, Bands, Pull-up bar]
   submit Build my plan
 ~~~`)
+  },
+  {
+    user: 'Explain how a request moves through the app, and the maths behind the cache hit rate.',
+    reply: T(`A request goes through the gateway, then the cache, and only reaches the database on a miss.
+
+~~~mermaid
+title: Request path
+flowchart LR
+  U[Browser] --> G[API gateway]
+  G --> C{In cache?}
+  C -- hit --> R[Response]
+  C -- miss --> D[(Postgres)]
+  D --> W[Write to cache] --> R
+~~~
+
+~~~mermaid
+sequenceDiagram
+  participant B as Browser
+  participant A as API
+  participant D as Database
+  B->>A: GET /notes
+  A->>D: SELECT notes
+  D-->>A: 200 rows
+  A-->>B: JSON
+~~~
+
+With hit rate $h$, the mean latency is $\\bar{t} = h\\,t_c + (1-h)\\,t_d$. At $h = 0.9$, a 2 ms cache and a 40 ms database give about 5.8 ms, which costs $5 a month less than scaling the database.
+
+$$
+\\bar{t} = \\sum_{i=1}^{n} p_i\\, t_i = h\\,t_c + (1-h)\\,t_d
+$$
+
+~~~svg
+<svg viewBox="0 0 320 120"><title>Cache layers</title>
+<style>.lbl { font: 11px "IBM Plex Mono", monospace; fill: currentColor }</style>
+<rect x="10" y="30" width="80" height="60" rx="2" fill="none" stroke="currentColor"/>
+<text class="lbl" x="28" y="64">client</text>
+<path d="M90 60h50" stroke="var(--c1)" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="140" y="30" width="80" height="60" rx="2" fill="var(--c1)" opacity="0.15" stroke="var(--c1)"/>
+<text class="lbl" x="162" y="64">cache</text>
+<path d="M220 60h50" stroke="var(--c2)" stroke-width="2" stroke-dasharray="4 3" marker-end="url(#arrow)"/>
+<circle cx="292" cy="60" r="22" fill="none" stroke="var(--c2)" stroke-width="2"/>
+<text class="lbl" x="280" y="64">db</text>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+</svg>
+~~~`)
   }
 ];

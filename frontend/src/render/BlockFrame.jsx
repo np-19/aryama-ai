@@ -23,6 +23,7 @@ import { Button } from '../components/ui/Button';
 //   toggle    {label, onClick, pressed} one action that is always visible, even on
 //             touch screens and while streaming (STEPS/HIDE); left out when expanded
 //   empty     with streaming, shows a one-line placeholder instead of children
+//   emptyText that placeholder (default "Waiting for rows…")
 //   error     render the source view with "Could not render this block"
 //   children  the block body (rendered again inside the EXPAND modal)
 // Blocks have no COPY or SOURCE action: the raw text is just code to the user.
@@ -77,6 +78,7 @@ const FrameBody = ({
   liveStatus,
   toggle,
   empty,
+  emptyText,
   error,
   errorNote,
   expanded,
@@ -178,7 +180,7 @@ const FrameBody = ({
       </header>
 
       {error ? null : streaming && empty ? (
-        <p className="py-[18px] font-mono text-block text-note">Waiting for rows…</p>
+        <p className="py-[18px] font-mono text-block text-note">{emptyText || 'Waiting for rows…'}</p>
       ) : (
         <div className="min-w-0">{children}</div>
       )}

@@ -24,7 +24,7 @@ def test_guide_size_logged(capsys):
     tokens = _estimate_tokens(RENDER_GUIDE)
     with capsys.disabled():
         print(f"\n[render guide] {len(RENDER_GUIDE)} chars, ~{tokens} tokens (chars/4)")
-    assert tokens <= 1600
+    assert tokens <= 1800
 
 
 def test_guide_has_one_closed_example_per_block():
@@ -102,6 +102,8 @@ def test_compact_chart():
         ("choices", ['{"question":"Pick","options":["A"]}'], "[choices: Pick, 1 option]"),
         ("chart", ["a, b", "x, 1"], "[chart: 1 row]"),
         ("stats", [], "[stats: 0 items]"),
+        ("mermaid", ["title: Flow", "flowchart LR", "  A --> B"], "[mermaid: Flow, 2 lines]"),
+        ("svg", ['<svg viewBox="0 0 1 1"><title>Dot</title>', "<circle r='1'/></svg>"], "[svg: Dot, 2 lines]"),
         ("ui", ["label: Plan", "title: Kyoto", "grid 2", "  metric A | 1", "  metric B | 2"], "[ui: Kyoto, 3 elements]"),
     ],
 )
