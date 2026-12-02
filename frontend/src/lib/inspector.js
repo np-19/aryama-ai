@@ -1,4 +1,9 @@
 import { assetUrl } from './api';
+import { splitFences } from '../render/parseFences';
+import { hasBlockContent, parseBlock } from '../render/formats';
+import { fenceSource } from '../render/fenceSource';
+
+const ARTIFACT_BLOCK_KINDS = new Set(['chart', 'compare', 'mermaid', 'svg', 'app', 'ui']);
 
 export const cleanTurnPrompt = (text) => {
   if (!text) return '';
@@ -222,6 +227,7 @@ export const extractTurnSources = ({
 export const extractTurnArtifacts = ({
   tools = [],
   images = [],
+  modelContent = '',
   turnNumber = 1,
   turnId = 'turn-1',
   isLive = false
@@ -243,6 +249,35 @@ export const extractTurnArtifacts = ({
       isLive
     });
   });
+
+  if (typeof modelContent === 'string' && (modelContent.includes('```') || modelContent.includes('~~~'))) {
+    let fenceIdx = -1;
+    let richCount = 0;
+    for (const seg of splitFences(modelContent)) {
+      if (seg.t !== 'block') continue;
+      fenceIdx += 1;
+      if (!seg.closed || !ARTIFACT_BLOCK_KINDS.has(seg.lang)) continue;
+      const parsed = parseBlock(seg, { partial: false });
+      if (!hasBlockContent(parsed)) continue;
+      richCount += 1;
+      artifacts.push({
+        id: `${turnId}-block-${fenceIdx}`,
+        kind: 'rich_block',
+        blockKind: seg.lang,
+        badge: seg.lang.toUpperCase(),
+        title:
+          parsed.title ||
+          parsed.label ||
+          `${seg.lang.toUpperCase()} ${String(richCount).padStart(2, '0')}`,
+        subtitle: isLive ? 'Live turn' : `Turn ${String(turnNumber).padStart(2, '0')}`,
+        fenceContent: fenceSource(seg),
+        source: seg.lines.join('\n'),
+        status: 'completed',
+        turnNumber,
+        isLive
+      });
+    }
+  }
 
   tools.forEach((tool, idx) => {
     if (tool.name !== 'execute_python_code') return;
@@ -392,6 +427,7 @@ export const buildInspectorTimeline = ({
       const artifacts = extractTurnArtifacts({
         tools,
         images: rawImages,
+        modelContent: modelText,
         turnNumber: turnCount,
         turnId,
         isLive: false
@@ -447,6 +483,7 @@ export const buildInspectorTimeline = ({
     const artifacts = extractTurnArtifacts({
       tools: liveTools,
       images: currentImages,
+      modelContent: streamingContent,
       turnNumber: liveNumber,
       turnId: liveId,
       isLive: true

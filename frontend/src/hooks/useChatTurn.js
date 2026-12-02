@@ -324,7 +324,7 @@ export const useChatTurn = ({ sessionId, activeSpaceId, authenticated }) => {
             failedTurnRef.current = null;
             setMessages((previous) => previous.filter((m) => m.id !== resolvedUserMsgId));
             if (!replyTo) setPrompt(text);
-            toast.info('Stopped. Your message is back in the composer.');
+            toast.info(replyTo ? 'Stopped.' : 'Stopped. Your message is back in the composer.');
           } else if (!hasContent && !skipSaveUserMessage && !replyTo) {
             // Failed before any reply: move the message out of the thread and back into
             // the composer. The backend has dropped it too. Retry still resends it,
@@ -458,6 +458,7 @@ export const useChatTurn = ({ sessionId, activeSpaceId, authenticated }) => {
       if (targetIdx < 0) return;
 
       const originalMsg = messages[targetIdx];
+      const preservedReplyTo = originalMsg.replyTo || null;
       const newUserMsgId = createId();
       setTurnError(null);
       setMessages((previous) => [
@@ -467,6 +468,7 @@ export const useChatTurn = ({ sessionId, activeSpaceId, authenticated }) => {
           role: 'user',
           content: trimmed,
           attachments: originalMsg.attachments || [],
+          replyTo: preservedReplyTo,
           tools: [],
           images: [],
           createdAt: new Date().toISOString()
@@ -477,7 +479,8 @@ export const useChatTurn = ({ sessionId, activeSpaceId, authenticated }) => {
       activeTurnRef.current = turnId;
       void runTurn(trimmed, [], turnId, newUserMsgId, null, {
         truncateFromMessageId: messageId,
-        skipSaveUserMessage: false
+        skipSaveUserMessage: false,
+        replyTo: preservedReplyTo
       });
     },
     [messages, runTurn]

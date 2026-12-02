@@ -92,8 +92,16 @@ describe('ChartBlock', () => {
     expect(lastX).toBeCloseTo(Number(grid.getAttribute('x2')), 1);
   });
 
-  it('draws a donut with one slice per row, center total, no duplicate unit footer, and visible <1% slices', () => {
+  it('draws a solid pie with a total row in the legend and no ring total', () => {
     const { sec } = renderBlock(PIE);
+    expect(sec.querySelectorAll('[data-mark="slice"]')).toHaveLength(3);
+    expect(within(sec).queryByTestId('donut-total')).toBeNull();
+    expect(within(sec).getByTestId('pie-total')).toHaveTextContent('1,042');
+    expect(sec).toHaveTextContent('610 · 59%');
+  });
+
+  it('draws a donut with one slice per row, center total, no duplicate unit footer, and visible <1% slices', () => {
+    const { sec } = renderBlock(PIE.replace('chart pie', 'chart donut'));
     expect(sec.querySelectorAll('[data-mark="slice"]')).toHaveLength(3);
     expect(within(sec).getByTestId('block-status')).toHaveTextContent('3 slices');
     expect(within(sec).getByTestId('donut-total')).toHaveTextContent('1,042');
@@ -101,9 +109,22 @@ describe('ChartBlock', () => {
     expect(sec).toHaveTextContent('610 · 59%');
     expect(sec).not.toHaveTextContent('unit:');
 
-    const mix = renderBlock(`${F}chart pie\ntitle: Mix\nunit: requests\nstatus, count\n2xx, 38500\n4xx, 2400\n5xx, 300\n${F}`);
+    const mix = renderBlock(`${F}chart donut\ntitle: Mix\nunit: requests\nstatus, count\n2xx, 38500\n4xx, 2400\n5xx, 300\n${F}`);
     expect(mix.sec).not.toHaveTextContent('unit: requests');
     expect(mix.sec.querySelectorAll('[data-mark="slice"]')).toHaveLength(3);
+    expect(mix.sec).toHaveTextContent('300 · <1%');
+  });
+
+  it('supports keyboard arrow scrubbing on charts', () => {
+    const { sec } = renderBlock(CHART);
+    const svg = sec.querySelector('svg');
+    expect(svg).toHaveAttribute('tabindex', '0');
+    fireEvent.keyDown(svg, { key: 'ArrowRight' });
+    expect(within(sec).getByTestId('chart-readout')).toHaveTextContent('25');
+    fireEvent.keyDown(svg, { key: 'End' });
+    expect(within(sec).getByTestId('chart-readout')).toHaveTextContent('800');
+    fireEvent.keyDown(svg, { key: 'Escape' });
+    expect(within(sec).queryByTestId('chart-readout')).toBeNull();
   });
 
   it('draws horizontal bars for single-series rankings and scrubs values on click', () => {
@@ -134,7 +155,7 @@ describe('ChartBlock', () => {
     const user = userEvent.setup();
     const { sec } = renderBlock(CHART);
     await user.click(within(sec).getByRole('button', { name: 'Table' }));
-    expect(sec.querySelector('svg')).toBeNull();
+    expect(sec.querySelector('svg[role="img"]')).toBeNull();
     const table = within(sec).getByRole('table');
     expect(within(table).getAllByRole('row')).toHaveLength(7);
     await user.click(within(sec).getByRole('button', { name: 'Chart' }));
@@ -254,10 +275,12 @@ describe('StatsBlock', () => {
 });
 
 describe('InlineText in blocks', () => {
-  it('renders inline code and bold inside compare and timeline cells', () => {
-    const cmp = renderBlock(`${F}compare\ncriteria: Ext\nPostgres | \`pgvector\` **native**\n${F}`);
+  it('renders inline code, bold, italic, and math while keeping currency plain', async () => {
+    const cmp = renderBlock(`${F}compare\ncriteria: Ext, Price\nPostgres | \`pgvector\` **native** *fast* $O(\\log n)$ | $90\n${F}`);
     expect(cmp.sec.querySelector('code')).toHaveTextContent('pgvector');
     expect(cmp.sec.querySelector('strong')).toHaveTextContent('native');
+    expect(cmp.sec.querySelector('em')).toHaveTextContent('fast');
+    expect(cmp.sec).toHaveTextContent('$90');
     const tl = renderBlock(`${F}timeline\nMon | Add \`postgres\` to **compose** | done\n${F}`);
     expect(tl.sec.querySelector('code')).toHaveTextContent('postgres');
     expect(tl.sec.querySelector('strong')).toHaveTextContent('compose');
@@ -280,5 +303,13 @@ describe('TimelineBlock', () => {
     const now = sec.querySelector('li[data-status="now"]');
     expect(now).toHaveTextContent('Copy notes and build embeddings');
     expect(now).toHaveTextContent('NOW');
+  });
+
+  it('renders chronological histories as events instead of 0 of N done', () => {
+    const history = `${F}timeline\ntitle: Web history\n1969 | ARPANET first message\n1989 | World Wide Web proposed\n${F}`;
+    const { sec } = renderBlock(history);
+    expect(within(sec).getByTestId('block-status')).toHaveTextContent('2 events');
+    expect(sec.querySelectorAll('[data-marker="event"]')).toHaveLength(2);
+    expect(sec.querySelectorAll('[data-marker="pending"]')).toHaveLength(0);
   });
 });

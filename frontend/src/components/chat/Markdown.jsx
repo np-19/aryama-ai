@@ -58,13 +58,27 @@ const extractText = (node) => {
   return '';
 };
 
-export const Markdown = ({ children, tools = [] }) => {
+const EMPTY_LIST = [];
+
+export const Markdown = ({
+  children,
+  tools = EMPTY_LIST,
+  streamingTail = false,
+  artifactImages = EMPTY_LIST
+}) => {
   const setLightboxUrl = useUIStore((state) => state.setLightboxUrl);
   const setActiveSource = useUIStore((state) => state.setActiveSource);
   const cited = linkifyCitations(children);
   const needMath = hasMath(cited);
   const math = useMathPlugins(needMath);
   const processedContent = math ? prepareMath(cited) : cited;
+  const artifactImageSet = new Set();
+  for (const img of artifactImages) {
+    if (typeof img !== 'string' || !img.trim()) continue;
+    const raw = img.trim();
+    artifactImageSet.add(raw);
+    artifactImageSet.add(assetUrl(raw));
+  }
 
   const components = {
     pre({ children }) {
@@ -162,14 +176,18 @@ export const Markdown = ({ children, tools = [] }) => {
       );
     },
     img({ src = '', alt = '' }) {
-      const url = assetUrl(src);
+      const raw = String(src || '').trim();
+      const url = assetUrl(raw);
+      if (artifactImageSet.size > 0 && (artifactImageSet.has(raw) || artifactImageSet.has(url))) {
+        return null;
+      }
       return (
         <img
           src={url}
           alt={alt}
           loading="lazy"
           onClick={() => setLightboxUrl(url)}
-          className="my-3 h-auto max-h-80 max-w-full cursor-zoom-in border border-line bg-raised object-contain"
+          className="my-3 block h-auto max-h-[28rem] w-auto max-w-full cursor-zoom-in border border-line bg-raised"
         />
       );
     },
@@ -183,7 +201,7 @@ export const Markdown = ({ children, tools = [] }) => {
   };
 
   return (
-    <div className="md">
+    <div className={streamingTail ? 'md md--streaming' : 'md'}>
       <ReactMarkdown
         remarkPlugins={math ? [remarkGfm, math.remark] : [remarkGfm]}
         rehypePlugins={math ? [math.rehype] : []}

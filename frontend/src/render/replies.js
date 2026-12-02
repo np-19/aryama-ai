@@ -76,35 +76,92 @@ const isEmpty = (field, value) => {
 export const missingFields = (fields = [], values = {}) =>
   fields.filter((f) => f.required && isEmpty(f, values[f.name]));
 
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const URL_RE = /^https?:\/\/\S+/i;
+
+export const formatInvalidFields = (fields = [], values = {}) =>
+  fields.filter((f) => {
+    const val = String(values[f.name] ?? '').trim();
+    if (!val) return false;
+    if (f.inputType === 'email') return !EMAIL_RE.test(val);
+    if (f.inputType === 'url') return !URL_RE.test(val);
+    return false;
+  });
+
+export function readDraft(storageKey) {
+  if (!storageKey || typeof sessionStorage === 'undefined') return null;
+  try {
+    const raw = sessionStorage.getItem(storageKey);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeDraft(storageKey, draft) {
+  if (!storageKey || typeof sessionStorage === 'undefined') return;
+  try {
+    if (draft === null) sessionStorage.removeItem(storageKey);
+    else sessionStorage.setItem(storageKey, JSON.stringify(draft));
+  } catch {
+    /* ignore */
+  }
+}
+
 function valueText(field, value) {
   if (field.type === 'checkbox') {
     if (!field.options?.length) return value === true ? 'yes' : 'no';
     return value?.length ? value.join(', ') : EMPTY;
   }
-  const s = String(value ?? '').replace(/\s*\n\s*/g, ' ').trim();
-  return s || EMPTY;
+  const s = String(value ?? '').replace(/\r\n?/g, '\n').trim();
+  return s ? s.replace(/\n/g, '\n  ') : EMPTY;
 }
 
-// `Form "<title>":` then one `Label: value` per line (textarea newlines folded).
+// `Form "<title>":` then one `Label: value` per line (multiline textareas use 2-space indent).
 export function formReplyText(model, values) {
   const head = model.title ? `Form "${model.title}":` : 'Form:';
   const body = (model.fields || []).map((f) => `${f.label}: ${valueText(f, values[f.name])}`);
   return [head, ...body].join('\n');
 }
 
+function parseCheckboxOptions(text, options = []) {
+  if (!text || !options.length) return [];
+  let remaining = text.trim();
+  const matched = new Set();
+  const byLen = [...options].sort((a, b) => b.length - a.length);
+  for (const opt of byLen) {
+    const escaped = opt.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(`(^|,\\s*)${escaped}(?=$|,\\s*)`);
+    if (re.test(remaining)) {
+      matched.add(opt);
+      remaining = remaining.replace(re, (_, pre) => (pre ? ',' : '')).replace(/^,\s*|\s*,$/g, '');
+    }
+  }
+  return options.filter((o) => matched.has(o));
+}
+
 // Reads a sent form back into field values, for the answered view after a reload.
 export function parseFormReply(reply, fields = []) {
   const values = initialFormValues(fields);
-  const byLabel = new Map(fields.map((f) => [f.label, f]));
-  for (const line of lines(reply).slice(1)) {
-    const i = line.indexOf(': ');
-    const field = i > 0 ? byLabel.get(line.slice(0, i)) : null;
+  const byLongest = [...fields].sort((a, b) => b.label.length - a.label.length);
+  const rawLines = String(reply || '').replace(/\r\n?/g, '\n').split('\n');
+  const entries = [];
+  for (const rawLine of rawLines.slice(1)) {
+    if (!rawLine.trim()) continue;
+    if (rawLine.startsWith('  ') && entries.length) {
+      entries[entries.length - 1].raw += `\n${rawLine.slice(2)}`;
+      continue;
+    }
+    const trimmed = rawLine.trim();
+    const field = byLongest.find((f) => trimmed.startsWith(`${f.label}: `));
     if (!field) continue;
-    const raw = line.slice(i + 2);
+    entries.push({ field, raw: trimmed.slice(field.label.length + 2) });
+  }
+  for (const { field, raw } of entries) {
     const text = raw === EMPTY ? '' : raw;
     if (field.type === 'checkbox') {
       values[field.name] = field.options?.length
-        ? field.options.filter((o) => `, ${text}, `.includes(`, ${o}, `))
+        ? parseCheckboxOptions(text, field.options)
         : text === 'yes';
     } else {
       values[field.name] = text;

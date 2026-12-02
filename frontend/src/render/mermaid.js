@@ -1,4 +1,4 @@
-import { isDarkTheme, resolveColor } from './theme';
+import { isDarkTheme, readFontScale, resolveColor } from './theme';
 
 // Mermaid loading, theming and drawing for MermaidBlock. Mermaid loads on the
 // first diagram, themed with the Ledger tokens: warm monochrome surfaces, the
@@ -10,7 +10,7 @@ let seq = 0;
 
 const loadMermaid = () => (mermaidPromise ||= import('mermaid').then((m) => m.default));
 
-function themeVariables(dark) {
+function themeVariables(dark, fs = 1) {
   const c = (name) => resolveColor(`var(${name})`);
   const ink = c('--ink');
   const muted = c('--muted');
@@ -25,7 +25,7 @@ function themeVariables(dark) {
     darkMode: dark,
     background: canvas,
     fontFamily: '"IBM Plex Sans", ui-sans-serif, system-ui, sans-serif',
-    fontSize: '14px',
+    fontSize: `${Math.round(14 * fs)}px`,
     primaryColor: raised,
     primaryTextColor: ink,
     primaryBorderColor: accents[0],
@@ -99,6 +99,7 @@ export function renderMermaid(code) {
   const job = queue.then(async () => {
     const mermaid = await loadMermaid();
     const dark = isDarkTheme();
+    const fs = readFontScale();
     mermaid.initialize({
       startOnLoad: false,
       securityLevel: 'strict',
@@ -107,8 +108,18 @@ export function renderMermaid(code) {
       htmlLabels: false,
       fontFamily: '"IBM Plex Sans", ui-sans-serif, system-ui, sans-serif',
       flowchart: { htmlLabels: false, padding: 12, nodeSpacing: 40, rankSpacing: 48 },
-      sequence: { mirrorActors: false, width: 120, height: 40, actorMargin: 40, boxMargin: 8, messageMargin: 32, actorFontSize: 14, messageFontSize: 13, noteFontSize: 13 },
-      themeVariables: themeVariables(dark),
+      sequence: {
+        mirrorActors: false,
+        width: 120,
+        height: 40,
+        actorMargin: 40,
+        boxMargin: 8,
+        messageMargin: 32,
+        actorFontSize: Math.round(14 * fs),
+        messageFontSize: Math.round(13 * fs),
+        noteFontSize: Math.round(13 * fs),
+      },
+      themeVariables: themeVariables(dark, fs),
     });
     const id = `mermaid-${++seq}`;
     try {

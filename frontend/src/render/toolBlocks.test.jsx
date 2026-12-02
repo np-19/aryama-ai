@@ -5,7 +5,7 @@ import { normalizeTool } from '../lib/messages';
 import { useUIStore } from '../store/useUIStore';
 import { MessageItem } from '../components/chat/MessageItem';
 import { StepsBlock } from './blocks/StepsBlock';
-import { SourcesBlock } from './blocks/SourcesBlock';
+import { SourcesButton } from './blocks/SourcesBlock';
 import { collectSources, stepDetail, stepsTitle } from './toolBlocks';
 import { REAL_WEB_RUN } from './__fixtures__/toolRun';
 
@@ -102,15 +102,22 @@ describe('StepsBlock', () => {
     expect(toggle).toHaveTextContent('Hide');
   });
 
-  it('is open and says working… while a tool runs', () => {
+  it('is open, says working…, and can be toggled while a tool runs', async () => {
+    const user = userEvent.setup();
     const tools = realTools().slice(0, 2);
     tools.push({ id: 'r', name: 'fetch_web_page', args: { url: 'https://a.dev/p' }, status: 'running', result: null });
-    const { container } = render(<StepsBlock tools={tools} isStreaming />);
+    const { container, rerender } = render(<StepsBlock tools={tools} isStreaming />);
     expect(container.textContent).toContain('working…');
     expect(screen.getByTestId('steps-list').dataset.fold).toBeUndefined();
-    expect(screen.queryByTestId('block-toggle')).toBeNull();
+    const toggle = within(screen.getByTestId('block-toggle')).getByRole('button');
+    expect(toggle).toHaveTextContent('Hide');
     expect(screen.queryByTestId('block-status')).toBeNull(); // no "streaming" label
     expect(container.querySelector('[data-status="running"]')).toHaveTextContent('▣');
+
+    await user.click(toggle);
+    expect(screen.getByTestId('steps-list').dataset.fold).toBe('hidden');
+    rerender(<StepsBlock tools={realTools()} isStreaming={false} />);
+    expect(screen.getByTestId('steps-list').dataset.fold).toBe('hidden');
   });
 
   it('marks failed steps', () => {
@@ -147,18 +154,19 @@ describe('StepsBlock', () => {
   });
 });
 
-describe('SourcesBlock', () => {
-  it('lists pages from a real run, 5 inline with a more toggle', async () => {
+describe('SourcesButton', () => {
+  it('shows a count with site initials and opens the full list', async () => {
     const user = userEvent.setup();
-    const { container } = render(<SourcesBlock tools={realTools()} />);
-    const sec = container.querySelector('section.ledger-block');
-    expect(sec.dataset.kind).toBe('sources');
-    expect(sec.textContent).toContain('8 pages');
-    expect(screen.getByTestId('block-status')).toHaveTextContent('3 read');
+    render(<SourcesButton tools={realTools()} />);
+    const button = screen.getByTestId('sources-button');
+    expect(button).toHaveTextContent('8 sources');
+    expect(screen.queryByTestId('sources-list')).toBeNull();
 
-    const items = screen.getByTestId('sources-list').querySelectorAll('li');
+    await user.click(button);
+    const dialog = screen.getByRole('dialog', { name: 'Sources' });
+    expect(dialog).toHaveTextContent('3 read');
+    const items = within(dialog).getByTestId('sources-list').querySelectorAll('li');
     expect(items).toHaveLength(8);
-    expect([...items].filter((li) => li.dataset.fold === 'hidden')).toHaveLength(3);
     expect(items[0]).toHaveTextContent('[1]');
     expect(items[0]).toHaveTextContent('read');
     const link = within(items[0]).getByRole('link');
@@ -166,13 +174,12 @@ describe('SourcesBlock', () => {
     expect(link).toHaveAttribute('target', '_blank');
     expect(link).toHaveAttribute('rel', expect.stringContaining('noopener'));
 
-    await user.click(screen.getByRole('button', { name: '+ 3 more' }));
-    expect([...items].filter((li) => li.dataset.fold === 'hidden')).toHaveLength(0);
-    expect(screen.getByRole('button', { name: 'Show less' })).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog', { name: 'Sources' })).toBeNull();
   });
 
   it('renders nothing without web results', () => {
-    const { container } = render(<SourcesBlock tools={[clock]} />);
+    const { container } = render(<SourcesButton tools={[clock]} />);
     expect(container.innerHTML).toBe('');
   });
 });
@@ -187,18 +194,33 @@ describe('MessageItem with tool blocks', () => {
     ...extra
   });
 
-  it('puts steps before the reply and shows no sources block', () => {
+  it('puts steps before the reply and sources in the header, never after the reply', () => {
     const { container } = render(<MessageItem message={message()} />);
     const kinds = [...container.querySelectorAll('section.ledger-block')].map((s) => s.dataset.kind);
     expect(kinds).toEqual(['steps']);
     const html = container.innerHTML;
-    expect(html.indexOf('data-kind="steps"')).toBeLessThan(html.indexOf('Here is what I found.'));
+    expect(html.indexOf('data-testid="sources-button"')).toBeLessThan(html.indexOf('Here is what I found.'));
   });
 
   it('shows only steps while the reply streams', () => {
     const { container } = render(<MessageItem message={message({ isStreaming: true })} />);
     const kinds = [...container.querySelectorAll('section.ledger-block')].map((s) => s.dataset.kind);
     expect(kinds).toEqual(['steps']);
+    expect(screen.queryByTestId('sources-button')).toBeNull();
+  });
+
+  it('does not render duplicate generated plot images when Markdown also embeds the same URL', () => {
+    const { container } = render(
+      <MessageItem
+        message={message({
+          tools: [],
+          images: ['/media/plots/plot_123.png'],
+          content: 'Here is the chart:\n\n![HNSW Recall](/media/plots/plot_123.png)'
+        })}
+      />
+    );
+    expect(container.querySelectorAll('img')).toHaveLength(1);
+    expect(screen.getByAltText('Generated image 1')).toBeInTheDocument();
   });
 });
 

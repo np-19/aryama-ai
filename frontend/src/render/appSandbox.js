@@ -1,4 +1,4 @@
-import { isDarkTheme, resolveColor } from './theme';
+import { isDarkTheme, readFontScale, resolveColor } from './theme';
 
 // The page a ```app block runs in: an iframe with sandbox="allow-scripts" and no
 // allow-same-origin, so it has an opaque origin and can't reach the app, its
@@ -36,31 +36,34 @@ const THEME_VARS = [
 
 // The app's theme colours, resolved (the page can't see the app's variables).
 export function readThemeVars() {
-  return Object.fromEntries(THEME_VARS.map((v) => [`--${v}`, resolveColor(`var(--${v})`)]));
+  return {
+    ...Object.fromEntries(THEME_VARS.map((v) => [`--${v}`, resolveColor(`var(--${v})`)])),
+    '--fs': String(readFontScale()),
+  };
 }
 
 const BASE_CSS = `
 *,*::before,*::after{box-sizing:border-box}
-html{background:var(--canvas);color-scheme:light}
+html{background:var(--canvas);color-scheme:light;height:auto}
 html[data-theme="dark"]{color-scheme:dark}
-body{margin:0;padding:6px 2px 10px;font:14.5px/1.6 "IBM Plex Sans",ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--ink);background:var(--canvas)}
+body{height:auto;margin:0;padding:6px 2px 10px;font:calc(14.5px * var(--fs, 1))/1.6 "IBM Plex Sans",ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--ink);background:var(--canvas)}
 h1,h2,h3,h4{font-weight:500;line-height:1.3;margin:0 0 .5em}
-h1{font-size:20px}h2{font-size:17px}h3,h4{font-size:15px}
+h1{font-size:calc(20px * var(--fs, 1))}h2{font-size:calc(17px * var(--fs, 1))}h3,h4{font-size:calc(15px * var(--fs, 1))}
 p{margin:0 0 .75em}
 a{color:var(--accent)}
 code,pre,kbd{font-family:"IBM Plex Mono",ui-monospace,Menlo,monospace;font-size:.92em}
-button{font:500 11px/1 "IBM Plex Mono",ui-monospace,Menlo,monospace;letter-spacing:.1em;text-transform:uppercase;padding:8px 12px;border:1px solid var(--line-strong);border-radius:2px;background:var(--raised);color:var(--ink);cursor:pointer;transition:border-color .15s}
+button{font:500 calc(11px * var(--fs, 1))/1 "IBM Plex Mono",ui-monospace,Menlo,monospace;letter-spacing:.1em;text-transform:uppercase;padding:8px 12px;border:1px solid var(--line-strong);border-radius:2px;background:var(--raised);color:var(--ink);cursor:pointer;transition:border-color .15s}
 button:hover{border-color:var(--accent)}
 button.primary,button[type=submit]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
 button:disabled{opacity:.45;cursor:not-allowed}
-input,select,textarea{font:14px/1.4 "IBM Plex Sans",ui-sans-serif,system-ui,sans-serif;padding:6px 10px;border:1px solid var(--line);border-radius:2px;background:var(--raised);color:var(--ink)}
+input,select,textarea{font:calc(14px * var(--fs, 1))/1.4 "IBM Plex Sans",ui-sans-serif,system-ui,sans-serif;padding:6px 10px;border:1px solid var(--line);border-radius:2px;background:var(--raised);color:var(--ink)}
 input:focus,select:focus,textarea:focus{outline:none;border-color:var(--accent)}
 input[type=range],input[type=checkbox],input[type=radio],progress{accent-color:var(--accent)}
 input[type=range]{padding:0;border:0;background:none}
-label{color:var(--muted);font-size:13px}
+label{color:var(--muted);font-size:calc(13px * var(--fs, 1))}
 canvas,svg,img,video{max-width:100%}
-table{border-collapse:collapse;width:100%;font-size:13px}
-th{font:500 11px/1.4 "IBM Plex Mono",ui-monospace,monospace;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);text-align:left;padding:6px 8px;border-bottom:1px solid var(--line-strong)}
+table{border-collapse:collapse;width:100%;font-size:calc(13px * var(--fs, 1))}
+th{font:500 calc(11px * var(--fs, 1))/1.4 "IBM Plex Mono",ui-monospace,monospace;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);text-align:left;padding:6px 8px;border-bottom:1px solid var(--line-strong)}
 td{padding:6px 8px;border-bottom:1px solid var(--line)}
 hr{border:0;border-top:1px solid var(--line)}
 `;
@@ -70,14 +73,15 @@ var T=${JSON.stringify(token)},fontsIn=false;
 function send(m){m.__aryama=T;try{parent.postMessage(m,'*')}catch(e){}}
 function mem(){var d=Object.create(null);return{getItem:function(k){k=String(k);return k in d?d[k]:null},setItem:function(k,v){d[String(k)]=String(v)},removeItem:function(k){delete d[String(k)]},clear:function(){d=Object.create(null)},key:function(i){var k=Object.keys(d);return i<k.length?k[i]:null},get length(){return Object.keys(d).length}}}
 ['localStorage','sessionStorage'].forEach(function(n){try{window[n].length}catch(e){try{Object.defineProperty(window,n,{value:mem(),configurable:true})}catch(_){}}});
-window.aryama={reply:function(t){send({type:'reply',text:String(t==null?'':t).slice(0,4000)})}};
+window.aryama={canReply:true,mode:'open',reply:function(t){send({type:'reply',text:String(t==null?'':t).slice(0,4000)})}};
 addEventListener('error',function(e){send({type:'error',message:String(e.message||'Script error')})});
 addEventListener('unhandledrejection',function(e){var r=e.reason;send({type:'error',message:String(r&&r.message||r)})});
 addEventListener('message',function(e){if(e.source!==parent)return;var d=e.data||{};if(d.__aryama!==T)return;
 if(d.type==='theme'){var r=document.documentElement;r.setAttribute('data-theme',d.dark?'dark':'light');for(var k in d.vars)r.style.setProperty(k,d.vars[k])}
+if(d.type==='interaction'){window.aryama.canReply=Boolean(d.canReply);window.aryama.mode=d.mode||'open';try{dispatchEvent(new CustomEvent('aryama:interaction',{detail:{canReply:window.aryama.canReply,mode:window.aryama.mode}}))}catch(_){}}
 if(d.type==='fonts'&&window.FontFace&&!fontsIn){fontsIn=true;(d.fonts||[]).forEach(function(f){try{new FontFace(f.family,f.data,f.desc).load().then(function(x){document.fonts.add(x)})}catch(_){}})}});
-var last=0;function h(){var b=document.body;if(!b)return;var r=b.getBoundingClientRect(),cs=getComputedStyle(b);var v=Math.ceil(r.bottom+window.scrollY+parseFloat(cs.marginBottom||0));if(v!==last){last=v;send({type:'height',h:v})}}
-function watch(){if(!document.body)return;if(window.ResizeObserver)new ResizeObserver(h).observe(document.body);h()}
+var last=0;function h(){var b=document.body;if(!b)return;var cs=getComputedStyle(b),top=b.getBoundingClientRect().top,padB=parseFloat(cs.paddingBottom||0)+parseFloat(cs.marginBottom||0),v=0;if(b.children.length){for(var i=0;i<b.children.length;i++){var el=b.children[i],er=el.getBoundingClientRect();if(er.height>0||er.width>0){var ecs=getComputedStyle(el);var bot=er.bottom-top+parseFloat(ecs.marginBottom||0);if(bot>v)v=bot}}v=Math.ceil(v+padB)}if(!v)v=Math.ceil(b.getBoundingClientRect().height+parseFloat(cs.marginBottom||0));if(v!==last&&v>0){last=v;send({type:'height',h:v})}}
+function watch(){if(!document.body)return;if(window.ResizeObserver)new ResizeObserver(h).observe(document.body);if(window.MutationObserver)new MutationObserver(h).observe(document.body,{childList:true,subtree:true,attributes:true});h()}
 if(document.body)watch();else addEventListener('DOMContentLoaded',watch);
 addEventListener('load',h);setTimeout(h,50);
 send({type:'ready'});

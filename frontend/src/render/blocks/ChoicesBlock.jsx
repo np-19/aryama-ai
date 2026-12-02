@@ -34,19 +34,84 @@ export const ChoicesBlock = ({ model, source, streaming, interaction }) => {
   const { mode = 'locked', reply = null, onReply } = interaction || {};
   const answered = reply !== null;
   const picked = answered ? pickedLabels(reply, options) : [];
+  const customAnswer = answered && picked.length === 0 && reply.trim() ? reply.trim() : '';
   const enabled = !answered && mode === 'open' && !streaming;
   // Lives here, not in the body, so the EXPAND copy shares the selection.
-  const [selected, setSelected] = useState([]);
+  const [selectedIndices, setSelectedIndices] = useState([]);
+  const [otherOpen, setOtherOpen] = useState(false);
+  const [otherText, setOtherText] = useState('');
 
   const send = (labels) => {
     if (!enabled || !labels.length) return;
     onReply?.(choicesReplyText(labels));
   };
 
-  const toggle = (label) =>
-    setSelected((prev) =>
-      prev.includes(label) ? prev.filter((l) => l !== label) : [...prev, label]
+  const sendOther = () => {
+    const trimmed = otherText.trim();
+    if (!enabled || !trimmed) return;
+    onReply?.(trimmed);
+  };
+
+  const toggle = (index) =>
+    setSelectedIndices((prev) =>
+      prev.includes(index) ? prev.filter((idx) => idx !== index) : [...prev, index]
     );
+
+  const otherSection = enabled ? (
+    otherOpen ? (
+      <div className="mt-1 flex items-center gap-1.5">
+        <input
+          type="text"
+          autoFocus
+          aria-label="Other answer"
+          placeholder="Type your own answer…"
+          value={otherText}
+          onChange={(e) => setOtherText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              sendOther();
+            } else if (e.key === 'Escape') {
+              e.preventDefault();
+              setOtherOpen(false);
+            }
+          }}
+          className="min-w-0 flex-1 rounded-bench border border-line bg-raised px-2.5 py-1.5 text-field text-ink outline-none transition-colors placeholder:text-note focus:border-accent"
+        />
+        <button
+          type="button"
+          disabled={!otherText.trim()}
+          onClick={sendOther}
+          className="shrink-0 rounded-bench border border-accent bg-accent px-3 py-[7px] font-mono text-caption tracking-[0.1em] text-accent-ink uppercase hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
+        >
+          Reply
+        </button>
+        <button
+          type="button"
+          onClick={() => setOtherOpen(false)}
+          className="shrink-0 rounded-bench border border-line bg-raised px-2.5 py-[7px] font-mono text-caption tracking-[0.1em] text-muted uppercase hover:border-line-strong hover:text-ink"
+        >
+          Cancel
+        </button>
+      </div>
+    ) : (
+      <button
+        type="button"
+        data-testid="choices-other-toggle"
+        onClick={() => setOtherOpen(true)}
+        className="justify-self-start font-mono text-caption tracking-[0.08em] text-muted uppercase transition-colors hover:text-ink"
+      >
+        Other…
+      </button>
+    )
+  ) : customAnswer ? (
+    <div className={cn(optionClass(true), 'mt-1')}>
+      <span className="min-w-0 text-body leading-snug font-medium break-words text-ink">
+        <InlineText text={customAnswer} />
+      </span>
+      <PickedTag />
+    </div>
+  ) : null;
 
   return (
     <BlockFrame
@@ -68,7 +133,7 @@ export const ChoicesBlock = ({ model, source, streaming, interaction }) => {
         <div className="grid gap-1.5" role="group" aria-label={model.question || 'Options'}>
           {options.map((o, i) => {
             const isPicked = picked.includes(o.label);
-            const checked = answered ? isPicked : selected.includes(o.label);
+            const checked = answered ? isPicked : selectedIndices.includes(i);
             return (
               <label key={i} className={cn(optionClass(isPicked), enabled && 'cursor-pointer')}>
                 <span className="flex min-w-0 items-start gap-2.5">
@@ -78,7 +143,7 @@ export const ChoicesBlock = ({ model, source, streaming, interaction }) => {
                       className="peer size-4 appearance-none rounded-bench border border-line-strong bg-raised transition-colors checked:border-accent checked:bg-accent focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed"
                       checked={checked}
                       disabled={!enabled}
-                      onChange={() => toggle(o.label)}
+                      onChange={() => toggle(i)}
                     />
                     <Check
                       aria-hidden="true"
@@ -104,17 +169,20 @@ export const ChoicesBlock = ({ model, source, streaming, interaction }) => {
             <div className="mt-1.5 flex items-center gap-3">
               <button
                 type="button"
-                disabled={!enabled || selected.length === 0}
-                onClick={() => send(options.map((o) => o.label).filter((l) => selected.includes(l)))}
+                disabled={!enabled || selectedIndices.length === 0}
+                onClick={() =>
+                  send(options.filter((_, idx) => selectedIndices.includes(idx)).map((o) => o.label))
+                }
                 className="rounded-bench border border-accent bg-accent px-3 py-[7px] font-mono text-caption tracking-[0.1em] text-accent-ink uppercase hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
               >
                 Send
               </button>
               <span className="font-mono text-caption text-note">
-                {selected.length ? `${selected.length} selected` : 'Select one or more'}
+                {selectedIndices.length ? `${selectedIndices.length} selected` : 'Select one or more'}
               </span>
             </div>
           )}
+          {otherSection}
         </div>
       ) : (
         <div className="grid gap-1.5">
@@ -150,6 +218,7 @@ export const ChoicesBlock = ({ model, source, streaming, interaction }) => {
               </button>
             );
           })}
+          {otherSection}
         </div>
       )}
     </BlockFrame>

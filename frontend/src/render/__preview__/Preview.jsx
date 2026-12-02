@@ -3,7 +3,7 @@ import { Toaster } from 'sonner';
 import { MessageContent } from '../MessageContent';
 import { TURNS } from './turns';
 import { StepsBlock } from '../blocks/StepsBlock';
-import { SourcesBlock } from '../blocks/SourcesBlock';
+import { SourcesButton } from '../blocks/SourcesBlock';
 import { normalizeTool } from '../../lib/messages';
 import { REAL_WEB_RUN } from '../__fixtures__/toolRun';
 
@@ -104,7 +104,7 @@ export function Preview() {
             <StepsBlock tools={RUNNING} isStreaming />
             <StepsBlock tools={TOOLS} />
             <MessageContent content="The SDK lets you assign the planner and executor models explicitly." />
-            <SourcesBlock tools={TOOLS} />
+            <SourcesButton tools={TOOLS} />
           </div>
         </section>
         {TURNS.map((t, i) => {

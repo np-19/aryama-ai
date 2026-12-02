@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react';
 import { useParams } from 'react-router';
 import { ArrowLeft, Download, Eye } from 'lucide-react';
 import { Button } from '../ui/Button';
@@ -9,11 +10,16 @@ import { buildInspectorTimeline } from '../../lib/inspector';
 import { Tag } from '../ui/Tag';
 import { CopyTextBlock, StatusBadge, StatusDot, TimelineRow, TurnTimeline } from './TurnTimeline';
 
+const MessageContent = lazy(() =>
+  import('../../render/MessageContent').then((module) => ({ default: module.MessageContent }))
+);
+
 export const ArtifactsPanel = () => {
   const { sessionId } = useParams();
   const sessionQuery = useSessionDetail(sessionId);
   const currentTools = useChatStore((state) => state.currentTools);
   const currentImages = useChatStore((state) => state.currentImages);
+  const streamingContent = useChatStore((state) => state.streamingContent);
   const isStreaming = useChatStore((state) => state.isStreaming);
   const activePrompt = useChatStore((state) => state.activePrompt);
   const activeAttachments = useChatStore((state) => state.activeAttachments);
@@ -101,6 +107,23 @@ export const ArtifactsPanel = () => {
               </a>
             </div>
           </div>
+        ) : activeArtifact.kind === 'rich_block' ? (
+          <div className="space-y-4">
+            <div className="border border-line bg-canvas px-3 py-1">
+              <Suspense
+                fallback={
+                  <p className="py-4 font-mono text-caption text-note">Loading preview…</p>
+                }
+              >
+                <MessageContent content={activeArtifact.fenceContent} blockMode="expired" />
+              </Suspense>
+            </div>
+            <CopyTextBlock
+              label="Block source"
+              value={activeArtifact.source}
+              emptyText="No source captured"
+            />
+          </div>
         ) : (
           <div className="space-y-4">
             <CopyTextBlock
@@ -123,6 +146,7 @@ export const ArtifactsPanel = () => {
     messages: sessionQuery.data?.messages || [],
     isStreaming,
     activePrompt,
+    streamingContent,
     currentTools,
     currentImages,
     activeAttachments
@@ -137,13 +161,13 @@ export const ArtifactsPanel = () => {
       <div className="p-5">
         <p className="label">No artifacts yet</p>
         <p className="mt-2 text-small leading-6 text-muted">
-          Artifacts like matplotlib plots, generated charts, and Python script execution outputs
-          will appear here by turn as the agent works.
+          Artifacts like charts, diagrams, mini-apps, comparison tables, matplotlib plots, and
+          Python script execution outputs will appear here by turn as the agent works.
         </p>
         <div className="mt-5 border border-line bg-raised p-3">
           <p className="label">Supported outputs</p>
           <p className="mt-2 font-mono text-caption leading-6 text-muted">
-            MATPLOTLIB PLOTS · DATA TABLES · PYTHON SANDBOX OUTPUTS
+            CHARTS · DIAGRAMS · MINI-APPS · DATA TABLES · PYTHON PLOTS
           </p>
         </div>
       </div>

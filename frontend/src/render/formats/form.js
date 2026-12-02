@@ -26,6 +26,12 @@ export function parseField(line) {
   const word = tm[1].toLowerCase();
   const type = FIELD_TYPES.includes(word) ? word : ALIASES[word];
   if (!type) return null;
+  const inputType =
+    word === 'email' || word === 'url' || word === 'tel'
+      ? word
+      : word === 'phone'
+        ? 'tel'
+        : undefined;
   rest = rest.slice(tm[0].length).trim();
   let options = [];
   const om = rest.match(/^\[(.*?)\]/);
@@ -59,7 +65,7 @@ export function parseField(line) {
     if (!placeholder) placeholder = def;
     def = '';
   }
-  return { label, type, options, def, required, placeholder };
+  return { label, type, options, def, required, placeholder, ...(inputType ? { inputType } : {}) };
 }
 
 // ```form
@@ -97,6 +103,7 @@ export function parseForm(lines) {
       default: def,
       required: f.required,
       ...(f.placeholder ? { placeholder: f.placeholder } : {}),
+      ...(f.inputType ? { inputType: f.inputType } : {}),
     });
   }
   return { title: h.title, description: h.description, submit: h.submit || 'Submit', fields, warnings };

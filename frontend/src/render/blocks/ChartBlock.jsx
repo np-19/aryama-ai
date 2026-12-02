@@ -1,10 +1,13 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
+import { toast } from 'sonner';
 import { BlockFrame } from '../BlockFrame';
+import { downloadCsv, downloadPng, downloadSvg } from '../exportImage';
+import { readBlockPalette, readFontScale, useThemeKey } from '../theme';
 import { DataTable } from './DataTable';
 import { fmt } from './format';
 import { yScale } from './chartScale';
 
-// ```chart bar|line|area|pie — own SVG, no chart library.
+// ```chart bar|line|area|pie|donut — own SVG, no chart library.
 // Series colours are --c1…--c5. Lines also differ by dash, and the third bar
 // series is hatched, so series don't depend on colour alone.
 
@@ -19,12 +22,30 @@ const colour = (si) => `var(--c${(si % 5) + 1})`;
 const sliceColour = (i, count) =>
   count > 5 && i === count - 1 && i % 5 === 0 ? 'var(--c2)' : colour(i);
 const shortLabel = (s, max) => (s.length > max ? `${s.slice(0, Math.max(1, max - 1))}…` : s);
+const formatPct = (value, total) => {
+  if (!total) return '0%';
+  const raw = (value / total) * 100;
+  return raw > 0 && raw < 1 ? '<1%' : `${Math.round(raw)}%`;
+};
 
-function readFontScale() {
-  if (typeof window === 'undefined' || typeof getComputedStyle === 'undefined') return 1;
-  const raw = getComputedStyle(document.documentElement).getPropertyValue('--fs');
-  const parsed = parseFloat(raw);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : 1;
+function handleChartKeyDown(e, count, activeIndex, onActiveChange) {
+  if (!count) return;
+  if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+    e.preventDefault();
+    onActiveChange(activeIndex === null ? 0 : (activeIndex + 1) % count);
+  } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    onActiveChange(activeIndex === null ? count - 1 : (activeIndex - 1 + count) % count);
+  } else if (e.key === 'Home') {
+    e.preventDefault();
+    onActiveChange(0);
+  } else if (e.key === 'End') {
+    e.preventDefault();
+    onActiveChange(count - 1);
+  } else if (e.key === 'Escape' && activeIndex !== null) {
+    e.preventDefault();
+    onActiveChange(null);
+  }
 }
 
 // Width of the element, following its column. jsdom has no ResizeObserver: 640.
@@ -57,7 +78,7 @@ function useHorizontalBars(type, series, rows) {
   return rows.every((r) => typeof r[1] !== 'number' || r[1] >= 0);
 }
 
-function HorizontalBarChart({ columns, rows, width, title, unit, activeIndex, onActiveChange }) {
+function HorizontalBarChart({ columns, rows, width, title, unit, activeIndex, onActiveChange, svgRef }) {
   const charW = CHAR_BASE * readFontScale();
   const W = Math.max(260, width);
   const labels = rows.map((r) => shortLabel(String(r[0] ?? ''), 24));
@@ -75,12 +96,15 @@ function HorizontalBarChart({ columns, rows, width, title, unit, activeIndex, on
 
   return (
     <svg
+      ref={svgRef}
       width={W}
       height={H}
       viewBox={`0 0 ${W} ${H}`}
       role="img"
+      tabIndex={0}
       aria-label={title || 'chart'}
-      className="block max-w-full"
+      className="block max-w-full focus-visible:outline-1 focus-visible:outline-accent"
+      onKeyDown={(e) => handleChartKeyDown(e, rows.length, activeIndex, onActiveChange)}
       onPointerLeave={(e) => {
         if (e.pointerType === 'mouse') onActiveChange(null);
       }}
@@ -137,7 +161,7 @@ function HorizontalBarChart({ columns, rows, width, title, unit, activeIndex, on
   );
 }
 
-function XYChart({ type, columns, rows, width, title, uid, activeIndex, onActiveChange }) {
+function XYChart({ type, columns, rows, width, title, unit, uid, activeIndex, onActiveChange, svgRef }) {
   const charW = CHAR_BASE * readFontScale();
   const series = columns.slice(1);
   const values = rows.flatMap((r) => r.slice(1).filter((v) => typeof v === 'number'));
@@ -183,7 +207,7 @@ function XYChart({ type, columns, rows, width, title, uid, activeIndex, onActive
   const patternId = `hatch-${uid}`;
   const marks = [];
   if (isBar) {
-    const bw = Math.min(44, (slot * 0.68) / Math.max(1, series.length));
+    const bw = Math.min(96, (slot * 0.68) / Math.max(1, series.length));
     const gap = Math.min(3, Math.max(1, bw * 0.1));
     rows.forEach((r, i) => {
       const x0 = x(i) - (bw * series.length) / 2;
@@ -313,16 +337,42 @@ function XYChart({ type, columns, rows, width, title, uid, activeIndex, onActive
     });
   }
 
+  const activeRow = activeIndex !== null && activeIndex < n ? rows[activeIndex] : null;
+  const tooltipText = activeRow
+    ? [
+        String(activeRow[0] ?? ''),
+        ...series
+          .map((s, si) => {
+            const v = activeRow[si + 1];
+            return typeof v === 'number' ? `${s}: ${fmt(v)}${unit ? ` ${unit}` : ''}` : null;
+          })
+          .filter(Boolean)
+      ].join(' · ')
+    : '';
+  const tooltipW = tooltipText ? Math.min(W - L - 8, Math.ceil(tooltipText.length * charW) + 14) : 0;
+  const tooltipX =
+    activeIndex !== null && activeIndex < n
+      ? Math.max(L + 2, Math.min(W - RIGHT - tooltipW, x(activeIndex) - tooltipW / 2))
+      : L;
+
   return (
     <svg
+      ref={svgRef}
       width={W}
       height={H}
       viewBox={`0 0 ${W} ${H}`}
       role="img"
+      tabIndex={0}
       aria-label={title || 'chart'}
-      className="block max-w-full"
+      className="block max-w-full touch-pan-y focus-visible:outline-1 focus-visible:outline-accent"
+      onKeyDown={(e) => handleChartKeyDown(e, n, activeIndex, onActiveChange)}
+      onPointerDown={(e) => {
+        if (e.pointerType !== 'mouse') {
+          onActiveChange(indexFromClientX(e.currentTarget, e.clientX));
+        }
+      }}
       onPointerMove={(e) => {
-        if (e.pointerType !== 'mouse') return;
+        if (e.pointerType !== 'mouse' && e.buttons === 0 && e.pressure === 0) return;
         onActiveChange(indexFromClientX(e.currentTarget, e.clientX));
       }}
       onPointerLeave={(e) => {
@@ -395,6 +445,26 @@ function XYChart({ type, columns, rows, width, title, uid, activeIndex, onActive
           </g>
         );
       })}
+      {tooltipText ? (
+        <g style={{ pointerEvents: 'none' }} aria-hidden="true">
+          <rect
+            x={tooltipX}
+            y={TOP + 2}
+            width={tooltipW}
+            height={20}
+            rx={2}
+            style={{ fill: 'var(--panel)', stroke: 'var(--line-strong)', strokeWidth: 1 }}
+          />
+          <text
+            x={tooltipX + tooltipW / 2}
+            y={TOP + 15}
+            textAnchor="middle"
+            className="fill-ink font-mono text-tiny tabular-nums"
+          >
+            {shortLabel(tooltipText, Math.max(8, Math.floor((tooltipW - 10) / Math.max(charW, 4))))}
+          </text>
+        </g>
+      ) : null}
     </svg>
   );
 }
@@ -427,34 +497,77 @@ function sliceAngles(slices, total) {
   return raw.map((a) => (a < minArc ? minArc : a * scale));
 }
 
-// Donut: the first value column. Rows with no positive value are left out.
-function PieChart({ columns, rows, title, unit, activeIndex, onActiveChange }) {
+// Pie (solid) or donut (ring with the total in the middle): the first value
+// column. Rows with no positive value are left out.
+function PieChart({ columns, rows, title, unit, uid, activeIndex, onActiveChange, svgRef, donut }) {
   const slices = rows
     .map((r) => ({ label: String(r[0] ?? ''), value: r[1] }))
     .filter((s) => typeof s.value === 'number' && s.value > 0);
   const total = slices.reduce((a, s) => a + s.value, 0);
   const angles = sliceAngles(slices, total);
-  const size = 168;
+  const size = 216;
   const c = size / 2;
-  const rOut = 80;
-  const rIn = 52;
+  const rOut = 104;
+  const rIn = donut ? 66 : 0;
   const active = activeIndex !== null ? slices[activeIndex] : null;
+  const isMono = readBlockPalette() === 'mono';
+  const hasSlicePattern = (i) => i >= 5 || (isMono && i > 0);
+  const sliceFill = (i) => (hasSlicePattern(i) ? `url(#pie-${uid}-${i})` : sliceColour(i, slices.length));
   let a = 0;
 
   return (
     <div className="flex flex-wrap items-center gap-x-8 gap-y-3 py-1">
       <svg
+        ref={svgRef}
         width={size}
         height={size}
         viewBox={`0 0 ${size} ${size}`}
         role="img"
+        tabIndex={0}
         aria-label={title || 'chart'}
-        className="block shrink-0"
+        className="block shrink-0 focus-visible:outline-1 focus-visible:outline-accent"
+        onKeyDown={(e) => handleChartKeyDown(e, slices.length, activeIndex, onActiveChange)}
         onPointerLeave={(e) => {
           if (e.pointerType === 'mouse') onActiveChange(null);
         }}
       >
-        {slices.length === 1 ? (
+        <defs>
+          {slices.map((_, i) => {
+            if (!hasSlicePattern(i)) return null;
+            const rot = i % 3 === 1 ? 45 : i % 3 === 2 ? -45 : 0;
+            const bg = sliceColour(i, slices.length);
+            return (
+              <pattern
+                key={i}
+                id={`pie-${uid}-${i}`}
+                patternUnits="userSpaceOnUse"
+                width="6"
+                height="6"
+                patternTransform={`rotate(${rot})`}
+              >
+                <rect width="6" height="6" style={{ fill: bg }} />
+                <line
+                  x1="0"
+                  y1="0"
+                  x2="0"
+                  y2="6"
+                  style={{ stroke: 'var(--canvas)', strokeWidth: i % 2 ? 1.4 : 2, strokeOpacity: 0.55 }}
+                />
+              </pattern>
+            );
+          })}
+        </defs>
+        {slices.length === 1 && !donut ? (
+          <circle
+            data-mark="slice"
+            cx={c}
+            cy={c}
+            r={rOut}
+            style={{ fill: sliceFill(0) }}
+          >
+            <title>{`${slices[0].label}: ${fmt(slices[0].value)} (100%)`}</title>
+          </circle>
+        ) : slices.length === 1 ? (
           <circle
             data-mark="slice"
             cx={c}
@@ -475,7 +588,7 @@ function PieChart({ columns, rows, title, unit, activeIndex, onActiveChange }) {
                 data-mark="slice"
                 d={donutArcPath(c, c, rOut, rIn, a0, a)}
                 style={{
-                  fill: sliceColour(i, slices.length),
+                  fill: sliceFill(i),
                   stroke: 'var(--canvas)',
                   strokeWidth: 1.25,
                   opacity: dimmed ? 0.45 : 1,
@@ -485,32 +598,36 @@ function PieChart({ columns, rows, title, unit, activeIndex, onActiveChange }) {
                 onPointerEnter={() => onActiveChange(i)}
                 onClick={() => onActiveChange(activeIndex === i ? null : i)}
               >
-                <title>{`${s.label}: ${fmt(s.value)} (${Math.round((s.value / total) * 100)}%)`}</title>
+                <title>{`${s.label}: ${fmt(s.value)} (${formatPct(s.value, total)})`}</title>
               </path>
             );
           })
         )}
-        <text
-          data-testid="donut-total"
-          x={c}
-          y={c - 2}
-          textAnchor="middle"
-          className="fill-ink font-mono text-small font-medium tabular-nums"
-        >
-          {fmt(active ? active.value : total)}
-        </text>
-        <text
-          x={c}
-          y={c + 13}
-          textAnchor="middle"
-          className="fill-muted font-mono text-tiny uppercase tracking-[0.08em]"
-        >
-          {active ? shortLabel(active.label, 10) : shortLabel(unit || columns[1] || 'total', 10)}
-        </text>
+        {donut ? (
+          <>
+            <text
+              data-testid="donut-total"
+              x={c}
+              y={c}
+              textAnchor="middle"
+              className="fill-ink font-mono text-aside font-medium tabular-nums"
+            >
+              {fmt(active ? active.value : total)}
+            </text>
+            <text
+              x={c}
+              y={c + 15}
+              textAnchor="middle"
+              className="fill-muted font-mono text-tiny uppercase tracking-[0.08em]"
+            >
+              {active ? shortLabel(active.label, 12) : shortLabel(unit || columns[1] || 'total', 12)}
+            </text>
+          </>
+        ) : null}
       </svg>
-      <ul className="m-0 grid w-full max-w-[260px] list-none gap-1.5 p-0 font-mono text-caption text-muted sm:w-auto sm:min-w-[200px]">
+      <ul className="m-0 grid min-w-[200px] flex-1 list-none gap-0 p-0 font-mono text-caption text-muted">
         {columns[1] ? (
-          <li className="mb-0.5 uppercase tracking-[0.08em]">{columns[1]}</li>
+          <li className="pb-1 uppercase tracking-[0.08em]">{columns[1]}</li>
         ) : null}
         {slices.map((s, i) => {
           const dimmed = activeIndex !== null && activeIndex !== i;
@@ -518,7 +635,7 @@ function PieChart({ columns, rows, title, unit, activeIndex, onActiveChange }) {
             <li
               key={i}
               style={{ opacity: dimmed ? 0.45 : 1, transition: 'opacity 120ms ease' }}
-              className="flex items-baseline gap-2"
+              className="flex items-center gap-3 border-t border-line py-1.5"
               onPointerEnter={() => onActiveChange(i)}
               onPointerLeave={() => onActiveChange(null)}
             >
@@ -526,23 +643,42 @@ function PieChart({ columns, rows, title, unit, activeIndex, onActiveChange }) {
                 className="inline-block h-2 w-3.5 shrink-0"
                 style={{ background: sliceColour(i, slices.length) }}
               />
-              <span className="min-w-0 truncate text-ink-soft">{s.label}</span>
-              <span className="ml-auto pl-6 tabular-nums">
-                {fmt(s.value)} · {Math.round((s.value / total) * 100)}%
+              <span className="w-[9rem] min-w-0 shrink truncate text-ink-soft">{s.label}</span>
+              {/* Share bar: the slice's part of the total, so the row reads at a glance. */}
+              <span aria-hidden="true" className="hidden h-1.5 min-w-[48px] flex-1 bg-hover sm:block">
+                <span
+                  className="block h-full"
+                  style={{ width: `${(s.value / total) * 100}%`, background: sliceColour(i, slices.length) }}
+                />
+              </span>
+              <span className="ml-auto min-w-[8.5rem] shrink-0 pl-2 text-right tabular-nums">
+                {fmt(s.value)} · {formatPct(s.value, total)}
               </span>
             </li>
           );
         })}
+        {!donut ? (
+          <li data-testid="pie-total" className="flex items-center gap-3 border-t border-line py-1.5">
+            <span className="inline-block w-3.5 shrink-0" />
+            <span className="uppercase tracking-[0.08em]">Total</span>
+            <span className="ml-auto shrink-0 pl-2 text-right text-ink-soft tabular-nums">
+              {fmt(total)}
+              {unit ? ` ${unit}` : ''}
+            </span>
+          </li>
+        ) : null}
       </ul>
     </div>
   );
 }
 
+const isPieType = (type) => type === 'pie' || type === 'donut';
+
 const Legend = ({ type, series, unit, activeRow }) => {
-  if (type === 'pie') return null;
+  if (isPieType(type)) return null;
   if (!series.length && !unit && !activeRow) return null;
   return (
-    <div className="mt-1.5 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 font-mono text-caption text-muted">
+    <div className="mt-1.5 flex min-h-[1.45em] flex-wrap items-baseline justify-between gap-x-4 gap-y-1 font-mono text-caption text-muted">
       <div className="flex flex-wrap gap-x-4 gap-y-1">
         {series.map((s, si) => (
           <span key={si}>
@@ -569,7 +705,7 @@ const Legend = ({ type, series, unit, activeRow }) => {
         {unit ? <span>unit: {unit}</span> : null}
       </div>
       {activeRow ? (
-        <span data-testid="chart-readout" className="text-ink tabular-nums">
+        <span data-testid="chart-readout" aria-live="polite" className="text-ink tabular-nums">
           {String(activeRow[0] ?? '')}
           {series.map((s, si) => {
             const v = activeRow[si + 1];
@@ -587,9 +723,10 @@ const Legend = ({ type, series, unit, activeRow }) => {
   );
 };
 
-export const ChartView = ({ model }) => {
+export const ChartView = ({ model, svgRef = null }) => {
   const ref = useRef(null);
   const width = useWidth(ref);
+  useThemeKey();
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const [activeIndex, setActiveIndex] = useState(null);
   const type = model.type || 'bar';
@@ -602,14 +739,17 @@ export const ChartView = ({ model }) => {
   return (
     <div ref={ref} className="min-w-0">
       {model.subtitle ? <p className="mb-1.5 text-small text-muted">{model.subtitle}</p> : null}
-      {type === 'pie' ? (
+      {isPieType(type) ? (
         <PieChart
+          donut={type === 'donut'}
           columns={columns}
           rows={rows}
           title={model.title}
           unit={model.unit}
+          uid={uid}
           activeIndex={activeIndex}
           onActiveChange={setActiveIndex}
+          svgRef={svgRef}
         />
       ) : horizontal ? (
         <HorizontalBarChart
@@ -620,6 +760,7 @@ export const ChartView = ({ model }) => {
           unit={model.unit}
           activeIndex={activeIndex}
           onActiveChange={setActiveIndex}
+          svgRef={svgRef}
         />
       ) : (
         <XYChart
@@ -628,9 +769,11 @@ export const ChartView = ({ model }) => {
           rows={rows}
           width={width}
           title={model.title}
+          unit={model.unit}
           uid={uid}
           activeIndex={activeIndex}
           onActiveChange={setActiveIndex}
+          svgRef={svgRef}
         />
       )}
       {!horizontal ? (
@@ -640,16 +783,66 @@ export const ChartView = ({ model }) => {
   );
 };
 
+function readSvgExport(svgEl) {
+  if (!svgEl) return null;
+  const vb = (svgEl.getAttribute('viewBox') || '').trim().split(/[\s,]+/).map(Number);
+  const width = vb.length === 4 && vb[2] > 0 ? vb[2] : Number(svgEl.getAttribute('width')) || 640;
+  const height = vb.length === 4 && vb[3] > 0 ? vb[3] : Number(svgEl.getAttribute('height')) || 216;
+  return { markup: svgEl.outerHTML, size: { width, height } };
+}
+
 export const ChartBlock = ({ model, source, streaming }) => {
   const [view, setView] = useState('chart');
+  const [tableSort, setTableSort] = useState(null);
+  const svgRef = useRef(null);
   const rows = model.rows || [];
   const columns = model.columns || [];
   const series = Math.max(0, columns.length - 1);
   const isTable = view === 'table';
+  const sliceCount = rows.filter((r) => typeof r[1] === 'number' && r[1] > 0).length;
   const status =
-    model.type === 'pie'
-      ? `${rows.length} ${rows.length === 1 ? 'slice' : 'slices'}`
+    isPieType(model.type)
+      ? `${sliceCount} ${sliceCount === 1 ? 'slice' : 'slices'}`
       : `${rows.length} ${rows.length === 1 ? 'point' : 'points'} · ${series} series`;
+
+  const actions = rows.length
+    ? [
+        {
+          id: 'view',
+          label: isTable ? 'Chart' : 'Table',
+          onClick: () => setView(isTable ? 'chart' : 'table')
+        },
+        {
+          id: 'csv',
+          label: 'CSV',
+          onClick: () => downloadCsv(columns, rows, model.title)
+        },
+        ...(!isTable
+          ? [
+              {
+                id: 'svg',
+                label: 'SVG',
+                onClick: () => {
+                  const exp = readSvgExport(svgRef.current);
+                  if (exp) downloadSvg(exp.markup, exp.size, model.title || 'chart');
+                }
+              },
+              {
+                id: 'png',
+                label: 'PNG',
+                onClick: () => {
+                  const exp = readSvgExport(svgRef.current);
+                  if (exp) {
+                    downloadPng(exp.markup, exp.size, model.title || 'chart').catch(() =>
+                      toast.error('Could not export PNG.')
+                    );
+                  }
+                }
+              }
+            ]
+          : [])
+      ]
+    : [];
 
   return (
     <BlockFrame
@@ -661,24 +854,14 @@ export const ChartBlock = ({ model, source, streaming }) => {
       origin="model"
       streaming={streaming}
       empty={rows.length === 0}
-      actions={
-        rows.length
-          ? [
-              {
-                id: 'view',
-                label: isTable ? 'Chart' : 'Table',
-                onClick: () => setView(isTable ? 'chart' : 'table')
-              }
-            ]
-          : []
-      }
+      actions={actions}
     >
       {!rows.length ? (
         <p className="py-2 font-mono text-block text-note">No data rows.</p>
       ) : isTable ? (
-        <DataTable columns={columns} rows={rows} />
+        <DataTable columns={columns} rows={rows} sort={tableSort} onSortChange={setTableSort} />
       ) : (
-        <ChartView model={model} />
+        <ChartView model={model} svgRef={svgRef} />
       )}
     </BlockFrame>
   );

@@ -24,11 +24,35 @@ export function standaloneSvg(svgMarkup, { width, height } = {}) {
   let out = String(svgMarkup)
     .replace(/var\(\s*(--[\w-]+)\s*(?:,[^)]*)?\)/g, (_, name) => resolveColor(`var(${name})`))
     .replace(/currentColor/g, ink);
-  if (width && height) {
-    out = out.replace(/^<svg\b/, `<svg width="${Math.round(width)}" height="${Math.round(height)}"`);
-  }
-  if (!/^<svg[^>]*\bxmlns=/.test(out)) out = out.replace(/^<svg\b/, '<svg xmlns="http://www.w3.org/2000/svg"');
+  out = out.replace(/^<svg\b([^>]*)>/, (_, rawAttrs) => {
+    let attrs = rawAttrs
+      .replace(/\s+\b(?:width|height)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+      .replace(/(\bstyle\s*=\s*")([^"]*)"/i, (_m, pre, css) => `${pre}${css.replace(/max-width\s*:[^;]+;?/gi, '')}"`);
+    if (!/\bxmlns\s*=/.test(attrs)) attrs = ` xmlns="http://www.w3.org/2000/svg"${attrs}`;
+    if (width && height) attrs = ` width="${Math.round(width)}" height="${Math.round(height)}"${attrs}`;
+    return `<svg${attrs}>`;
+  });
   return out;
+}
+
+const csvCell = (value) => {
+  const s = value === null || value === undefined ? '' : String(value);
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+};
+
+export function toCsv(columns = [], rows = []) {
+  const lines = [];
+  if (columns.some((c) => String(c ?? '').trim())) {
+    lines.push(columns.map(csvCell).join(','));
+  }
+  for (const row of rows) {
+    lines.push((row || []).map(csvCell).join(','));
+  }
+  return lines.join('\r\n');
+}
+
+export function downloadCsv(columns, rows, title) {
+  save(new Blob([toCsv(columns, rows)], { type: 'text/csv;charset=utf-8' }), fileName(title || 'data', 'csv'));
 }
 
 export function downloadSvg(svgMarkup, size, title) {

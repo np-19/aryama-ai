@@ -1,18 +1,20 @@
 import { useState } from 'react';
-import { X } from 'lucide-react';
+import { Check, Copy, X } from 'lucide-react';
+import { toast } from 'sonner';
 import { Modal } from '../components/ui/Modal';
 import { cn } from '../lib/cn';
 import { IconButton } from '../components/ui/IconButton';
 import { Button } from '../components/ui/Button';
+import { BlockExpandedContext } from './blockContext';
 
-// Ledger chrome around every rich block: kind label + title + status, actions,
-// the content. The raw text only shows when a block fails to render. The kind colour (--k) comes from
+// Chrome around every rich block: a rail in the kind's colour down the left,
+// the title + status, hover actions, the content. The raw text only shows when a block fails to render. The kind colour (--k) comes from
 // `data-kind` in index.css (chart/sources c1, compare c2, timeline c3, stats c4,
 // steps c5, choices/form accent).
 //
 // Props:
 //   kind, title, status, statusTone ('muted' | 'warn')
-//   label     text for the kind label (default: the kind); a ui block shows none without it
+//   label     shown as the heading only when there is no title
 //   actions   [{id, label, onClick, pressed}]  block-specific actions (TABLE/CHART …)
 //   source    the fence text, shown only as the fallback when rendering fails
 //   origin    'model' | 'app'
@@ -50,18 +52,40 @@ export const ActionButton = ({ label, onClick, pressed }) => (
   </Button>
 );
 
-export const SourcePanel = ({ source, origin = 'model', note }) => (
-  <pre
-    data-testid="block-source"
-    className="mt-2.5 max-h-[340px] overflow-auto bg-code-bg px-3 py-2.5 font-mono text-block leading-[1.6] whitespace-pre text-code-ink"
-  >
-    <span className="mb-1.5 block whitespace-normal text-code-muted">
-      {note ? `${note} · ` : ''}
-      {ORIGIN_LABEL[origin] || ORIGIN_LABEL.model}
-    </span>
-    {source}
-  </pre>
-);
+export const SourcePanel = ({ source, origin = 'model', note }) => {
+  const [copied, setCopied] = useState(false);
+
+  const copySource = async () => {
+    try {
+      await navigator.clipboard.writeText(source || '');
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1600);
+    } catch {
+      toast.error('Could not copy source.');
+    }
+  };
+
+  return (
+    <div
+      data-testid="block-source"
+      className="mt-2.5 overflow-hidden border border-code-line bg-code-bg"
+    >
+      <div className="flex items-center justify-between gap-2 border-b border-code-line bg-code-panel px-3 py-1.5 font-mono text-caption text-code-muted">
+        <span className="min-w-0 truncate">
+          {note ? `${note} · ` : ''}
+          {ORIGIN_LABEL[origin] || ORIGIN_LABEL.model}
+        </span>
+        <Button variant="code" size="mini" mono onClick={copySource} className="-mr-1.5 shrink-0">
+          {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
+          {copied ? 'Copied' : 'Copy'}
+        </Button>
+      </div>
+      <pre className="m-0 max-h-[340px] overflow-auto px-3 py-2.5 font-mono text-block leading-[1.6] whitespace-pre text-code-ink">
+        {source}
+      </pre>
+    </div>
+  );
+};
 
 const FrameBody = ({
   kind,
@@ -82,6 +106,7 @@ const FrameBody = ({
   error,
   errorNote,
   expanded,
+  suspended,
   onExpand,
   onClose,
   children
@@ -89,7 +114,9 @@ const FrameBody = ({
   const [revealed, setRevealed] = useState(false);
   const shownStatus = streaming ? (liveStatus ?? 'streaming') : error ? 'error' : status;
   const tone = error ? 'warn' : statusTone;
-  const kindText = label || (kind === 'ui' ? null : kind);
+  // No kind label (CHART, TABLE…): the block reads as part of the answer.
+  // A model-picked label stands in only when there is no title.
+  const heading = title || label || null;
 
   const allActions = streaming || bare
     ? []
@@ -113,76 +140,88 @@ const FrameBody = ({
       data-streaming={streaming ? 'true' : undefined}
       className={cn('ledger-block group/blk', expanded && 'ledger-block--expanded')}
     >
-      <header onClick={onHeaderClick} className="pt-1 pb-1.5">
-        <div className="flex min-h-[28px] items-center justify-between gap-2.5">
-          <div className="flex min-w-0 items-baseline gap-2.5 font-mono text-caption">
-            {kindText ? (
-              <span className="ledger-kind shrink-0 uppercase tracking-[0.14em]">{kindText}</span>
-            ) : null}
-            {origin === 'app' && title ? <span className="truncate text-ink">{title}</span> : null}
-            {shownStatus ? (
-              <span
-                data-testid="block-status"
-                className={cn('shrink-0', tone === 'warn' ? 'text-warning' : 'text-note')}
-              >
-                {shownStatus}
-              </span>
-            ) : null}
-          </div>
-          <div className="-mr-1.5 flex shrink-0 items-center">
-            {allActions.length > 0 || expanded ? (
-              <div
-                data-testid="block-actions"
-                data-revealed={revealed ? 'true' : undefined}
-                className={cn(
-                  'flex shrink-0 items-center transition-opacity',
-                  expanded || revealed
-                    ? 'opacity-100'
-                    : // On touch screens they also leave the layout so titles get the full width.
-                      'opacity-0 group-focus-within/blk:opacity-100 group-hover/blk:opacity-100 [@media(hover:none)]:hidden'
-                )}
-              >
-                {allActions.map((action) => (
-                  <ActionButton
-                    key={action.id}
-                    label={action.label}
-                    onClick={action.onClick}
-                    pressed={action.pressed}
-                  />
-                ))}
-                {expanded && onClose ? (
-                  <IconButton size="sm"
-                    onClick={onClose}
-                    label="Close"
-        className="ml-1"
-                  >
-                    <X />
-                  </IconButton>
-                ) : null}
-              </div>
-            ) : null}
-            {toggle && !expanded && !error ? (
-              <div className="shrink-0" data-testid="block-toggle">
-                <ActionButton
-                  label={toggle.label}
-                  onClick={toggle.onClick}
-                  pressed={toggle.pressed}
-                />
-              </div>
-            ) : null}
-          </div>
+      <header
+        onClick={onHeaderClick}
+        className="flex min-h-[26px] items-start justify-between gap-2.5 pb-1.5"
+      >
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+          {heading ? (
+            <h3 className="m-0 text-field leading-snug font-medium break-words text-ink">
+              {heading}
+            </h3>
+          ) : null}
+          {shownStatus ? (
+            <span
+              data-testid="block-status"
+              className={cn(
+                'shrink-0 font-mono text-caption',
+                tone === 'warn' ? 'text-warning' : 'text-note'
+              )}
+            >
+              {shownStatus}
+            </span>
+          ) : null}
         </div>
-        {title && origin !== 'app' ? (
-          <h3 className="m-0 pb-1 text-field leading-snug font-medium break-words text-ink">
-            {title}
-          </h3>
-        ) : null}
+        <div className="-mr-1.5 -mt-0.5 flex shrink-0 items-center">
+          {allActions.length > 0 || expanded ? (
+            <div
+              data-testid="block-actions"
+              data-revealed={revealed ? 'true' : undefined}
+              className={cn(
+                'flex shrink-0 items-center transition-opacity',
+                expanded || revealed
+                  ? 'opacity-100'
+                  : // On touch screens they also leave the layout so titles get the full width.
+                    'opacity-0 group-focus-within/blk:opacity-100 group-hover/blk:opacity-100 [@media(hover:none)]:hidden'
+              )}
+            >
+              {allActions.map((action) => (
+                <ActionButton
+                  key={action.id}
+                  label={action.label}
+                  onClick={action.onClick}
+                  pressed={action.pressed}
+                />
+              ))}
+              {expanded && onClose ? (
+                <IconButton size="sm" onClick={onClose} label="Close" className="ml-1">
+                  <X />
+                </IconButton>
+              ) : null}
+            </div>
+          ) : null}
+          {allActions.length > 0 && !expanded && !revealed ? (
+            <Button
+              variant="ghost"
+              size="mini"
+              mono
+              aria-label="Show actions"
+              onClick={() => setRevealed(true)}
+              className="hidden [@media(hover:none)]:inline-flex"
+            >
+              ⋯
+            </Button>
+          ) : null}
+          {toggle && !expanded && !error ? (
+            <div className="shrink-0" data-testid="block-toggle">
+              <ActionButton
+                label={toggle.label}
+                onClick={toggle.onClick}
+                pressed={toggle.pressed}
+              />
+            </div>
+          ) : null}
+        </div>
       </header>
 
       {error ? null : streaming && empty ? (
-        <p className="py-[18px] font-mono text-block text-note">{emptyText || 'Waiting for rows…'}</p>
+        <p className="py-2 font-mono text-block text-note">{emptyText || 'Waiting for rows…'}</p>
+      ) : suspended ? (
+        <p className="py-2 font-mono text-block text-note">Open in expanded view…</p>
       ) : (
-        <div className="min-w-0">{children}</div>
+        <BlockExpandedContext.Provider value={Boolean(expanded)}>
+          <div className="min-w-0">{children}</div>
+        </BlockExpandedContext.Provider>
       )}
 
       {error ? (
@@ -198,11 +237,11 @@ const FrameBody = ({
 
 export const BlockFrame = (props) => {
   const [open, setOpen] = useState(false);
-  const { kind, title } = props;
+  const { kind, title, suspendInlineWhenExpanded = false } = props;
 
   return (
     <>
-      <FrameBody {...props} onExpand={() => setOpen(true)} />
+      <FrameBody {...props} suspended={open && suspendInlineWhenExpanded} onExpand={() => setOpen(true)} />
       {open ? (
         <Modal
           open={open}

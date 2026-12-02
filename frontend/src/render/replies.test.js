@@ -84,9 +84,11 @@ describe('form reply text', () => {
         'Embedding size: 768',
         'Index: HNSW',
         'Keep SQLite as backup: yes',
-        'Notes: line one line two'
+        'Notes: line one',
+        '  line two'
       ].join('\n')
     );
+    expect(parseFormReply(formReplyText(model, v), model.fields).notes).toBe('line one\nline two');
     const empty = { ...v, notes: '', keep_sqlite_as_backup: false };
     expect(formReplyText(model, empty)).toContain('Notes: —');
     expect(formReplyText(model, empty)).toContain('Keep SQLite as backup: no');
@@ -99,11 +101,24 @@ describe('form reply text', () => {
     expect(parseFormReply(formReplyText(model, v), model.fields)).toEqual(v);
   });
 
-  it('round-trips a checkbox group', () => {
-    const fields = parseForm(['Tags: checkbox [a, b c, d]']).fields;
-    const text = formReplyText({ title: 'T', fields }, { tags: ['a', 'd'] });
-    expect(text).toBe('Form "T":\nTags: a, d');
-    expect(parseFormReply(text, fields)).toEqual({ tags: ['a', 'd'] });
+  it('round-trips a checkbox group, comma options, and labels containing colons', () => {
+    const fields = parseForm([
+      'Tags: checkbox [a, b c, d]',
+      'Toppings: checkbox [Ham, "Ham, smoked", Olives]'
+    ]).fields;
+    const text = formReplyText(
+      { title: 'T', fields },
+      { tags: ['a', 'd'], toppings: ['Ham, smoked', 'Olives'] }
+    );
+    expect(text).toBe('Form "T":\nTags: a, d\nToppings: Ham, smoked, Olives');
+    expect(parseFormReply(text, fields)).toEqual({
+      tags: ['a', 'd'],
+      toppings: ['Ham, smoked', 'Olives']
+    });
+
+    const colonFields = [{ label: 'Step 1: Goal', name: 'step_1_goal', type: 'text', options: [] }];
+    const colonReply = formReplyText({ title: 'Plan', fields: colonFields }, { step_1_goal: 'Ship v2' });
+    expect(parseFormReply(colonReply, colonFields)).toEqual({ step_1_goal: 'Ship v2' });
   });
 
   it('lists missing required fields', () => {

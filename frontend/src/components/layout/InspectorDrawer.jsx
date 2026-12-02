@@ -39,6 +39,7 @@ export const InspectorDrawer = () => {
   const activeSource = useUIStore((state) => state.activeSource);
   const isStreaming = useChatStore((state) => state.isStreaming);
   const activePrompt = useChatStore((state) => state.activePrompt);
+  const streamingContent = useChatStore((state) => state.streamingContent);
   const currentTools = useChatStore((state) => state.currentTools);
   const currentImages = useChatStore((state) => state.currentImages);
   const currentMemoriesUsed = useChatStore((state) => state.currentMemoriesUsed);
@@ -49,6 +50,7 @@ export const InspectorDrawer = () => {
     messages: sessionQuery.data?.messages || [],
     isStreaming,
     activePrompt,
+    streamingContent,
     currentTools,
     currentImages,
     currentMemoriesUsed,

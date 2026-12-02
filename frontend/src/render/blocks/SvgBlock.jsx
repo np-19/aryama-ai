@@ -1,4 +1,5 @@
 import { useId, useMemo } from 'react';
+import { toast } from 'sonner';
 import { BlockFrame } from '../BlockFrame';
 import { downloadPng, downloadSvg } from '../exportImage';
 import { sanitizeSvg } from '../svgSafe';
@@ -49,14 +50,16 @@ export const SvgBlock = ({ model, source, streaming }) => {
                 id: 'png',
                 label: 'PNG',
                 onClick: () =>
-                  downloadPng(clean.svg, { width: maxWidth, height: (maxWidth / size.width) * size.height }, model.title).catch(() => {}),
+                  downloadPng(clean.svg, { width: maxWidth, height: (maxWidth / size.width) * size.height }, model.title).catch(() =>
+                    toast.error('Could not export PNG.')
+                  ),
               },
             ]
           : []
       }
     >
       {clean ? (
-        <div className="flex justify-center py-2 text-ink">
+        <div className="flex justify-center py-1 text-ink">
           <div
             data-testid="drawing"
             className="w-full [&>svg]:block [&>svg]:h-auto [&>svg]:max-h-[520px] [&>svg]:w-full"

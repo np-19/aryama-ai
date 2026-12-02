@@ -13,8 +13,19 @@ const CodeBlock = lazy(() =>
   import('../components/chat/CodeBlock').then((module) => ({ default: module.CodeBlock }))
 );
 
-const MdSegment = memo(function MdSegment({ text, tools }) {
-  return <Markdown tools={tools}>{text}</Markdown>;
+const EMPTY_LIST = [];
+
+const MdSegment = memo(function MdSegment({
+  text,
+  tools,
+  streamingTail = false,
+  artifactImages = EMPTY_LIST
+}) {
+  return (
+    <Markdown tools={tools} streamingTail={streamingTail} artifactImages={artifactImages}>
+      {text}
+    </Markdown>
+  );
 });
 
 const CodeSegment = memo(function CodeSegment({ lang, code }) {
@@ -60,6 +71,7 @@ const BlockSegment = memo(
       ? {
           mode,
           reply,
+          storageKey: messageId ? `bench.draft.${messageId}.${fenceIndex}` : null,
           onReply:
             messageId && onBlockReply
               ? (text) =>
@@ -100,19 +112,36 @@ const BlockSegment = memo(
 //   onBlockReply  (text, attachments, {replyTo}) → sends the answer as a user turn
 export const MessageContent = ({
   content,
-  tools = [],
+  tools = EMPTY_LIST,
+  artifactImages = EMPTY_LIST,
   isStreaming = false,
+  showCaret = false,
   messageId = null,
   blockReplies = null,
   blockMode = 'locked',
   onBlockReply = null
 }) => {
   const segments = splitFences(content);
+  const lastIndex = segments.length - 1;
+  const lastSeg = lastIndex >= 0 ? segments[lastIndex] : null;
+  const caretOnMd = showCaret && lastSeg?.t === 'md';
+  const showTrailingCaret =
+    showCaret &&
+    !caretOnMd &&
+    !(lastSeg?.t === 'block' && !lastSeg.closed && BLOCK_RENDERERS[lastSeg.lang]);
   let fenceIndex = -1;
 
-  return segments.map((seg, index) => {
+  const rendered = segments.map((seg, index) => {
     if (seg.t === 'md') {
-      return <MdSegment key={index} text={seg.text} tools={tools} />;
+      return (
+        <MdSegment
+          key={index}
+          text={seg.text}
+          tools={tools}
+          artifactImages={artifactImages}
+          streamingTail={caretOnMd && index === lastIndex}
+        />
+      );
     }
     // Counts every fence, code included, so the index is stable for reply_to.
     fenceIndex += 1;
@@ -140,4 +169,12 @@ export const MessageContent = ({
       />
     );
   });
+
+  if (!showTrailingCaret) return rendered;
+  return (
+    <>
+      {rendered}
+      <span className="stream-caret" aria-hidden="true" />
+    </>
+  );
 };

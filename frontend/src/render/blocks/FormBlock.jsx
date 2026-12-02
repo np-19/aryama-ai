@@ -1,7 +1,15 @@
 import { useId, useState } from 'react';
 import { Check, ChevronDown } from 'lucide-react';
 import { BlockFrame } from '../BlockFrame';
-import { formReplyText, initialFormValues, missingFields, parseFormReply } from '../replies';
+import {
+  formatInvalidFields,
+  formReplyText,
+  initialFormValues,
+  missingFields,
+  parseFormReply,
+  readDraft,
+  writeDraft
+} from '../replies';
 import { cn } from '../../lib/cn';
 import { InlineText } from './InlineText';
 
@@ -25,7 +33,7 @@ const Req = () => (
 
 // Also used by the ui block's `input` element.
 export function Field({ field, id, value, disabled, invalid, onChange }) {
-  const { type, label, options = [], required, name, placeholder } = field;
+  const { type, inputType, label, options = [], required, name, placeholder } = field;
   const common = { 'data-field': name, disabled, 'aria-invalid': invalid || undefined };
 
   if (type === 'textarea') {
@@ -98,7 +106,9 @@ export function Field({ field, id, value, disabled, invalid, onChange }) {
                   'inline-flex items-center gap-2 rounded-bench border px-2.5 py-1.5 text-small transition-colors',
                   checked
                     ? 'border-accent bg-pick-tint font-medium text-ink'
-                    : cn('border-line bg-raised text-ink-soft', !disabled && 'hover:border-line-strong'),
+                    : invalid
+                      ? 'border-warning bg-raised text-ink-soft'
+                      : cn('border-line bg-raised text-ink-soft', !disabled && 'hover:border-line-strong'),
                   disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'
                 )}
               >
@@ -144,7 +154,8 @@ export function Field({ field, id, value, disabled, invalid, onChange }) {
       <div className="flex min-w-0 flex-col justify-end gap-1 @[520px]:col-span-2">
         <label
           className={cn(
-            'flex items-center gap-2.5 rounded-bench border border-line bg-raised px-2.5 py-2 text-field text-ink transition-colors',
+            'flex items-center gap-2.5 rounded-bench border bg-raised px-2.5 py-2 text-field text-ink transition-colors',
+            invalid ? 'border-warning' : 'border-line',
             disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer hover:border-line-strong'
           )}
         >
@@ -153,7 +164,10 @@ export function Field({ field, id, value, disabled, invalid, onChange }) {
               type="checkbox"
               id={id}
               {...common}
-              className="peer size-4 appearance-none rounded-bench border border-line-strong bg-raised transition-colors checked:border-accent checked:bg-accent focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed"
+              className={cn(
+                'peer size-4 appearance-none rounded-bench border bg-raised transition-colors checked:border-accent checked:bg-accent focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed',
+                invalid ? 'border-warning' : 'border-line-strong'
+              )}
               checked={value === true}
               onChange={(e) => onChange(e.target.checked)}
             />
@@ -179,7 +193,7 @@ export function Field({ field, id, value, disabled, invalid, onChange }) {
       </label>
       <input
         id={id}
-        type={type === 'number' || type === 'date' ? type : 'text'}
+        type={inputType || (type === 'number' || type === 'date' ? type : 'text')}
         {...common}
         required={required}
         placeholder={placeholder}
@@ -192,7 +206,7 @@ export function Field({ field, id, value, disabled, invalid, onChange }) {
 }
 
 // Rendered once inline and again in the EXPAND modal, so ids come from its own useId.
-function FormBody({ model, values, setValue, missing, disabled, sent, mode, onSubmit }) {
+function FormBody({ model, values, setValue, missing, errorText, disabled, sent, mode, onSubmit }) {
   const uid = useId();
   const fields = model.fields || [];
 
@@ -238,7 +252,7 @@ function FormBody({ model, values, setValue, missing, disabled, sent, mode, onSu
           </button>
           {missing.length ? (
             <span role="alert" className="font-mono text-caption text-warning">
-              Fill in the required fields
+              {errorText || 'Fill in the required fields'}
             </span>
           ) : null}
         </div>
@@ -249,27 +263,41 @@ function FormBody({ model, values, setValue, missing, disabled, sent, mode, onSu
 
 export const FormBlock = ({ model, source, streaming, interaction }) => {
   const fields = model.fields || [];
-  const { mode = 'locked', reply = null, onReply } = interaction || {};
+  const { mode = 'locked', reply = null, onReply, storageKey = null } = interaction || {};
   const sent = reply !== null;
   const enabled = !sent && mode === 'open' && !streaming;
   // Kept here so the inline copy and the EXPAND copy share what was typed.
-  const [draft, setDraft] = useState(null);
+  const [draft, setDraft] = useState(() => readDraft(storageKey));
   const [missing, setMissing] = useState([]);
+  const [errorText, setErrorText] = useState('');
   const values = sent ? parseFormReply(reply, fields) : draft || initialFormValues(fields);
 
   const setValue = (name, value) => {
-    setDraft({ ...values, [name]: value });
+    const next = { ...values, [name]: value };
+    setDraft(next);
+    writeDraft(storageKey, next);
     setMissing((m) => m.filter((n) => n !== name));
   };
 
   const submit = (formEl) => {
     if (!enabled) return;
     const absent = missingFields(fields, values).map((f) => f.name);
-    setMissing(absent);
     if (absent.length) {
+      setMissing(absent);
+      setErrorText('Fill in the required fields');
       formEl?.querySelector(`[data-field="${absent[0]}"]`)?.focus();
       return;
     }
+    const malformed = formatInvalidFields(fields, values).map((f) => f.name);
+    if (malformed.length) {
+      setMissing(malformed);
+      setErrorText('Enter a valid email or URL');
+      formEl?.querySelector(`[data-field="${malformed[0]}"]`)?.focus();
+      return;
+    }
+    setMissing([]);
+    setErrorText('');
+    writeDraft(storageKey, null);
     onReply?.(formReplyText(model, values));
   };
 
@@ -297,6 +325,7 @@ export const FormBlock = ({ model, source, streaming, interaction }) => {
           values={values}
           setValue={setValue}
           missing={missing}
+          errorText={errorText}
           disabled={!enabled}
           sent={sent}
           mode={mode}

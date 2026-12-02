@@ -28,6 +28,14 @@ describe('prepareMath', () => {
     expect(prepareMath(text)).toBe('Use `$x$` or\n```sh\necho $HOME$x\n```\nthen $$y$$');
   });
 
+  it('shows a lone $$…$$ line as display math, keeps inline $$…$$ inline', () => {
+    expect(prepareMath('Fusion:\n\n$$ a = \\sum_i b_i $$\n\nDone.')).toBe(
+      'Fusion:\n\n\n$$\na = \\sum_i b_i\n$$\n\n\nDone.'
+    );
+    expect(prepareMath('so $$x$$ and $$y$$ here')).toBe('so $$x$$ and $$y$$ here');
+    expect(prepareMath('$$a$$ and $$b$$')).toBe('$$a$$ and $$b$$');
+  });
+
   it('detects math', () => {
     expect(hasMath('so $x$ is')).toBe(true);
     expect(hasMath('$$\na\n$$')).toBe(true);

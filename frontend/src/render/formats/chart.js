@@ -1,8 +1,8 @@
 import { cells, HEADER, headers, isRuleRow, looksLikeJSON, num, pipeCells, str, tryJSON } from './common';
 
-export const CHART_TYPES = ['bar', 'line', 'area', 'pie'];
+export const CHART_TYPES = ['bar', 'line', 'area', 'pie', 'donut'];
 
-// ```chart bar|line|area|pie
+// ```chart bar|line|area|pie|donut
 // title / unit / subtitle headers, then CSV: first row = column names, first column = label.
 // → {type, title, subtitle, unit, columns:[label, ...series], rows:[[label, n|null, ...]], warnings}
 export function parseChart(lines, arg = '') {

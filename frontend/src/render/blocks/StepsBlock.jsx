@@ -62,7 +62,7 @@ export const StepsBlock = ({ tools = [], isStreaming = false }) => {
   if (steps.length === 0) return null;
 
   const working = isStreaming && steps.some((tool) => tool.status === 'running');
-  const open = isStreaming || (userOpen ?? false);
+  const open = userOpen ?? isStreaming;
   const failed = steps.filter((tool) => tool.status === 'failed').length;
 
   return (
@@ -75,15 +75,11 @@ export const StepsBlock = ({ tools = [], isStreaming = false }) => {
       liveStatus=""
       origin="app"
       bare
-      toggle={
-        isStreaming
-          ? undefined
-          : {
-              label: open ? 'Hide' : 'Steps',
-              pressed: open,
-              onClick: () => setUserOpen(!open)
-            }
-      }
+      toggle={{
+        label: open ? 'Hide' : 'Steps',
+        pressed: open,
+        onClick: () => setUserOpen(!open)
+      }}
     >
       <ol
         data-testid="steps-list"

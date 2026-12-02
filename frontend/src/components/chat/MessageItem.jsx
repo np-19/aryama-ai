@@ -6,6 +6,7 @@ import { Button } from '../ui/Button';
 import { PlainButton } from '../ui/ListRow';
 import { Textarea } from '../ui/Field';
 import { MessageContent } from '../../render/MessageContent';
+import { SourcesButton } from '../../render/blocks/SourcesBlock';
 import { StepsBlock } from '../../render/blocks/StepsBlock';
 import { ThinkingTrace } from './ThinkingTrace';
 import { useUIStore } from '../../store/useUIStore';
@@ -23,7 +24,7 @@ const ActionButton = ({ icon, label, onClick, disabled }) => (
   </Button>
 );
 
-const REPLY_LABEL = { choices: 'Choice', form: 'Form' };
+const REPLY_LABEL = { choices: 'Choice', form: 'Form', ui: 'Action', app: 'App' };
 
 const STOP_LABELS = {
   stopped: 'Stopped',
@@ -43,6 +44,7 @@ export const MessageItem = ({
   const [copied, setCopied] = useState(false);
   const [editing, setEditing] = useState(false);
   const [editDraft, setEditDraft] = useState('');
+  const [replyExpanded, setReplyExpanded] = useState(false);
   const setLightboxUrl = useUIStore((state) => state.setLightboxUrl);
   const showTurnTokens = useUIStore((state) => state.showTurnTokens);
   const openSettings = useUIStore((state) => state.openSettings);
@@ -126,6 +128,7 @@ export const MessageItem = ({
               </span>
             </>
           )}
+          {!isUser && !isStreaming && tools.length > 0 && <SourcesButton tools={tools} />}
           {message.createdAt && (
             <span className="flex items-center gap-2 transition-opacity md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100">
               <span className="text-caption text-note select-none">|</span>
@@ -143,35 +146,20 @@ export const MessageItem = ({
 
         {!isStreaming && !editing && (
           <div className="flex shrink-0 items-center gap-1 opacity-100 transition-opacity md:opacity-0 md:group-focus-within:opacity-100 md:group-hover:opacity-100">
-            {isUser ? (
-              onEditPrompt && (
-                <ActionButton
-                  icon={<Pencil className="size-3" />}
-                  label="Edit"
-                  onClick={startEdit}
-                />
-              )
-            ) : (
-              <>
-                <ActionButton
-                  icon={
-                    copied ? (
-                      <Check className="size-3" />
-                    ) : (
-                      <Copy className="size-3" />
-                    )
-                  }
-                  label={copied ? 'Copied' : 'Copy'}
-                  onClick={copyMessage}
-                />
-                {onRegenerate && (
-                  <ActionButton
-                    icon={<RotateCw className="size-3" />}
-                    label="Regenerate"
-                    onClick={onRegenerate}
-                  />
-                )}
-              </>
+            <ActionButton
+              icon={copied ? <Check className="size-3" /> : <Copy className="size-3" />}
+              label={copied ? 'Copied' : 'Copy'}
+              onClick={copyMessage}
+            />
+            {isUser && onEditPrompt && (
+              <ActionButton icon={<Pencil className="size-3" />} label="Edit" onClick={startEdit} />
+            )}
+            {!isUser && onRegenerate && (
+              <ActionButton
+                icon={<RotateCw className="size-3" />}
+                label="Regenerate"
+                onClick={onRegenerate}
+              />
             )}
           </div>
         )}
@@ -279,6 +267,23 @@ export const MessageItem = ({
                 </div>
               </div>
             </div>
+          ) : replyLabel === 'Form' && (message.content || '').split('\n').length > 4 ? (
+            <div>
+              <p className="whitespace-pre-wrap">
+                {replyExpanded
+                  ? message.content
+                  : (message.content || '').split('\n').slice(0, 4).join('\n')}
+              </p>
+              <Button
+                variant="ghost"
+                size="mini"
+                mono
+                onClick={() => setReplyExpanded((v) => !v)}
+                className="mt-1 -ml-1.5"
+              >
+                {replyExpanded ? 'Compact' : 'Show all'}
+              </Button>
+            </div>
           ) : (
             <p className="whitespace-pre-wrap">{message.content}</p>
           )}
@@ -296,36 +301,20 @@ export const MessageItem = ({
           {tools.length > 0 && <StepsBlock tools={tools} isStreaming={isStreaming} />}
 
           {images.length > 0 && (
-            <div className="my-3 space-y-3">
+            // Shown at their own size (up to the column) next to each other,
+            // not letterboxed in a fixed 16:10 box.
+            <div className="my-4 flex flex-wrap items-start gap-3">
               {images.map((image, index) => {
                 const url = assetUrl(image);
                 return (
-                  <figure
+                  <img
                     key={`${url}-${index}`}
-                    className="aspect-[4/3] overflow-hidden border border-line bg-raised"
-                  >
-                    <img
-                      src={url}
-                      alt="Generated artifact"
-                      loading="lazy"
-                      onClick={() => setLightboxUrl(url)}
-                      className="h-full w-full cursor-zoom-in object-contain"
-                    />
-                    <figcaption className="flex items-center justify-between border-t border-line px-2.5 py-1.5">
-                      <span className="font-mono text-caption uppercase tracking-[0.12em] text-note">
-                        Artifact {String(index + 1).padStart(2, '0')} / Image
-                      </span>
-                      <Button
-                        variant="ghost"
-                        size="mini"
-                        mono
-                        onClick={() => setLightboxUrl(url)}
-                        className="-mr-1.5"
-                      >
-                        Open
-                      </Button>
-                    </figcaption>
-                  </figure>
+                    src={url}
+                    alt={`Generated image ${index + 1}`}
+                    loading="lazy"
+                    onClick={() => setLightboxUrl(url)}
+                    className="block h-auto max-h-[28rem] w-auto max-w-full cursor-zoom-in border border-line bg-raised"
+                  />
                 );
               })}
             </div>
@@ -336,13 +325,14 @@ export const MessageItem = ({
               <MessageContent
                 content={message.content}
                 tools={tools}
+                artifactImages={images}
                 isStreaming={isStreaming}
+                showCaret={isStreaming}
                 messageId={isStreaming ? null : message.id}
                 blockReplies={blockReplies}
                 blockMode={blockMode}
                 onBlockReply={onBlockReply}
               />
-              {isStreaming && <span className="stream-caret" aria-hidden="true" />}
             </>
           ) : thinkingNow ? null : isStreaming ? (
             <div className="flex items-center gap-2 py-1 font-mono text-caption uppercase tracking-[0.12em] text-muted">

@@ -7,11 +7,14 @@ import { ListRow } from './ListRow';
 // The one dropdown surface. Put it inside a `relative` wrapper next to its trigger.
 //   placement "down": below the trigger (full-width under the top bar on phones)
 //   placement "up":   above the trigger (the composer)
+//   placement "start": below the trigger, aligned to its left edge
 // Width is a layout class from the caller (e.g. w-72).
 
 const PLACEMENT = {
   down: 'fixed inset-x-2.5 top-10 sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-1.5',
-  up: 'absolute bottom-full right-0 mb-1.5 max-w-[calc(100vw-1.25rem)]'
+  up: 'absolute bottom-full right-0 mb-1.5 max-w-[calc(100vw-1.25rem)]',
+  // below the trigger, left edges lined up (a button inside the text column)
+  start: 'absolute left-0 top-full mt-1.5 max-w-[calc(100vw-1.25rem)]'
 };
 
 export const MenuPopover = ({ open, placement = 'down', className, children, ...props }) => {

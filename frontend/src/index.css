@@ -496,6 +496,26 @@
   line-height: 1.75;
 }
 
+.md--streaming > :last-child::after,
+.md--streaming > ul:last-child > li:last-child::after,
+.md--streaming > ol:last-child > li:last-child::after {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 1.05em;
+  margin-left: 3px;
+  vertical-align: text-bottom;
+  background: var(--ink);
+  animation: bench-blink 1s steps(1) infinite;
+}
+
+.md--streaming > ul:last-child::after,
+.md--streaming > ol:last-child::after,
+.md--streaming > pre:last-child::after,
+.md--streaming > div:last-child::after {
+  content: none;
+}
+
 .md > :first-child {
   margin-top: 0;
 }
@@ -641,19 +661,18 @@
 }
 
 /*
- * Ledger blocks (render/BlockFrame.jsx). No box: a top rule in the block kind's
- * colour (--k), a mono header, the content and a light rule below. Each kind keeps
- * one colour. In the Mono block palette the rule is 1px --line-strong and the
- * label stays muted, as in the demo.
+ * Ledger blocks (render/BlockFrame.jsx). No box: a rail in the block kind's
+ * colour (--k) runs down the whole left side, so where a block starts and ends
+ * is plain while it still sits in the answer like a quote. Each kind keeps one
+ * colour. In the Mono block palette the rail is --line-strong.
  */
 .ledger-block {
   --k: var(--line-strong);
   --pick: var(--k);
   --pick-tint: color-mix(in srgb, var(--k) 9%, transparent);
-  border-top: 2px solid var(--k);
-  border-bottom: 1px solid var(--line);
-  padding-bottom: 12px;
-  margin-block: 20px;
+  border-left: 2px solid var(--k);
+  padding: 2px 0 4px 14px;
+  margin-block: 18px;
   min-width: 0;
 }
 
@@ -661,17 +680,12 @@
   --pick-tint: color-mix(in srgb, var(--k) 11%, transparent);
 }
 
-.ledger-block:has(+ .ledger-block) {
-  border-bottom: 0;
-  padding-bottom: 4px;
-}
-
+/* Blocks next to each other keep a gap, so their rails never join. */
 .ledger-block + .ledger-block {
-  margin-top: 14px;
+  margin-top: 12px;
 }
 
 .ledger-block[data-kind="chart"],
-.ledger-block[data-kind="sources"],
 .ledger-block[data-kind="ui"] {
   --k: var(--c1);
 }
@@ -709,28 +723,18 @@
   --k: var(--warning);
 }
 
-.ledger-block .ledger-kind {
-  color: var(--k);
-}
-
 :root:not([data-block-palette]) .ledger-block,
 [data-block-palette="mono"] .ledger-block {
   --k: var(--line-strong);
   --pick: var(--ink);
   --pick-tint: var(--hover);
-  border-top-width: 1px;
-}
-
-:root:not([data-block-palette]) .ledger-block .ledger-kind,
-[data-block-palette="mono"] .ledger-block .ledger-kind {
-  color: var(--muted);
 }
 
 /* The expanded (EXPAND) view sits in a modal: no outer margin. */
 .ledger-block.ledger-block--expanded {
   margin-block: 0;
-  border-bottom: 0;
-  padding-bottom: 0;
+  border-left: 0;
+  padding: 0;
 }
 
 /* App-built blocks fold part of their body inline (collapsed steps, sources

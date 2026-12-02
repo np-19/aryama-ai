@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 
 // Theme and palette live as data attributes on <html>. Blocks that bake colours into
 // their output (mermaid, exported images) re-render when this key changes.
-const ATTRS = ['data-theme', 'data-block-palette', 'data-app-palette'];
+const ATTRS = ['data-theme', 'data-block-palette', 'data-app-palette', 'data-accent', 'data-text-size'];
 
 const readKey = () =>
   typeof document === 'undefined'
@@ -34,3 +34,13 @@ export function resolveColor(expr, fallback = '#000000') {
 
 export const isDarkTheme = () =>
   typeof document !== 'undefined' && document.documentElement.dataset.theme === 'dark';
+
+export function readFontScale() {
+  if (typeof window === 'undefined' || typeof getComputedStyle === 'undefined') return 1;
+  const raw = getComputedStyle(document.documentElement).getPropertyValue('--fs');
+  const parsed = parseFloat(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 1;
+}
+
+export const readBlockPalette = () =>
+  (typeof document !== 'undefined' && document.documentElement.dataset.blockPalette) || 'mono';

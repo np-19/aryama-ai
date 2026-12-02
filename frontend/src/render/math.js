@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 // prepareMath rewrites the forms models write into the ones it reads:
 //   \( x \)  and  $x$   → $$x$$         inline math
 //   \[ x \]             → $$ on own lines display math
+//   $$ x $$ alone on a line → display math too (remark-math reads it as inline)
 // A single `$x$` counts as math only by pandoc's rule: no space after the
 // opening $, none before the closing $, and no digit right after it, so
 // "costs $5 and $10" stays text. Code spans and code fences are left alone.
@@ -12,8 +13,12 @@ import { useEffect, useState } from 'react';
 const CODE = /(```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`[^`\n]*`)/;
 const SINGLE = /(^|[^\\$\w])\$(?![\s$])([^$\n]*?[^\s\\$])\$(?![\d$])/g;
 
+// A line holding nothing but one $$…$$ formula.
+const LONE_DISPLAY = /^[ \t]*\$\$((?:[^$\n]|\$(?!\$))+?)\$\$[ \t]*$/gm;
+
 function rewrite(text) {
   return text
+    .replace(LONE_DISPLAY, (_, m) => `\n$$\n${m.trim()}\n$$\n`)
     .replace(/\\\[([\s\S]+?)\\\]/g, (_, m) => `\n$$\n${m.trim()}\n$$\n`)
     .replace(/\\\(([\s\S]+?)\\\)/g, (_, m) => `$$${m.trim()}$$`)
     .replace(SINGLE, (_, pre, m) => `${pre}$$${m}$$`);

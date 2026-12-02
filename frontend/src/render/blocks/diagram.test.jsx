@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import { MessageContent } from '../MessageContent';
+import { standaloneSvg } from '../exportImage';
 import { parseMermaid, parseSvg } from '../formats/diagram';
 
 vi.mock('mermaid', () => ({
@@ -8,7 +9,9 @@ vi.mock('mermaid', () => ({
     initialize: vi.fn(),
     render: vi.fn(async (id, code) => {
       if (code.includes('broken')) throw new Error('Parse error on line 2:\nmore');
-      return { svg: `<svg id="${id}" viewBox="0 0 200 100"><text>${code.split('\n')[0]}</text></svg>` };
+      return {
+        svg: `<svg id="${id}" width="100%" xmlns="http://www.w3.org/2000/svg" style="max-width: 200px;" viewBox="0 0 200 100"><text>${code.split('\n')[0]}</text></svg>`
+      };
     }),
   },
 }));
@@ -50,6 +53,17 @@ describe('MermaidBlock', () => {
   it('shows the source with the error when Mermaid fails', async () => {
     render(<MessageContent content={`${F}mermaid\nbroken\n${F}`} />);
     await waitFor(() => expect(screen.getByTestId('block-source')).toHaveTextContent('Could not draw this diagram: Parse error on line 2:'));
+  });
+
+  it('produces valid XML without duplicate width attributes in standaloneSvg', () => {
+    const raw = '<svg id="mermaid-1" width="100%" xmlns="http://www.w3.org/2000/svg" style="max-width: 400px;" viewBox="0 0 400 200"><rect width="10" height="10"/></svg>';
+    const out = standaloneSvg(raw, { width: 400, height: 200 });
+    const openTag = out.match(/^<svg[^>]*>/)[0];
+    expect(openTag.match(/\bwidth=/g)).toHaveLength(1);
+    expect(openTag.match(/\bheight=/g)).toHaveLength(1);
+    expect(openTag).toContain('width="400"');
+    expect(openTag).toContain('height="200"');
+    expect(openTag).not.toContain('max-width');
   });
 });
 

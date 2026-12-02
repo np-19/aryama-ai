@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { BlockFrame, SourcePanel } from '../BlockFrame';
+import { useBlockExpanded } from '../blockContext';
 import { buildAppDocument, currentTheme, loadAppFonts, newToken } from '../appSandbox';
 import { useThemeKey } from '../theme';
 
@@ -15,6 +16,7 @@ const MAX_H = 640;
 
 function AppFrame({ code, title, interaction, onError }) {
   const ref = useRef(null);
+  const expanded = useBlockExpanded();
   const [token] = useState(newToken);
   // Theme at first run; later changes are sent as messages (no reload).
   const [initial] = useState(currentTheme);
@@ -31,7 +33,11 @@ function AppFrame({ code, title, interaction, onError }) {
 
   const post = (msg) => ref.current?.contentWindow?.postMessage({ ...msg, __aryama: token }, '*');
   // On 'ready' and again on load: 'ready' can arrive before this component listens.
-  const sendFonts = () => loadAppFonts().then((fonts) => fonts.length && post({ type: 'fonts', fonts }));
+  const syncReady = () => {
+    loadAppFonts().then((fonts) => fonts.length && post({ type: 'fonts', fonts }));
+    const cur = replyRef.current || {};
+    post({ type: 'interaction', canReply: Boolean(cur.enabled), mode: cur.mode || 'locked' });
+  };
 
   useEffect(() => {
     const onMessage = (e) => {
@@ -45,12 +51,12 @@ function AppFrame({ code, title, interaction, onError }) {
         const text = String(d.text || '').trim();
         if (enabled && text) onReply?.(text);
       } else if (d.type === 'ready') {
-        sendFonts();
+        syncReady();
       }
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-    // sendFonts only reads the ref and token
+    // syncReady only reads refs and token
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token, onError]);
 
@@ -58,6 +64,22 @@ function AppFrame({ code, title, interaction, onError }) {
     const { vars, dark } = currentTheme();
     ref.current?.contentWindow?.postMessage({ type: 'theme', vars, dark, __aryama: token }, '*');
   }, [themeKey, token]);
+
+  useEffect(() => {
+    ref.current?.contentWindow?.postMessage(
+      {
+        type: 'interaction',
+        canReply: Boolean(interaction?.enabled),
+        mode: interaction?.mode || 'locked',
+        __aryama: token
+      },
+      '*'
+    );
+  }, [interaction?.enabled, interaction?.mode, token]);
+
+  const maxH = expanded
+    ? Math.max(MAX_H, Math.min(1100, Math.round((typeof window !== 'undefined' ? window.innerHeight : 900) * 0.78)))
+    : MAX_H;
 
   return (
     <iframe
@@ -67,9 +89,9 @@ function AppFrame({ code, title, interaction, onError }) {
       sandbox="allow-scripts"
       referrerPolicy="no-referrer"
       srcDoc={doc}
-      onLoad={sendFonts}
+      onLoad={syncReady}
       className="block w-full border-0 bg-canvas"
-      style={{ height: Math.max(MIN_H, Math.min(height, MAX_H)) }}
+      style={{ height: Math.max(MIN_H, Math.min(height, maxH)) }}
     />
   );
 }
@@ -83,8 +105,13 @@ export const AppBlock = ({ model, source, streaming, interaction }) => {
   const [showCode, setShowCode] = useState(false);
   const [error, setError] = useState(null);
 
-  const status = answered ? 'answered' : 'sandboxed';
-  const frameInteraction = { enabled, onReply };
+  const canSendReply = /\baryama\.reply\b/.test(code);
+  const status = answered
+    ? 'answered'
+    : mode === 'expired' && canSendReply
+      ? 'expired'
+      : 'sandboxed';
+  const frameInteraction = { enabled, mode: answered ? 'answered' : mode, onReply };
 
   return (
     <BlockFrame
@@ -97,6 +124,7 @@ export const AppBlock = ({ model, source, streaming, interaction }) => {
       empty={streaming}
       emptyText="Runs when the code is complete…"
       expandable={!streaming && !showCode}
+      suspendInlineWhenExpanded
       actions={[
         {
           id: 'reload',

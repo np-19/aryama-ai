@@ -1,8 +1,12 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MessageContent } from '../MessageContent';
 import { CHOICES, FORM } from '../__fixtures__/samples';
+
+afterEach(() => {
+  sessionStorage.clear();
+});
 
 const F = '```';
 const status = (c) => c.querySelector('[data-testid="block-status"]')?.textContent;
@@ -99,6 +103,24 @@ describe('ChoicesBlock', () => {
     expect(screen.getByRole('checkbox', { name: /Sync/ })).toBeDisabled();
     expect(screen.getAllByText('Picked')).toHaveLength(2);
   });
+
+  it('supports custom Other answer and independent duplicate-label checkboxes', async () => {
+    const { onBlockReply, unmount } = renderReply(CHOICES);
+    await userEvent.click(screen.getByTestId('choices-other-toggle'));
+    await userEvent.type(screen.getByRole('textbox', { name: 'Other answer' }), 'DuckDB');
+    await userEvent.click(screen.getByRole('button', { name: 'Reply' }));
+    expect(onBlockReply).toHaveBeenCalledWith('DuckDB', [], {
+      replyTo: { message_id: 'm1', block_index: 0, kind: 'choices' }
+    });
+    unmount();
+
+    const dupes = `${F}choices multi\nquestion: Which?\n- Fast | local\n- Fast | cloud\n${F}`;
+    renderReply(dupes);
+    const boxes = screen.getAllByRole('checkbox');
+    await userEvent.click(boxes[0]);
+    expect(boxes[0]).toBeChecked();
+    expect(boxes[1]).not.toBeChecked();
+  });
 });
 
 describe('FormBlock', () => {
@@ -185,5 +207,24 @@ describe('FormBlock', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Go' }));
     expect(onBlockReply).not.toHaveBeenCalled();
     expect(input).toHaveAttribute('aria-invalid', 'true');
+  });
+
+  it('preserves semantic email/url input types and highlights invalid radio/checkbox groups', async () => {
+    const form = `${F}form\ntitle: Contact\nEmail: email, required\nPlan: radio [Free, Pro], required\nAgree: checkbox, required\nsubmit: Go\n${F}`;
+    const { onBlockReply } = renderReply(form);
+    const emailInput = screen.getByLabelText(/Email/);
+    expect(emailInput).toHaveAttribute('type', 'email');
+
+    await userEvent.type(emailInput, 'not-an-email');
+    await userEvent.click(screen.getByRole('button', { name: 'Go' }));
+    expect(onBlockReply).not.toHaveBeenCalled();
+    expect(screen.getByRole('radio', { name: 'Free' }).closest('label').className).toContain('border-warning');
+    expect(screen.getByRole('checkbox', { name: /Agree/ }).closest('label').className).toContain('border-warning');
+
+    await userEvent.click(screen.getByRole('radio', { name: 'Pro' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: /Agree/ }));
+    await userEvent.click(screen.getByRole('button', { name: 'Go' }));
+    expect(onBlockReply).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toHaveTextContent('Enter a valid email or URL');
   });
 });

@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ArrowUpDown } from 'lucide-react';
 import { cn } from '../../lib/cn';
 import { cellText, compareCells, isNumericColumn } from './format';
 import { InlineText } from './InlineText';
@@ -22,8 +23,17 @@ function scrollMask({ left, right }) {
   return { maskImage: value, WebkitMaskImage: value };
 }
 
-export const DataTable = ({ columns = [], rows = [], pickIndex = -1 }) => {
-  const [sort, setSort] = useState(null); // {c, dir: 1 | -1}
+export const DataTable = ({
+  columns = [],
+  rows = [],
+  pickIndex = -1,
+  sort: controlledSort,
+  onSortChange,
+  onOverflowChange
+}) => {
+  const [internalSort, setInternalSort] = useState(null); // {c, dir: 1 | -1}
+  const sort = onSortChange ? controlledSort ?? null : internalSort;
+  const setSort = onSortChange || setInternalSort;
   const scrollRef = useRef(null);
   const [fade, setFade] = useState({ left: false, right: false });
 
@@ -33,8 +43,9 @@ export const DataTable = ({ columns = [], rows = [], pickIndex = -1 }) => {
     const overflow = el.scrollWidth > el.clientWidth + 2;
     const left = overflow && el.scrollLeft > 2;
     const right = overflow && el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
+    onOverflowChange?.(overflow);
     setFade((prev) => (prev.left === left && prev.right === right ? prev : { left, right }));
-  }, []);
+  }, [onOverflowChange]);
 
   useLayoutEffect(() => {
     updateFade();
@@ -67,6 +78,8 @@ export const DataTable = ({ columns = [], rows = [], pickIndex = -1 }) => {
   const toggleSort = (c) =>
     setSort((s) => (!s || s.c !== c ? { c, dir: 1 } : s.dir === 1 ? { c, dir: -1 } : null));
 
+  const stickyFirst = fade.left;
+
   return (
     <div
       ref={scrollRef}
@@ -84,19 +97,31 @@ export const DataTable = ({ columns = [], rows = [], pickIndex = -1 }) => {
                   <th
                     key={c}
                     scope="col"
-                    aria-sort={active ? (sort.dir === 1 ? 'ascending' : 'descending') : undefined}
+                    aria-sort={active ? (sort.dir === 1 ? 'ascending' : 'descending') : 'none'}
                     className={cn(
                       'border-b border-line-strong py-1.5 pr-2.5 font-mono text-caption font-normal whitespace-nowrap text-muted uppercase tracking-[0.08em] first:pl-1.5',
-                      numeric[c] ? 'text-right' : 'text-left'
+                      numeric[c] ? 'text-right' : 'text-left',
+                      c === 0 && 'sticky left-0 z-10',
+                      c === 0 && stickyFirst && 'bg-canvas shadow-[1px_0_0_var(--line)]'
                     )}
                   >
                     <button
                       type="button"
                       onClick={() => toggleSort(c)}
-                      className="uppercase tracking-[inherit] transition-colors hover:text-ink"
+                      className={cn(
+                        'group/th inline-flex w-full items-center gap-1 uppercase tracking-[inherit] transition-colors hover:text-ink',
+                        numeric[c] && 'justify-end'
+                      )}
                     >
                       {String(label)}
-                      {active ? (sort.dir === 1 ? ' ↑' : ' ↓') : ''}
+                      {active ? (
+                        sort.dir === 1 ? ' ↑' : ' ↓'
+                      ) : (
+                        <ArrowUpDown
+                          aria-hidden="true"
+                          className="size-2.5 shrink-0 opacity-0 transition-opacity group-hover/th:opacity-60"
+                        />
+                      )}
                     </button>
                   </th>
                 );
@@ -125,7 +150,11 @@ export const DataTable = ({ columns = [], rows = [], pickIndex = -1 }) => {
                       className={cn(
                         'py-[7px] pr-2.5 align-top text-ink-soft first:pl-1.5',
                         numeric[c] && 'text-right',
-                        picked && 'text-ink first:whitespace-nowrap'
+                        picked && 'text-ink first:whitespace-nowrap',
+                        c === 0 && 'sticky left-0 z-10',
+                        c === 0 &&
+                          stickyFirst &&
+                          (picked ? 'bg-panel shadow-[1px_0_0_var(--line)]' : 'bg-canvas shadow-[1px_0_0_var(--line)]')
                       )}
                     >
                       {typeof row[c] === 'number' ? text : <InlineText text={text} />}

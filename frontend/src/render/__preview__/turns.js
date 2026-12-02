@@ -100,6 +100,16 @@ tags, 12
 attachments, 180
 ~~~
 
+~~~chart donut
+title: Requests by status
+unit: requests
+status, count
+2xx, 38500
+3xx, 1200
+4xx, 2400
+5xx, 300
+~~~
+
 ~~~chart area
 title: Daily signups, last two weeks
 day, signups, activated

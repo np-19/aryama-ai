@@ -72,6 +72,9 @@ describe('MessageContent', () => {
     expect(actions.className).toContain('group-focus-within/blk:opacity-100');
     expect(within(actions).getAllByRole('button').map((b) => b.textContent)).toEqual([
       'Table',
+      'CSV',
+      'SVG',
+      'PNG',
       'Expand'
     ]);
   });
@@ -156,12 +159,12 @@ describe('MessageContent', () => {
     expect(within(sec).getByTestId('block-source')).toHaveTextContent('Option A without bullet');
   });
 
-  it('reveals actions when the header is tapped on a touch device', async () => {
+  it('reveals actions when the header or Show actions button is tapped on a touch device', async () => {
     const user = userEvent.setup();
     const matchMedia = window.matchMedia;
     window.matchMedia = (query) => ({ ...matchMedia(query), matches: query === '(hover: none)' });
     try {
-      const { container } = render(<MessageContent content={CHART} />);
+      const { container, unmount } = render(<MessageContent content={CHART} />);
       const sec = blocks(container)[0];
       const actions = within(sec).getByTestId('block-actions');
       expect(actions.className).toContain('opacity-0');
@@ -169,6 +172,13 @@ describe('MessageContent', () => {
       expect(actions).toHaveAttribute('data-revealed', 'true');
       expect(actions.className).toContain('opacity-100');
       expect(actions.className).not.toContain('opacity-0');
+      unmount();
+
+      const second = render(<MessageContent content={CHART} />);
+      const sec2 = blocks(second.container)[0];
+      const moreBtn = within(sec2).getByRole('button', { name: 'Show actions' });
+      await act(() => user.click(moreBtn));
+      expect(within(sec2).getByTestId('block-actions')).toHaveAttribute('data-revealed', 'true');
     } finally {
       window.matchMedia = matchMedia;
     }

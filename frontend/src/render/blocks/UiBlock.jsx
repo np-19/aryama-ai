@@ -3,8 +3,18 @@ import { ArrowRight, ArrowUpRight, Check, ChevronDown } from 'lucide-react';
 import { BlockFrame } from '../BlockFrame';
 import { hasBlockContent } from '../formats';
 import { num } from '../formats/common';
-import { formReplyText, initialFormValues, missingFields, parseFormReply } from '../replies';
+import {
+  formatInvalidFields,
+  formReplyText,
+  initialFormValues,
+  missingFields,
+  parseFormReply,
+  readDraft,
+  writeDraft
+} from '../replies';
 import { Tabs } from '../../components/ui/Tabs';
+import { Button } from '../../components/ui/Button';
+import { useUIStore } from '../../store/useUIStore';
 import { cn } from '../../lib/cn';
 import { ChartView } from './ChartBlock';
 import { DataTable } from './DataTable';
@@ -69,10 +79,10 @@ function group(nodes = []) {
   return out;
 }
 
-const Nodes = ({ nodes, className = 'flex min-w-0 flex-col gap-3' }) => (
+const Nodes = ({ nodes, path = 'r', className = 'flex min-w-0 flex-col gap-3' }) => (
   <div className={className}>
     {group(nodes).map((node, i) => (
-      <Node key={i} node={node} />
+      <Node key={i} node={node} path={`${path}.${i}`} />
     ))}
   </div>
 );
@@ -96,47 +106,53 @@ const TagChip = ({ text, tone }) => (
   </span>
 );
 
-function TabsNode({ node }) {
+function TabsNode({ node, path }) {
+  const ctx = useContext(Ctx);
   const uid = useId();
   const tabs = node.children.filter((c) => c.type === 'tab');
   const rest = node.children.filter((c) => c.type !== 'tab');
-  const [active, setActive] = useState(0);
+  const active = ctx.tabsState[path] ?? 0;
   const current = Math.min(active, Math.max(0, tabs.length - 1));
-  if (!tabs.length) return <Nodes nodes={rest} />;
+  if (!tabs.length) return <Nodes nodes={rest} path={`${path}.rest`} />;
   return (
     <div className="min-w-0">
       <div className="mb-3 flex h-8 overflow-x-auto border-b border-line">
         <Tabs
           items={tabs.map((t, i) => ({ id: String(i), label: t.args[0] || `Tab ${i + 1}` }))}
           value={String(current)}
-          onChange={(id) => setActive(Number(id))}
+          onChange={(id) => ctx.setTab(path, Number(id))}
           idPrefix={uid}
           panelId={`${uid}-panel`}
           ariaLabel="Views"
         />
       </div>
       <div id={`${uid}-panel`} role="tabpanel" aria-labelledby={`${uid}-${current}`}>
-        <Nodes nodes={tabs[current].children} />
+        <Nodes nodes={tabs[current].children} path={`${path}.t${current}`} />
       </div>
-      {rest.length ? <Nodes nodes={rest} className="mt-3 flex min-w-0 flex-col gap-3" /> : null}
+      {rest.length ? (
+        <Nodes nodes={rest} path={`${path}.rest`} className="mt-3 flex min-w-0 flex-col gap-3" />
+      ) : null}
     </div>
   );
 }
 
-function DetailsNode({ node }) {
-  const [open, setOpen] = useState(false);
+function DetailsNode({ node, path }) {
+  const ctx = useContext(Ctx);
+  const open = Boolean(ctx.detailsState[path]);
   return (
     <div className="min-w-0">
       <button
         type="button"
         aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => ctx.toggleDetails(path)}
         className="-ml-1 inline-flex items-center gap-1 rounded-bench px-1 py-0.5 font-mono text-caption tracking-[0.1em] text-muted uppercase transition-colors hover:bg-hover hover:text-ink"
       >
         <ChevronDown className={cn('size-3 transition-transform', open ? '' : '-rotate-90')} aria-hidden="true" />
         {node.args[0] || 'Details'}
       </button>
-      {open ? <Nodes nodes={node.children} className="mt-2 flex min-w-0 flex-col gap-3 pl-4" /> : null}
+      {open ? (
+        <Nodes nodes={node.children} path={`${path}.d`} className="mt-2 flex min-w-0 flex-col gap-3 pl-4" />
+      ) : null}
     </div>
   );
 }
@@ -198,6 +214,7 @@ function ItemNode({ node }) {
 
 function ImageNode({ node }) {
   const [failed, setFailed] = useState(false);
+  const setLightboxUrl = useUIStore((state) => state.setLightboxUrl);
   const [src, caption] = node.args;
   let host = '';
   try {
@@ -217,8 +234,9 @@ function ImageNode({ node }) {
           alt={caption || ''}
           loading="lazy"
           referrerPolicy="no-referrer"
+          onClick={() => setLightboxUrl(src)}
           onError={() => setFailed(true)}
-          className="block max-h-[360px] w-auto max-w-full rounded-bench border border-line object-contain"
+          className="block max-h-[360px] w-auto max-w-full cursor-zoom-in rounded-bench border border-line object-contain"
         />
       )}
       {caption ? (
@@ -300,7 +318,7 @@ function SubmitNode({ node }) {
       />
       {ctx.missing.length ? (
         <span role="alert" className="font-mono text-caption text-warning">
-          Fill in the required fields
+          {ctx.errorText || 'Fill in the required fields'}
         </span>
       ) : null}
     </div>
@@ -335,20 +353,47 @@ function Progress({ node }) {
   );
 }
 
-function Node({ node }) {
+function EmbeddedChartNode({ node, path }) {
+  const ctx = useContext(Ctx);
+  const isTable = Boolean(ctx.chartTableState[path]);
+  if (!hasBlockContent(node.chart)) return null;
+  return (
+    <div className="min-w-0">
+      <div className="mb-1 flex items-center justify-between gap-2">
+        {node.chart.title ? <p className={cn(LABEL, 'm-0')}>{node.chart.title}</p> : <span />}
+        <Button
+          variant="ghost"
+          size="mini"
+          mono
+          onClick={() => ctx.toggleChartTable(path)}
+          className="-mr-1.5"
+        >
+          {isTable ? 'Chart' : 'Table'}
+        </Button>
+      </div>
+      {isTable ? (
+        <DataTable columns={node.chart.columns || []} rows={node.chart.rows || []} />
+      ) : (
+        <ChartView model={node.chart} />
+      )}
+    </div>
+  );
+}
+
+function Node({ node, path = 'r' }) {
   const [a0, a1, a2] = node.args;
   switch (node.type) {
     case 'col':
-      return <Nodes nodes={node.children} />;
+      return <Nodes nodes={node.children} path={path} />;
     case 'row':
       return (
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
           {group(node.children).map((child, i) =>
             INLINE.includes(child.type) ? (
-              <Node key={i} node={child} />
+              <Node key={i} node={child} path={`${path}.${i}`} />
             ) : (
               <div key={i} className="min-w-[140px] flex-1">
-                <Node node={child} />
+                <Node node={child} path={`${path}.${i}`} />
               </div>
             )
           )}
@@ -360,7 +405,7 @@ function Node({ node }) {
           <div className={cn('grid gap-x-4 gap-y-3', GRID[node.cols] || GRID[2])}>
             {group(node.children).map((child, i) => (
               <div key={i} className="min-w-0">
-                <Node node={child} />
+                <Node node={child} path={`${path}.${i}`} />
               </div>
             ))}
           </div>
@@ -371,13 +416,13 @@ function Node({ node }) {
       return (
         <section className="min-w-0">
           <Caption title={a0} note={a1} />
-          <Nodes nodes={node.children} />
+          <Nodes nodes={node.children} path={path} />
         </section>
       );
     case 'tabs':
-      return <TabsNode node={node} />;
+      return <TabsNode node={node} path={path} />;
     case 'details':
-      return <DetailsNode node={node} />;
+      return <DetailsNode node={node} path={path} />;
     case 'list':
       return (
         <div className="min-w-0">
@@ -388,7 +433,7 @@ function Node({ node }) {
                 <ItemNode key={i} node={child} />
               ) : (
                 <li key={i} className="py-2">
-                  <Node node={child} />
+                  <Node node={child} path={`${path}.${i}`} />
                 </li>
               )
             )}
@@ -434,12 +479,7 @@ function Node({ node }) {
         </div>
       ) : null;
     case 'chart':
-      return hasBlockContent(node.chart) ? (
-        <div className="min-w-0">
-          {node.chart.title ? <p className={cn(LABEL, 'm-0 mb-1')}>{node.chart.title}</p> : null}
-          <ChartView model={node.chart} />
-        </div>
-      ) : null;
+      return <EmbeddedChartNode node={node} path={path} />;
     case 'heading':
       return (
         <h4 className="m-0 text-field leading-snug font-medium break-words text-ink">
@@ -510,13 +550,17 @@ const FORM_REPLY = /^Form(?: "[^\n]*")?:/;
 export const UiBlock = ({ model, source, streaming, interaction }) => {
   const nodes = model.nodes || [];
   const fields = model.fields || [];
-  const { mode = 'locked', reply = null, onReply } = interaction || {};
+  const { mode = 'locked', reply = null, onReply, storageKey = null } = interaction || {};
   const answered = reply !== null;
   const sentForm = answered && fields.length > 0 && FORM_REPLY.test(reply);
   const enabled = !answered && mode === 'open' && !streaming;
-  // Kept here so the inline copy and the EXPAND copy share what was typed.
-  const [draft, setDraft] = useState(null);
+  // Kept here so the inline copy and the EXPAND copy share what was typed and viewed.
+  const [draft, setDraft] = useState(() => readDraft(storageKey));
   const [missing, setMissing] = useState([]);
+  const [errorText, setErrorText] = useState('');
+  const [tabsState, setTabsState] = useState({});
+  const [detailsState, setDetailsState] = useState({});
+  const [chartTableState, setChartTableState] = useState({});
   const values = sentForm ? parseFormReply(reply, fields) : draft || initialFormValues(fields);
 
   const ctx = {
@@ -527,21 +571,44 @@ export const UiBlock = ({ model, source, streaming, interaction }) => {
     reply: reply || '',
     values,
     missing,
+    errorText,
+    tabsState,
+    detailsState,
+    chartTableState,
+    setTab: (p, idx) => setTabsState((prev) => ({ ...prev, [p]: idx })),
+    toggleDetails: (p) => setDetailsState((prev) => ({ ...prev, [p]: !prev[p] })),
+    toggleChartTable: (p) => setChartTableState((prev) => ({ ...prev, [p]: !prev[p] })),
     setValue: (name, value) => {
-      setDraft({ ...values, [name]: value });
+      const next = { ...values, [name]: value };
+      setDraft(next);
+      writeDraft(storageKey, next);
       setMissing((m) => m.filter((n) => n !== name));
     },
     press: (text) => {
-      if (enabled && text) onReply?.(text);
+      if (enabled && text) {
+        writeDraft(storageKey, null);
+        onReply?.(text);
+      }
     },
     submit: (el) => {
       if (!enabled) return;
       const absent = missingFields(fields, values).map((f) => f.name);
-      setMissing(absent);
       if (absent.length) {
+        setMissing(absent);
+        setErrorText('Fill in the required fields');
         el?.closest('section.ledger-block')?.querySelector(`[data-field="${absent[0]}"]`)?.focus();
         return;
       }
+      const malformed = formatInvalidFields(fields, values).map((f) => f.name);
+      if (malformed.length) {
+        setMissing(malformed);
+        setErrorText('Enter a valid email or URL');
+        el?.closest('section.ledger-block')?.querySelector(`[data-field="${malformed[0]}"]`)?.focus();
+        return;
+      }
+      setMissing([]);
+      setErrorText('');
+      writeDraft(storageKey, null);
       onReply?.(formReplyText({ title: model.title, fields }, values));
     },
   };

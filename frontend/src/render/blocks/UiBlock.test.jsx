@@ -1,7 +1,11 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MessageContent } from '../MessageContent';
+
+afterEach(() => {
+  sessionStorage.clear();
+});
 
 const F = '```';
 const status = (c) => c.querySelector('[data-testid="block-status"]')?.textContent;
@@ -49,7 +53,8 @@ describe('UiBlock', () => {
   it('renders the model-picked label, title and elements', () => {
     const { container } = renderReply(UI);
     const block = container.querySelector('[data-kind="ui"]');
-    expect(within(block).getByText('Itinerary')).toHaveClass('ledger-kind');
+    // The model's label only stands in when there is no title.
+    expect(within(block).queryByText('Itinerary')).toBeNull();
     expect(screen.getByRole('heading', { name: 'Kyoto, 3 days' })).toBeInTheDocument();
     expect(screen.getByText('1200 USD')).toBeInTheDocument();
     expect(screen.getByText('Fushimi Inari')).toBeInTheDocument();

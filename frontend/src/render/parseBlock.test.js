@@ -52,9 +52,9 @@ describe('happy paths', () => {
   });
 
   it('chart with an unknown type falls back to bar with a warning', () => {
-    const m = parse(fence('chart donut', 'a, b\nx, 1'));
+    const m = parse(fence('chart radar', 'a, b\nx, 1'));
     expect(m.type).toBe('bar');
-    expect(m.warnings[0]).toMatch(/donut/);
+    expect(m.warnings[0]).toMatch(/radar/);
   });
 
   it('compare', () => {

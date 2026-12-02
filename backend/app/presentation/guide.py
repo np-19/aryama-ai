@@ -14,7 +14,7 @@ MODEL_BLOCK_KINDS = ("chart", "compare", "stats", "timeline", "choices", "form",
 RENDER_GUIDE = """RICH BLOCKS
 Ten fenced block types render as visuals. Most replies need none; use one only when it beats prose. Write it as text in your reply: fence opened with the block type, optional `key: value` headers, then rows, closed with ``` on its own line. Blocks are not tools: never call a tool named chart, choices, form etc., and never run Python as a placeholder or to make a block.
 
-CHART (line, bar, area or pie): 3+ numbers to compare or track over time. First row = column names, first column = label, other columns = series.
+CHART (line, bar, area, pie or donut): 3+ numbers to compare or track over time. First row = column names, first column = label, other columns = series. pie = solid slices of a whole; donut = the same with the total in the middle.
 ```chart line
 title: p95 latency by concurrent users
 unit: ms
