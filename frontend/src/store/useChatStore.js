@@ -86,6 +86,8 @@ export const useChatStore = create((set, get) => ({
 
   appendToken: (text) =>
     set((state) => ({ streamingContent: state.streamingContent + text })),
+  // The backend trimmed the reply (it was stuck repeating itself).
+  replaceStreamingContent: (text) => set({ streamingContent: text }),
 
   addToolStart: ({ tool, args }) =>
     set((state) => ({

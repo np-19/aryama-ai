@@ -11,6 +11,7 @@ from typing import AsyncGenerator, Dict, Any, List, Optional
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, desc, func
 
+from app.orchestrator.repetition import find_loop
 from app.core.config import settings
 from app.db.database import AsyncSessionLocal
 from app.db.models import User, UserMemory, Message, Session as DbSession, SessionSummary, Space, Document
@@ -143,12 +144,23 @@ class AgentOrchestrator:
         # A personalized temporary chat reads memory but never writes it.
         self.temp_personalized = bool(is_temporary and temp_personalized)
         self.provider = LLMProviderRegistry.get_provider(model_id)
+        # Set by the stream endpoint; .deleted turns True when the chat is deleted mid-reply.
+        self.active_stream = None
         self.loop_limiter = LoopLimiter(max_turns=settings.MAX_TOOL_CALLS_PER_TURN)
+
+    def _session_deleted(self) -> bool:
+        return bool(self.active_stream is not None and self.active_stream.deleted)
 
     async def _discard_unanswered_user_message(self) -> None:
         """Delete this session's newest user message if no reply follows it (Stop before any text)."""
         if not self.user_id:
-            return  # guest turns are only stored once complete
+            # Guest user messages are stored in Mongo before the reply starts.
+            from app.db.mongo import discard_trailing_guest_user_message
+            try:
+                await discard_trailing_guest_user_message(str(self.session_id))
+            except Exception as e:
+                logger.warning(f"Could not discard the stopped guest message: {e}")
+            return
         try:
             sid = uuid.UUID(str(self.session_id))
             async with AsyncSessionLocal() as session:
@@ -405,6 +417,8 @@ class AgentOrchestrator:
         user_message_already_persisted: bool = False,
         stop_reason: Optional[str] = None,
     ) -> Optional[str]:
+        if self._session_deleted():
+            return None
         try:
             if self.user_id:
                 async with AsyncSessionLocal() as session:
@@ -522,7 +536,8 @@ class AgentOrchestrator:
                 if user_message_already_persisted:
                     await append_guest_message(
                         session_id=str(self.session_id),
-                        message=model_turn
+                        message=model_turn,
+                        create=False,  # a chat deleted meanwhile must not come back
                     )
                 else:
                     all_att_metas = list(image_attachment_metas or [])
@@ -542,7 +557,8 @@ class AgentOrchestrator:
                     await append_guest_turn(
                         session_id=str(self.session_id),
                         user_message=user_turn,
-                        model_message=model_turn
+                        model_message=model_turn,
+                        create=False,
                     )
                 return model_turn_id
         except Exception as save_err:
@@ -594,6 +610,8 @@ class AgentOrchestrator:
 
     async def _handle_stop(self, user_prompt, undo_on_stop, user_message_already_persisted,
                            image_attachment_metas, image_attachment_meta) -> None:
+        if self._session_deleted():
+            return  # the chat was deleted: there is nothing to keep or undo
         live = self._live
         partial_text = "".join(live["text"])
         if partial_text.strip() or not undo_on_stop:
@@ -966,16 +984,26 @@ class AgentOrchestrator:
                 text_accumulator: List[str] = []
                 self._live["text"] = text_accumulator
                 stream_failed = False
+                loop_cut: Optional[int] = None
+                finish_reason: Optional[str] = None
+                chars_since_loop_check = 0
 
-                async for chunk in self.provider.stream_chat(
+                llm_stream = self.provider.stream_chat(
                     messages=messages,
                     system_instruction=system_instruction,
                     tools=tool_declarations,
                     temperature=0.2
-                ):
+                )
+                async for chunk in llm_stream:
                     if chunk.type == LLMChunkType.TOKEN and chunk.text:
                         text_accumulator.append(chunk.text)
                         yield f"data: {json.dumps({'type': 'token', 'text': chunk.text})}\n\n"
+                        chars_since_loop_check += len(chunk.text)
+                        if chars_since_loop_check >= 400:
+                            chars_since_loop_check = 0
+                            loop_cut = find_loop("".join(text_accumulator))
+                            if loop_cut is not None:
+                                break
                     elif chunk.type == LLMChunkType.TOOL_CALL and chunk.tool_call:
                         function_calls.append(chunk.tool_call)
                     elif chunk.type == LLMChunkType.USAGE and chunk.usage:
@@ -991,13 +1019,24 @@ class AgentOrchestrator:
                             turn_usage_estimated = True
                         last_call_context_tokens = call_in + call_out
                         yield f"data: {json.dumps({'type': 'usage', 'usage': _build_turn_usage()})}\n\n"
+                    elif chunk.type == LLMChunkType.DONE:
+                        finish_reason = chunk.finish_reason
                     elif chunk.type == LLMChunkType.ERROR:
                         yield f"data: {json.dumps({'type': 'error', 'message': f'LLM Generation Error: {chunk.error}'})}\n\n"
                         stream_failed = True
                         break
 
                 if stream_failed:
-                    if not turn_persisted:
+                    nothing_answered = not (
+                        "".join(text_accumulator).strip() or turn_executed_tools or turn_images
+                    )
+                    if not turn_persisted and nothing_answered and undo_on_stop:
+                        # Failed before any reply: undo the message, as Stop does. The app
+                        # moves it back into the composer.
+                        if user_message_already_persisted:
+                            await self._discard_unanswered_user_message()
+                        turn_persisted = self._live["saved"] = True
+                    elif not turn_persisted:
                         partial_text = "".join(text_accumulator) if text_accumulator else ""
                         turn_usage = _build_turn_usage()
                         await self._persist_turn(
@@ -1015,6 +1054,32 @@ class AgentOrchestrator:
                         turn_persisted = self._live["saved"] = True
                     break
 
+                if loop_cut is not None:
+                    # The model is repeating itself: stop it, keep the text up to where
+                    # the loop starts, and save the reply marked as cut off.
+                    await llm_stream.aclose()
+                    final_text = "".join(text_accumulator)[:loop_cut]
+                    text_accumulator[:] = [final_text]
+                    yield f"data: {json.dumps({'type': 'replace_text', 'text': final_text})}\n\n"
+                    turn_usage = _build_turn_usage()
+                    persisted_model_id = await self._persist_turn(
+                        final_text=final_text,
+                        user_prompt=user_prompt,
+                        turn_executed_tools=turn_executed_tools,
+                        turn_images=turn_images,
+                        turn_usage=turn_usage,
+                        mem_ctx=mem_ctx,
+                        image_attachment_metas=image_attachment_metas,
+                        image_attachment_meta=image_attachment_meta,
+                        current_img_atts=current_img_atts,
+                        interrupted=True,
+                        stop_reason="repetition",
+                        user_message_already_persisted=user_message_already_persisted,
+                    )
+                    turn_persisted = self._live["saved"] = True
+                    yield f"data: {json.dumps({'type': 'done', 'duration_ms': round((time.perf_counter() - start_time) * 1000, 1), 'model': self.provider.model_id, 'usage': turn_usage, 'message_id': persisted_model_id, 'stop_reason': 'repetition'})}\n\n"
+                    break
+
                 assistant_text = "".join(text_accumulator)
                 if assistant_text or function_calls:
                     messages.append(LLMMessage(role=Role.ASSISTANT, content=assistant_text))
@@ -1022,6 +1087,7 @@ class AgentOrchestrator:
                 # If no function calls requested, this turn is completed
                 if not function_calls:
                     final_text = assistant_text
+                    cut_at_limit = finish_reason == "length"
                     if turn_llm_calls == 0:
                         est_in = max(
                             1,
@@ -1046,12 +1112,14 @@ class AgentOrchestrator:
                         image_attachment_metas=image_attachment_metas,
                         image_attachment_meta=image_attachment_meta,
                         current_img_atts=current_img_atts,
-                        interrupted=False,
+                        # Hit the output cap: saved, but marked as cut off.
+                        interrupted=cut_at_limit,
+                        stop_reason="length" if cut_at_limit else None,
                         user_message_already_persisted=user_message_already_persisted,
                     )
                     turn_persisted = self._live["saved"] = True
 
-                    yield f"data: {json.dumps({'type': 'done', 'duration_ms': round((time.perf_counter() - start_time) * 1000, 1), 'model': self.provider.model_id, 'usage': turn_usage, 'message_id': persisted_model_id})}\n\n"
+                    yield f"data: {json.dumps({'type': 'done', 'duration_ms': round((time.perf_counter() - start_time) * 1000, 1), 'model': self.provider.model_id, 'usage': turn_usage, 'message_id': persisted_model_id, 'stop_reason': 'length' if cut_at_limit else None})}\n\n"
                     break
 
                 # Process each requested tool call

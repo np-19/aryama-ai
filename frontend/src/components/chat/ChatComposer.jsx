@@ -343,6 +343,7 @@ export const ChatComposer = ({
             <Paperclip />
           </IconButton>
 
+          {/* eslint-disable-next-line no-restricted-syntax -- borderless auto-growing input inside the composer frame */}
           <textarea
             ref={textareaRef}
             rows={1}
@@ -374,11 +375,25 @@ export const ChatComposer = ({
           </div>
 
           {isStreaming ? (
-            <IconButton size="lg" variant="primary" label="Stop generation" onClick={abortStream}>
+            // Separate keys keep Send and Stop as different elements, and preventDefault
+            // cancels the click's default action: stopping can restore the prompt and
+            // re-render this spot as the submit button before the click finishes, which
+            // would otherwise submit the form and resend the message.
+            <IconButton
+              key="stop"
+              size="lg"
+              variant="primary"
+              label="Stop generation"
+              onClick={(event) => {
+                event.preventDefault();
+                abortStream();
+              }}
+            >
               <Square className="fill-current" />
             </IconButton>
           ) : (
             <IconButton
+              key="send"
               type="submit"
               size="lg"
               variant={canSend ? 'primary' : 'outline'}

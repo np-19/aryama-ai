@@ -1,7 +1,7 @@
 import { AlertTriangle } from 'lucide-react';
 import { Brand } from '../ui/Brand';
 import { ThemeSwitch } from '../ui/ThemeSwitch';
-import { cn } from '../../lib/cn';
+import { Input } from '../ui/Field';
 
 const SPECS = [
   {
@@ -125,17 +125,7 @@ export const AuthField = ({
       </label>
       {action}
     </div>
-    <input
-      id={id}
-      ref={inputRef}
-      aria-invalid={Boolean(error)}
-      className={cn(
-        'h-10 w-full rounded-bench border bg-raised px-3 text-body text-ink outline-none transition-colors placeholder:text-note',
-        error ? 'border-dashed border-ink' : 'border-line hover:border-line-strong focus:border-accent',
-        className
-      )}
-      {...props}
-    />
+    <Input id={id} ref={inputRef} size="lg" invalid={Boolean(error)} className={className} {...props} />
     {error ? (
       <p className="mt-1.5 text-caption leading-4 text-ink">{error}</p>
     ) : hint ? (

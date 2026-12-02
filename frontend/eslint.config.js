@@ -28,7 +28,8 @@ export default defineConfig([
   },
   {
     // Controls come from src/components/ui (Button, IconButton, Tag, ListRow/PlainButton,
-    // Menu, Tabs, SegmentedControl, Swatch) so sizes and states stay consistent.
+    // Menu, Tabs, SegmentedControl, Swatch) and fields from ui/Field (Input, SearchField, Textarea,
+    // Select) so sizes and states stay consistent.
     // Block renderers (render/blocks) and the dev preview draw their own content and are exempt.
     files: ['src/**/*.jsx'],
     ignores: ['src/components/ui/**', 'src/render/blocks/**', 'src/render/__preview__/**', 'src/**/*.test.jsx'],
@@ -39,6 +40,15 @@ export default defineConfig([
           selector: "JSXOpeningElement[name.name='button']",
           message:
             'Use a shared control from src/components/ui (Button, IconButton, ListRow, PlainButton, Tag, …) instead of a raw <button>.'
+        },
+        {
+          selector:
+            "JSXOpeningElement[name.name='input']:not(:has(JSXAttribute[name.name='type'][value.value=/^(file|hidden|checkbox|radio|range)$/]))",
+          message: 'Use Input or SearchField from src/components/ui/Field instead of a raw <input>.'
+        },
+        {
+          selector: "JSXOpeningElement[name.name=/^(textarea|select)$/]",
+          message: 'Use Textarea or Select from src/components/ui/Field instead of a raw <textarea>/<select>.'
         }
       ]
     }

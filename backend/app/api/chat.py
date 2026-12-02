@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, desc, func, or_, text, delete
 
 from app.core.config import settings
+from app.core import active_streams
 from app.db.database import get_db
 from app.db.models import Session as DbSession, Message, User, SessionSummary, EpisodeSummary, Space, Document
 from app.services.document_ingest import ingest_scoped_document
@@ -706,7 +707,10 @@ async def delete_session(
         session = res.scalar_one_or_none()
         if not session:
             raise HTTPException(status_code=404, detail="Session not found")
-        
+
+        # Stop a reply still being generated for this chat; it saves nothing.
+        active_streams.cancel_for_deleted_session(session_id)
+
         # 1. Safe Multi-Session Provenance Cleanup: remove this session's evidence links & unshared auto-memories
         from app.services.memory_service import cleanup_session_memories
         cleanup_result = await cleanup_session_memories(
@@ -727,6 +731,7 @@ async def delete_session(
         }
     else:
         # Guest session deletion
+        active_streams.cancel_for_deleted_session(session_id)
         await delete_guest_session(session_id)
         try:
             legacy_stmt = select(DbSession).where((DbSession.id == session_id) & (DbSession.user_id.is_(None)))
@@ -1250,21 +1255,26 @@ async def chat_stream(
     async def event_generator():
         # First send session metadata event
         import json as _json
-        yield f"data: {_json.dumps({'type': 'session_init', 'session_id': resolved_session_id, 'user_message_id': saved_user_msg_id})}\n\n"
-        
-        async for chunk in orchestrator.run_stream(
-            user_prompt=prompt,
-            chat_history=history,
-            image_bytes=image_bytes,
-            image_mime=image_mime,
-            image_attachments=image_items,
-            image_attachment_meta=attachment_meta,
-            image_attachment_metas=attachment_metas,
-            user_message_already_persisted=True,
-            # Stop before any text undoes a new message, never one being regenerated.
-            undo_on_stop=not skip_save_user_message,
-        ):
-            yield chunk
+        # Deleting this chat cancels the reply (see delete_session).
+        stream = active_streams.register(resolved_session_id)
+        orchestrator.active_stream = stream
+        try:
+            yield f"data: {_json.dumps({'type': 'session_init', 'session_id': resolved_session_id, 'user_message_id': saved_user_msg_id})}\n\n"
+            async for chunk in orchestrator.run_stream(
+                user_prompt=prompt,
+                chat_history=history,
+                image_bytes=image_bytes,
+                image_mime=image_mime,
+                image_attachments=image_items,
+                image_attachment_meta=attachment_meta,
+                image_attachment_metas=attachment_metas,
+                user_message_already_persisted=True,
+                # Stop before any text undoes a new message, never one being regenerated.
+                undo_on_stop=not skip_save_user_message,
+            ):
+                yield chunk
+        finally:
+            active_streams.unregister(stream)
 
     return StreamingResponse(
         event_generator(),

@@ -3,6 +3,7 @@ import base64
 from typing import AsyncGenerator, List, Optional, Dict, Any
 import httpx
 
+from app.core.config import settings
 from app.providers.base import BaseLLMProvider
 from app.providers.models import LLMMessage, LLMToolDeclaration, LLMChunk, LLMChunkType, Role
 
@@ -75,7 +76,8 @@ class OpenAICompatibleProvider(BaseLLMProvider):
             "messages": openai_messages,
             "stream": True,
             "stream_options": {"include_usage": True},
-            "temperature": temperature
+            "temperature": temperature,
+            "max_tokens": settings.MAX_OUTPUT_TOKENS,
         }
 
         if tools:
@@ -91,20 +93,26 @@ class OpenAICompatibleProvider(BaseLLMProvider):
 
         # Accumulator for tool calls across streaming chunks
         accumulated_tools: Dict[int, Dict[str, Any]] = {}
+        finish_reason: Optional[str] = None
 
         try:
             timeout = httpx.Timeout(60.0, connect=15.0)
             async with httpx.AsyncClient(timeout=timeout) as client:
-                for attempt_include_usage in (True, False):
-                    if not attempt_include_usage:
-                        payload.pop("stream_options", None)
+                # Retry once without an option the provider rejects (stream_options, or a
+                # max_tokens above the model's own limit).
+                for attempt in range(3):
 
                     async with client.stream("POST", url, headers=headers, json=payload) as response:
                         if response.status_code != 200:
                             err_body = await response.aread()
                             err_text = err_body.decode("utf-8", errors="replace")
-                            if attempt_include_usage and response.status_code == 400 and "stream_options" in err_text:
-                                continue
+                            if attempt < 2 and response.status_code == 400:
+                                if "stream_options" in err_text and "stream_options" in payload:
+                                    payload.pop("stream_options")
+                                    continue
+                                if "max_tokens" in err_text and "max_tokens" in payload:
+                                    payload.pop("max_tokens")
+                                    continue
                             yield LLMChunk(
                                 type=LLMChunkType.ERROR,
                                 error=f"Provider {self.model_id} returned status {response.status_code}: {err_text}"
@@ -147,6 +155,8 @@ class OpenAICompatibleProvider(BaseLLMProvider):
                             if not choices:
                                 continue
 
+                            if choices[0].get("finish_reason") == "length":
+                                finish_reason = "length"
                             delta = choices[0].get("delta", {})
 
                             # 1. Text token
@@ -204,7 +214,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
                     "estimated": True,
                 }
             yield LLMChunk(type=LLMChunkType.USAGE, usage=last_usage)
-            yield LLMChunk(type=LLMChunkType.DONE)
+            yield LLMChunk(type=LLMChunkType.DONE, finish_reason=finish_reason)
 
         except Exception as ex:
             yield LLMChunk(type=LLMChunkType.ERROR, error=f"HTTP Stream Error from {self.model_id}: {str(ex)}")

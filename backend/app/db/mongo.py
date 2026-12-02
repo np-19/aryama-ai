@@ -80,7 +80,8 @@ async def append_guest_turn(
     user_message: Dict[str, Any],
     model_message: Optional[Dict[str, Any]] = None,
     title: Optional[str] = None,
-    model: Optional[str] = None
+    model: Optional[str] = None,
+    create: bool = True
 ) -> None:
     guest_db = get_guest_db()
     now = datetime.now(timezone.utc)
@@ -109,14 +110,17 @@ async def append_guest_turn(
                 "title": title or "New Chat"
             }
         },
-        upsert=True
+        # create=False only appends to a chat that still exists (a reply finishing
+        # after its chat was deleted must not bring it back).
+        upsert=create
     )
 
 async def append_guest_message(
     session_id: str,
     message: Dict[str, Any],
     title: Optional[str] = None,
-    model: Optional[str] = None
+    model: Optional[str] = None,
+    create: bool = True
 ) -> None:
     guest_db = get_guest_db()
     now = datetime.now(timezone.utc)
@@ -137,7 +141,9 @@ async def append_guest_message(
                 "title": title or "New Chat"
             }
         },
-        upsert=True
+        # create=False only appends to a chat that still exists (a reply finishing
+        # after its chat was deleted must not bring it back).
+        upsert=create
     )
 
 async def truncate_guest_session_messages(session_id: str, message_id: str) -> Optional[Dict[str, Any]]:
@@ -155,6 +161,20 @@ async def truncate_guest_session_messages(session_id: str, message_id: str) -> O
         )
         doc["messages"] = msgs[:cut_idx]
     return doc
+
+async def discard_trailing_guest_user_message(session_id: str) -> bool:
+    """Remove the session's last message if it is an unanswered user message (Stop before any text)."""
+    guest_db = get_guest_db()
+    doc = await guest_db["guest_sessions"].find_one({"_id": session_id}, {"messages": 1})
+    msgs = (doc or {}).get("messages") or []
+    if not msgs or msgs[-1].get("role") != "user":
+        return False
+    # Guard on the length so a reply appended in the meantime is never popped instead.
+    res = await guest_db["guest_sessions"].update_one(
+        {"_id": session_id, "messages": {"$size": len(msgs)}},
+        {"$pop": {"messages": 1}, "$set": {"updated_at": datetime.now(timezone.utc)}},
+    )
+    return res.modified_count > 0
 
 async def delete_guest_session(session_id: str) -> bool:
     guest_db = get_guest_db()

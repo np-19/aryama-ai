@@ -24,6 +24,12 @@ const ActionButton = ({ icon, label, onClick, disabled }) => (
 
 const REPLY_LABEL = { choices: 'Choice', form: 'Form' };
 
+const STOP_LABELS = {
+  stopped: 'Stopped',
+  length: 'Cut off at length limit',
+  repetition: 'Cut off: repeating'
+};
+
 export const MessageItem = ({
   message,
   onEditPrompt,
@@ -123,7 +129,7 @@ export const MessageItem = ({
           )}
           {message.interrupted && (
             <Tag tone="dashed">
-              {message.stopReason === 'stopped' ? 'Stopped' : 'Interrupted'}
+              {STOP_LABELS[message.stopReason] || 'Interrupted'}
             </Tag>
           )}
         </div>

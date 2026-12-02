@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { Skeleton } from '../ui/Skeleton';
-import { FieldLabel, Select, Textarea } from '../ui/Field';
+import { FieldLabel, SearchField, Select, Textarea } from '../ui/Field';
 import { deleteWithUndo, usePendingDeletes } from '../../lib/deleteWithUndo';
 import {
   useCreateMemory,
@@ -318,26 +318,21 @@ export const MemoryManager = ({ active = true, spaceId = null, spaceName = null 
         </div>
       ) : (
         <>
-          <div className="flex h-8 items-center gap-2 border border-line bg-raised px-2.5 transition-colors focus-within:border-accent hover:border-line-strong">
-            <Search className="size-3.5 text-muted" />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder={
-                isSpaceMode
-                  ? `Search ${spaceName || 'Space'} facts…`
-                  : 'Search facts or categories…'
-              }
-              aria-label="Search memories"
-              className="w-full bg-transparent text-small text-ink outline-none placeholder:text-note"
-            />
-            {search && (
-              <Button variant="ghost" size="mini" mono onClick={() => setSearch('')}>
-                Clear
-              </Button>
-            )}
-          </div>
+          <SearchField
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder={
+              isSpaceMode ? `Search ${spaceName || 'Space'} facts…` : 'Search facts or categories…'
+            }
+            aria-label="Search memories"
+            trailing={
+              search && (
+                <Button variant="ghost" size="mini" mono onClick={() => setSearch('')}>
+                  Clear
+                </Button>
+              )
+            }
+          />
 
           {memoriesQuery.isLoading ? (
             <div className="space-y-2">

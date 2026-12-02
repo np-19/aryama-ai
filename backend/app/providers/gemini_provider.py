@@ -76,10 +76,12 @@ class GeminiProvider(BaseLLMProvider):
                 config=types.GenerateContentConfig(
                     system_instruction=system_instruction,
                     tools=gemini_tools,
-                    temperature=temperature
+                    temperature=temperature,
+                    max_output_tokens=settings.MAX_OUTPUT_TOKENS,
                 )
             )
             last_usage = None
+            finish_reason = None
             async for chunk in stream:
                 usage_meta = getattr(chunk, "usage_metadata", None)
                 if usage_meta:
@@ -96,6 +98,8 @@ class GeminiProvider(BaseLLMProvider):
                         "total_tokens": total_tokens,
                         "estimated": False,
                     }
+                if chunk.candidates and "MAX_TOKENS" in str(getattr(chunk.candidates[0], "finish_reason", "") or ""):
+                    finish_reason = "length"
                 if not chunk.candidates or not chunk.candidates[0].content:
                     continue
                 for part in chunk.candidates[0].content.parts:
@@ -111,6 +115,6 @@ class GeminiProvider(BaseLLMProvider):
                         )
             if last_usage:
                 yield LLMChunk(type=LLMChunkType.USAGE, usage=last_usage)
-            yield LLMChunk(type=LLMChunkType.DONE)
+            yield LLMChunk(type=LLMChunkType.DONE, finish_reason=finish_reason)
         except Exception as ex:
             yield LLMChunk(type=LLMChunkType.ERROR, error=str(ex))

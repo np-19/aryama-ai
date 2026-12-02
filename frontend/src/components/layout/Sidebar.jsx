@@ -18,6 +18,7 @@ import { toast } from 'sonner';
 import { Brand } from '../ui/Brand';
 import { Button } from '../ui/Button';
 import { Skeleton } from '../ui/Skeleton';
+import { Input } from '../ui/Field';
 import { useSessions, useDeleteSession, useRenameSession } from '../../hooks/useSessions';
 import { useSpaces } from '../../hooks/useSpaces';
 import { useAuthStore } from '../../store/useAuthStore';
@@ -42,8 +43,8 @@ const SessionRow = ({ session, active, renaming, renameDraft, onRenameDraft, onO
   return (
     <ListRow as="div" selected={active} density="compact">
       {renaming ? (
-        <input
-          type="text"
+        <Input
+          size="sm"
           autoFocus
           aria-label="Chat title"
           value={renameDraft}
@@ -57,7 +58,7 @@ const SessionRow = ({ session, active, renaming, renameDraft, onRenameDraft, onO
               onCancelRename();
             }
           }}
-          className="my-0.5 h-7 min-w-0 flex-1 border border-accent bg-raised px-2 text-small text-ink outline-none"
+          className="my-0.5 min-w-0 flex-1 border-accent hover:border-accent"
         />
       ) : (
         <>

@@ -49,7 +49,6 @@ export const ChatView = () => {
     setMessages,
     turnError,
     setTurnError,
-    failedTurnRef,
     runTurn,
     handleSend,
     handleEditPrompt,
@@ -206,7 +205,9 @@ export const ChatView = () => {
     );
   }
 
-  if (sessionId && sessionQuery.isLoading) {
+  // A new chat navigates here mid-reply: keep showing its messages (and the same composer,
+  // so its Stop button stays clickable) instead of swapping in the loading skeleton.
+  if (sessionId && sessionQuery.isLoading && messages.length === 0) {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
         <div className="min-h-0 flex-1 overflow-y-auto">
@@ -319,10 +320,8 @@ export const ChatView = () => {
               Retry
             </Button>
             <IconButton
-              onClick={() => {
-                setTurnError(null);
-                failedTurnRef.current = null;
-              }}
+              // Hides the notice only: a later send still replaces the unanswered message.
+              onClick={() => setTurnError(null)}
               label="Dismiss error"
             >
               <X />

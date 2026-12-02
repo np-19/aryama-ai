@@ -35,7 +35,9 @@ export const writeTurnToCache = ({
         images: newMsg.images,
         model: newMsg.model,
         usage: snapshot.usage || null,
-        memories_used: snapshot.memoriesUsed || []
+        memories_used: snapshot.memoriesUsed || [],
+        interrupted: Boolean(newMsg.interrupted),
+        stop_reason: newMsg.stopReason || null
       },
       created_at: newMsg.createdAt
     };

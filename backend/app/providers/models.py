@@ -78,3 +78,4 @@ class LLMChunk(BaseModel):
     usage: Optional[Dict[str, Any]] = None      # {"input_tokens": int, "output_tokens": int, ...}
     error: Optional[str] = None
     duration_ms: Optional[float] = None
+    finish_reason: Optional[str] = None  # on DONE: "length" when the output cap cut the reply

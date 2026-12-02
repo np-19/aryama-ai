@@ -113,6 +113,7 @@ export const useChatTurn = ({ sessionId, activeSpaceId, authenticated }) => {
       const targetSpaceId = overrideSpaceId || activeSpaceId;
       let completed = false;
       let duration = null;
+      let stopReason = null;
       const isActive = () => activeTurnRef.current === turnId;
 
       const normalizedAttachments = Array.isArray(attachmentsOrFile)
@@ -206,6 +207,8 @@ export const useChatTurn = ({ sessionId, activeSpaceId, authenticated }) => {
               }
             } else if (event.type === 'token') {
               appendToken(event.text || '');
+            } else if (event.type === 'replace_text') {
+              useChatStore.getState().replaceStreamingContent(event.text || '');
             } else if (
               event.type === 'artifact' &&
               event.artifact_type === 'image' &&
@@ -218,6 +221,7 @@ export const useChatTurn = ({ sessionId, activeSpaceId, authenticated }) => {
               completed = true;
               duration = event.duration_ms ?? null;
               if (event.message_id) resolvedModelMsgId = event.message_id;
+              stopReason = event.stop_reason || null;
               if (event.usage) setCurrentUsage(event.usage);
             } else if (event.type === 'error') {
               setTurnError(event.message || 'The agent encountered an error.');
@@ -258,7 +262,9 @@ export const useChatTurn = ({ sessionId, activeSpaceId, authenticated }) => {
               }),
               createdAt: new Date().toISOString(),
               duration_ms: duration,
-              interrupted: false,
+              // Cut off by the backend: it hit the output cap or was looping.
+              interrupted: Boolean(stopReason),
+              stopReason,
               model: selectedModel
             };
             setMessages((previous) => [...previous, newMsg]);
@@ -316,6 +322,13 @@ export const useChatTurn = ({ sessionId, activeSpaceId, authenticated }) => {
             setMessages((previous) => previous.filter((m) => m.id !== resolvedUserMsgId));
             if (!replyTo) setPrompt(text);
             toast.info('Stopped. Your message is back in the composer.');
+          } else if (!hasContent && !skipSaveUserMessage && !replyTo) {
+            // Failed before any reply: move the message out of the thread and back into
+            // the composer. The backend has dropped it too. Retry still resends it,
+            // attachments included.
+            failedTurnRef.current = { text, attachments: normalizedAttachments, replyTo: null };
+            setMessages((previous) => previous.filter((m) => m.id !== resolvedUserMsgId));
+            setPrompt(text);
           } else {
             // If the answer never arrived, remember this exact turn so Retry
             // resends it instead of an older message.
@@ -373,8 +386,23 @@ export const useChatTurn = ({ sessionId, activeSpaceId, authenticated }) => {
   const handleSend = useCallback(
     (text, attachmentsOrFile = [], options = {}) => {
       const replyTo = options.replyTo || null;
-      const truncateFromMessageId = options.truncateFromMessageId || null;
+      let truncateFromMessageId = options.truncateFromMessageId || null;
       if (useChatStore.getState().isStreaming) return false;
+
+      // The last turn got no answer: its message is still in the thread and its text is
+      // back in the composer. Sending again replaces that unanswered message instead of
+      // stacking a copy under it. The backend may already have saved it, so truncate
+      // from it there too (a client-only id matches nothing and is ignored).
+      const failedTurn = failedTurnRef.current;
+      failedTurnRef.current = null;
+      if (failedTurn?.userMsgId) {
+        const failedId = failedTurn.userMsgId;
+        setMessages((previous) => {
+          const idx = previous.findIndex((m) => m.id === failedId);
+          return idx < 0 ? previous : previous.slice(0, idx);
+        });
+        truncateFromMessageId = truncateFromMessageId || failedId;
+      }
 
       const normalizedAtts = Array.isArray(attachmentsOrFile)
         ? attachmentsOrFile
@@ -488,24 +516,13 @@ export const useChatTurn = ({ sessionId, activeSpaceId, authenticated }) => {
     setTurnError(null);
     const failedTurn = failedTurnRef.current;
     if (failedTurn?.text || (failedTurn?.attachments && failedTurn.attachments.length > 0)) {
-      failedTurnRef.current = null;
       // If the composer still contains the restored failed prompt, clear it
       if (useChatStore.getState().prompt === failedTurn.text) {
         setPrompt('');
       }
-      // Replace the failed user message instead of appending a duplicate. The
-      // backend may already have saved it, so truncate from it there too
-      // (a client-only id matches nothing and is ignored).
-      const failedId = failedTurn.userMsgId;
-      if (failedId) {
-        setMessages((previous) => {
-          const idx = previous.findIndex((m) => m.id === failedId);
-          return idx < 0 ? previous : previous.slice(0, idx);
-        });
-      }
+      // handleSend replaces the failed message rather than appending a duplicate.
       handleSend(failedTurn.text, failedTurn.attachments || [], {
-        replyTo: failedTurn.replyTo || null,
-        truncateFromMessageId: failedId || null
+        replyTo: failedTurn.replyTo || null
       });
       return;
     }

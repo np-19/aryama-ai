@@ -376,6 +376,7 @@ export const CommandPalette = () => {
     >
       <div className="flex items-center gap-2.5 border-b border-line px-3 py-2.5">
         <Search className="size-4 shrink-0 text-muted" />
+        {/* eslint-disable-next-line no-restricted-syntax -- borderless combobox inside the palette header */}
         <input
           ref={inputRef}
           value={query}
