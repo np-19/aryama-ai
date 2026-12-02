@@ -66,6 +66,7 @@ class LLMToolDeclaration(BaseModel):
 
 class LLMChunkType(str, Enum):
     TOKEN = "token"
+    REASONING = "reasoning"  # the model thinking before it answers; shown live, not saved
     TOOL_CALL = "tool_call"
     USAGE = "usage"
     ERROR = "error"

@@ -7,6 +7,7 @@ import { PlainButton } from '../ui/ListRow';
 import { Textarea } from '../ui/Field';
 import { MessageContent } from '../../render/MessageContent';
 import { StepsBlock } from '../../render/blocks/StepsBlock';
+import { ThinkingTrace } from './ThinkingTrace';
 import { useUIStore } from '../../store/useUIStore';
 import { useChatStore } from '../../store/useChatStore';
 import { assetUrl } from '../../lib/api';
@@ -46,6 +47,9 @@ export const MessageItem = ({
   const showTurnTokens = useUIStore((state) => state.showTurnTokens);
   const openSettings = useUIStore((state) => state.openSettings);
   const activeAttachments = useChatStore((state) => state.activeAttachments);
+  const streamingReasoning = useChatStore((state) => state.streamingReasoning);
+  const reasoningStartedAt = useChatStore((state) => state.reasoningStartedAt);
+  const reasoningEndedAt = useChatStore((state) => state.reasoningEndedAt);
   const isUser = message.role === 'user';
   const isStreaming = Boolean(message.isStreaming);
   const tools = message.tools || [];
@@ -54,6 +58,9 @@ export const MessageItem = ({
   const usage = message.usage || null;
   const visibleTools = tools.filter((tool) => !isUtilityTool(tool.name));
   const runningTool = visibleTools.find((tool) => tool.status === 'running');
+  const showReasoning = isStreaming && Boolean(streamingReasoning);
+  // The thinking trace stands in for the "Generating" line while the model thinks.
+  const thinkingNow = showReasoning && !reasoningEndedAt && !runningTool;
   // A user turn that answers a choices/form block renders compactly in mono.
   const replyLabel = isUser && message.replyTo ? REPLY_LABEL[message.replyTo.kind] || 'Reply' : null;
 
@@ -278,6 +285,14 @@ export const MessageItem = ({
         </div>
       ) : (
         <div className="min-w-0">
+          {showReasoning && (
+            <ThinkingTrace
+              text={streamingReasoning}
+              startedAt={reasoningStartedAt}
+              endedAt={reasoningEndedAt}
+            />
+          )}
+
           {tools.length > 0 && <StepsBlock tools={tools} isStreaming={isStreaming} />}
 
           {images.length > 0 && (
@@ -329,7 +344,7 @@ export const MessageItem = ({
               />
               {isStreaming && <span className="stream-caret" aria-hidden="true" />}
             </>
-          ) : isStreaming ? (
+          ) : thinkingNow ? null : isStreaming ? (
             <div className="flex items-center gap-2 py-1 font-mono text-caption uppercase tracking-[0.12em] text-muted">
               <span className="size-1.5 animate-pulse bg-ink" />
               {runningTool

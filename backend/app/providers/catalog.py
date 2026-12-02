@@ -91,16 +91,6 @@ MODEL_CATALOG: List[ModelSpec] = [
         supports_tools=True
     ),
     ModelSpec(
-        id="nim-deepseek-r1",
-        name="DeepSeek R1",
-        provider="nvidia",
-        model_name="deepseek-ai/deepseek-r1",
-        description="Chain-of-thought mathematical reasoning via NVIDIA NIM",
-        context_window=65536,
-        supports_vision=False,
-        supports_tools=False
-    ),
-    ModelSpec(
         id="nvidia-nemotron-3-ultra-550b",
         name="Nemotron 3 Ultra 550B",
         provider="nvidia",

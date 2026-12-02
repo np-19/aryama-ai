@@ -207,6 +207,8 @@ export const useChatTurn = ({ sessionId, activeSpaceId, authenticated }) => {
               }
             } else if (event.type === 'token') {
               appendToken(event.text || '');
+            } else if (event.type === 'reasoning') {
+              useChatStore.getState().appendReasoning(event.text || '');
             } else if (event.type === 'replace_text') {
               useChatStore.getState().replaceStreamingContent(event.text || '');
             } else if (

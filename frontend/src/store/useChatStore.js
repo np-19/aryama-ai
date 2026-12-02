@@ -41,6 +41,10 @@ export const useChatStore = create((set, get) => ({
 
   isStreaming: false,
   streamingContent: '',
+  // The model's thinking before it answers (reasoning models). Live only, not saved.
+  streamingReasoning: '',
+  reasoningStartedAt: null,
+  reasoningEndedAt: null,
   activePrompt: '',
   activeAttachments: [],
   currentTools: [],
@@ -75,6 +79,9 @@ export const useChatStore = create((set, get) => ({
     set({
       isStreaming: true,
       streamingContent: '',
+      streamingReasoning: '',
+      reasoningStartedAt: null,
+      reasoningEndedAt: null,
       activePrompt: prompt || '',
       activeAttachments: Array.isArray(attachments) ? attachments : [],
       currentTools: [],
@@ -85,7 +92,19 @@ export const useChatStore = create((set, get) => ({
     }),
 
   appendToken: (text) =>
-    set((state) => ({ streamingContent: state.streamingContent + text })),
+    set((state) => ({
+      streamingContent: state.streamingContent + text,
+      // The first answer token ends the thinking.
+      reasoningEndedAt:
+        state.reasoningStartedAt && !state.reasoningEndedAt ? Date.now() : state.reasoningEndedAt
+    })),
+  appendReasoning: (text) =>
+    set((state) => ({
+      streamingReasoning: state.streamingReasoning + text,
+      reasoningStartedAt: state.reasoningStartedAt ?? Date.now(),
+      // Thinking again after a tool call: count it as one stretch.
+      reasoningEndedAt: null
+    })),
   // The backend trimmed the reply (it was stuck repeating itself).
   replaceStreamingContent: (text) => set({ streamingContent: text }),
 
@@ -158,6 +177,9 @@ export const useChatStore = create((set, get) => ({
     set({
       isStreaming: false,
       streamingContent: '',
+      streamingReasoning: '',
+      reasoningStartedAt: null,
+      reasoningEndedAt: null,
       activePrompt: '',
       activeAttachments: [],
       currentTools: [],

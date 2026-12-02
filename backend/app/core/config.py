@@ -77,8 +77,6 @@ class Settings(BaseSettings):
     
     # Tool Execution Limits
     MAX_TOOL_CALLS_PER_TURN: int = 5
-    # Cap on one model call's output (thinking included on Gemini); stops runaway replies.
-    MAX_OUTPUT_TOKENS: int = 8192
     TOOL_TIMEOUT_SECONDS: float = 15.0
     CODE_EXEC_MEMORY_LIMIT_MB: int = 4096
 

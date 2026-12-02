@@ -50,7 +50,7 @@ def test_provider_registry_resolution():
     assert "nvidia.com" in nim_p.base_url
 
 def test_model_capabilities():
-    gemini_spec = find_model_spec("gemini-2.5-flash")
+    gemini_spec = find_model_spec("gemini-3.5-flash-lite")
     assert gemini_spec is not None
     assert gemini_spec.supports_vision is True
     assert gemini_spec.supports_tools is True
@@ -60,10 +60,10 @@ def test_model_capabilities():
     assert llama_spec.supports_vision is False
     assert llama_spec.supports_tools is True
 
-    deepseek_spec = find_model_spec("nim-deepseek-r1")
-    assert deepseek_spec is not None
-    assert deepseek_spec.supports_vision is False
-    assert deepseek_spec.supports_tools is False
+    nemotron_spec = find_model_spec("nvidia-nemotron-3.5-super-vl-120b")
+    assert nemotron_spec is not None
+    assert nemotron_spec.supports_vision is True
+    assert nemotron_spec.supports_tools is True
 
 def test_hybrid_env_model_activation():
     # 1. NVIDIA key is set, but NVIDIA_MODEL is not -> zero NVIDIA models appear!
@@ -83,11 +83,11 @@ def test_hybrid_env_model_activation():
 
     # 3. Comma-separated list in .env activates multiple explicit models
     with patch("app.core.config.settings.NVIDIA_API_KEY", "test-nvidia-key"), \
-         patch("app.core.config.settings.NVIDIA_MODEL", "meta/llama-3.3-70b-instruct,deepseek-ai/deepseek-r1"):
+         patch("app.core.config.settings.NVIDIA_MODEL", "meta/llama-3.3-70b-instruct,nvidia/nemotron-3.5-super-vl-120b-a12b"):
         models = get_available_models()
         ids = [m.id for m in models]
         assert "nim-llama-3.3-70b" in ids
-        assert "nim-deepseek-r1" in ids
+        assert "nvidia-nemotron-3.5-super-vl-120b" in ids
         assert "nim-mistral-large-2" not in ids
 
     # 4. Custom model slug not in catalog dynamically creates spec

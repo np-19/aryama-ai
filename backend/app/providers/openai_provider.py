@@ -3,7 +3,6 @@ import base64
 from typing import AsyncGenerator, List, Optional, Dict, Any
 import httpx
 
-from app.core.config import settings
 from app.providers.base import BaseLLMProvider
 from app.providers.models import LLMMessage, LLMToolDeclaration, LLMChunk, LLMChunkType, Role
 
@@ -77,7 +76,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
             "stream": True,
             "stream_options": {"include_usage": True},
             "temperature": temperature,
-            "max_tokens": settings.MAX_OUTPUT_TOKENS,
+            # No max_tokens: each provider applies its model's own output limit.
         }
 
         if tools:
@@ -98,21 +97,21 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         try:
             timeout = httpx.Timeout(60.0, connect=15.0)
             async with httpx.AsyncClient(timeout=timeout) as client:
-                # Retry once without an option the provider rejects (stream_options, or a
-                # max_tokens above the model's own limit).
-                for attempt in range(3):
+                # Retry once without stream_options if the provider rejects it.
+                for attempt in range(2):
 
                     async with client.stream("POST", url, headers=headers, json=payload) as response:
                         if response.status_code != 200:
                             err_body = await response.aread()
                             err_text = err_body.decode("utf-8", errors="replace")
-                            if attempt < 2 and response.status_code == 400:
-                                if "stream_options" in err_text and "stream_options" in payload:
-                                    payload.pop("stream_options")
-                                    continue
-                                if "max_tokens" in err_text and "max_tokens" in payload:
-                                    payload.pop("max_tokens")
-                                    continue
+                            if (
+                                attempt == 0
+                                and response.status_code == 400
+                                and "stream_options" in err_text
+                                and "stream_options" in payload
+                            ):
+                                payload.pop("stream_options")
+                                continue
                             yield LLMChunk(
                                 type=LLMChunkType.ERROR,
                                 error=f"Provider {self.model_id} returned status {response.status_code}: {err_text}"
@@ -158,6 +157,12 @@ class OpenAICompatibleProvider(BaseLLMProvider):
                             if choices[0].get("finish_reason") == "length":
                                 finish_reason = "length"
                             delta = choices[0].get("delta", {})
+
+                            # 0. Reasoning (NIM/vLLM send reasoning_content, others reasoning)
+                            reasoning_token = delta.get("reasoning_content") or delta.get("reasoning")
+                            if isinstance(reasoning_token, str) and reasoning_token:
+                                output_chars += len(reasoning_token)
+                                yield LLMChunk(type=LLMChunkType.REASONING, text=reasoning_token)
 
                             # 1. Text token
                             text_token = delta.get("content")

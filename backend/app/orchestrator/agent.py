@@ -1004,6 +1004,8 @@ class AgentOrchestrator:
                             loop_cut = find_loop("".join(text_accumulator))
                             if loop_cut is not None:
                                 break
+                    elif chunk.type == LLMChunkType.REASONING and chunk.text:
+                        yield f"data: {json.dumps({'type': 'reasoning', 'text': chunk.text})}\n\n"
                     elif chunk.type == LLMChunkType.TOOL_CALL and chunk.tool_call:
                         function_calls.append(chunk.tool_call)
                     elif chunk.type == LLMChunkType.USAGE and chunk.usage:

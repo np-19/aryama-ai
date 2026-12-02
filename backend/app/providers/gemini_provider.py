@@ -77,7 +77,6 @@ class GeminiProvider(BaseLLMProvider):
                     system_instruction=system_instruction,
                     tools=gemini_tools,
                     temperature=temperature,
-                    max_output_tokens=settings.MAX_OUTPUT_TOKENS,
                 )
             )
             last_usage = None
