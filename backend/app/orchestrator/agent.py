@@ -56,6 +56,8 @@ import app.tools.web_search
 import app.tools.code_executor
 import app.tools.file_search
 import app.tools.memory_tool
+import app.tools.tool_history
+from app.tools.tool_history import TOOL_HISTORY_NOTE, annotate_history
 
 
 def build_system_instruction(mode: str, time_context: str, space_block: str = "", memory_block: str = "") -> str:
@@ -799,6 +801,11 @@ class AgentOrchestrator:
 
         messages: List[LLMMessage] = []
         history = list(chat_history or [])
+        # Earlier replies get one line per tool call they ran; ids are counted over
+        # the whole chat so they stay put when old messages are summarized or dropped.
+        history, tool_index = annotate_history(history)
+        if tool_index:
+            system_instruction += TOOL_HISTORY_NOTE
         # Signed-in chats live in Postgres and can keep a compaction summary.
         can_compact = bool(self.user_id and self.session_id)
         context_summary = ""
@@ -939,6 +946,7 @@ class AgentOrchestrator:
                     and (not disable_memory_writes or d["name"] not in {"remember_fact", "forget_fact"})
                     and (not disable_memory_reads or d["name"] != "search_memories")
                     and (not disable_history_search or d["name"] != "search_past_conversations")
+                    and (tool_index or d["name"] != "get_tool_result")
                 ]
                 tool_declarations = [
                     LLMToolDeclaration(
@@ -1119,6 +1127,8 @@ class AgentOrchestrator:
                                 )
                                 await tool_db.commit()
                         else:
+                            if tool_name == "get_tool_result":
+                                kwargs["tool_index"] = tool_index
                             observation = await TimeoutSentinel.execute_with_timeout(
                                 tool_func,
                                 timeout_seconds=timeout_val,
