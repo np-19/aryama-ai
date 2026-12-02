@@ -4,6 +4,7 @@ import remarkGfm from 'remark-gfm';
 import { ArrowUpRight, BookOpen } from 'lucide-react';
 import { useUIStore } from '../../store/useUIStore';
 import { assetUrl } from '../../lib/api';
+import { Tag } from '../ui/Tag';
 
 // The syntax highlighter is the heaviest dependency in the transcript; keep it
 // out of the initial chat bundle and load it on the first fenced code block.
@@ -100,8 +101,8 @@ export const Markdown = ({ children, tools = [] }) => {
         const docName = params.get('doc') || 'Document';
         const pageNum = params.get('page');
         return (
-          <button
-            type="button"
+          <Tag
+            tone="raised"
             onClick={() => {
               const matched = findSourceChunk(tools, docName, pageNum);
               setActiveSource({
@@ -119,11 +120,11 @@ export const Markdown = ({ children, tools = [] }) => {
               });
             }}
             title={`Open ${docName} (Page ${pageNum}) in Inspector`}
-            className="mx-0.5 inline-flex items-center gap-1 border border-line-strong bg-raised px-1.5 py-0.5 align-baseline font-mono text-caption font-medium text-ink transition-colors hover:border-ink hover:bg-hover"
+            className="mx-0.5 align-baseline"
           >
             <BookOpen className="size-2.5 text-muted" />
             <span>{children}</span>
-          </button>
+          </Tag>
         );
       }
 

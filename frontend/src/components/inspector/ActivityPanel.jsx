@@ -7,6 +7,7 @@ import { useActiveSession } from '../../hooks/useActiveSession';
 import { useInspectorTimeline } from '../../hooks/useInspectorTimeline';
 import { formatDuration } from '../../lib/format';
 import { isUtilityTool, toolLabel, toolShort } from '../../lib/constants';
+import { Tag } from '../ui/Tag';
 import { CopyTextBlock, StatusBadge, StatusDot, TimelineRow, TurnTimeline } from './TurnTimeline';
 
 export const ActivityPanel = () => {
@@ -48,14 +49,10 @@ export const ActivityPanel = () => {
             <div className="flex flex-wrap items-center gap-2">
               <p className="label">{toolShort(activeTool.name)}</p>
               {activeTool.engine && (
-                <span className="border border-line bg-raised px-1 py-0.5 font-mono text-caption uppercase tracking-[0.1em] text-muted">
-                  {activeTool.engine}
-                </span>
+                <Tag>{activeTool.engine}</Tag>
               )}
               {isUtilityTool(activeTool.name) && (
-                <span className="border border-line px-1 py-0.5 font-mono text-caption uppercase tracking-[0.1em] text-note">
-                  Utility
-                </span>
+                <Tag tone="subtle">Utility</Tag>
               )}
             </div>
             <h3 className="mt-1 font-mono text-body font-semibold tracking-[-0.01em]">
@@ -115,14 +112,10 @@ export const ActivityPanel = () => {
           <StatusDot status={tool.status} />
           <span className="truncate font-mono text-small font-medium text-ink">{tool.name}</span>
           {tool.engine && (
-            <span className="shrink-0 border border-line px-1 font-mono text-caption uppercase leading-4 tracking-[0.08em] text-muted">
-              {tool.engine}
-            </span>
+            <Tag>{tool.engine}</Tag>
           )}
           {isUtilityTool(tool.name) && (
-            <span className="shrink-0 border border-line px-1 font-mono text-caption uppercase leading-4 tracking-[0.08em] text-note">
-              Utility
-            </span>
+            <Tag tone="subtle">Utility</Tag>
           )}
           <span className="ml-auto shrink-0 pl-1 font-mono text-caption text-note">
             {tool.duration_ms ? formatDuration(tool.duration_ms) : ''}

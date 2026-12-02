@@ -164,19 +164,21 @@ export const Register = () => {
           minLength={8}
           required
           action={
-            <button
-              type="button"
+            <Button
+              variant="ghost"
+              size="mini"
+              mono
+              className="-mr-1.5"
               onClick={() => setShowPassword((value) => !value)}
-              className="flex items-center gap-1 font-mono text-caption uppercase tracking-[0.1em] text-muted transition-colors hover:text-ink"
               aria-label={showPassword ? 'Hide password' : 'Show password'}
             >
               {showPassword ? (
-                <EyeOff className="size-3" />
+                <EyeOff />
               ) : (
-                <Eye className="size-3" />
+                <Eye />
               )}
               {showPassword ? 'Hide' : 'Show'}
-            </button>
+            </Button>
           }
         />
 

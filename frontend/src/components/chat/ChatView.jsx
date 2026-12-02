@@ -15,6 +15,7 @@ import { useChatStore } from '../../store/useChatStore';
 import { useUIStore } from '../../store/useUIStore';
 import { normalizeHistory, createId } from '../../lib/messages';
 import { normalizeTurnUsage } from '../../lib/inspector';
+import { IconButton } from '../ui/IconButton';
 
 export const ChatView = () => {
   const { spaceId: routeSpaceId } = useParams();
@@ -317,17 +318,15 @@ export const ChatView = () => {
             <Button variant="outline" size="sm" onClick={handleRetry}>
               Retry
             </Button>
-            <button
-              type="button"
+            <IconButton
               onClick={() => {
                 setTurnError(null);
                 failedTurnRef.current = null;
               }}
-              className="flex size-7 items-center justify-center text-muted hover:bg-hover hover:text-ink"
-              aria-label="Dismiss error"
+              label="Dismiss error"
             >
-              <X className="size-3.5" />
-            </button>
+              <X />
+            </IconButton>
           </ChatColumn>
         </div>
       )}

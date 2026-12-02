@@ -34,14 +34,14 @@ export const AuthLayout = ({
   footer
 }) => (
   <div className="flex h-[100dvh] flex-col overflow-y-auto bg-canvas text-ink">
-    <header className="flex h-12 shrink-0 items-center justify-between border-b border-line px-3 sm:px-5">
+    <header className="flex h-10 shrink-0 items-center justify-between border-b border-line px-3 sm:px-5">
       <Brand />
       <div className="flex items-center gap-3">
         <span className="hidden items-center gap-1.5 font-mono text-caption uppercase tracking-[0.14em] text-note sm:flex">
           <span className="size-1.5 bg-ink" />
           Agent workspace
         </span>
-        <ThemeSwitch className="w-[200px]" />
+        <ThemeSwitch />
       </div>
     </header>
 

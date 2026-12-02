@@ -1,0 +1,50 @@
+import { cn } from '../../lib/cn';
+import { Tag } from './Tag';
+
+// The one "pick one of a few" control: theme, palettes, memory views.
+// options: [{ value, label, icon?, badge?, ariaLabel? }]. Labels hide below sm when an
+// option has an icon (iconOnlyOnPhone). Sized to its content; pass a width only to fill.
+
+export const SegmentedControl = ({
+  options,
+  value,
+  onChange,
+  ariaLabel,
+  ariaLabelledBy,
+  iconOnlyOnPhone = true,
+  className
+}) => (
+  <div
+    role="group"
+    aria-label={ariaLabel}
+    aria-labelledby={ariaLabelledBy}
+    className={cn('inline-flex gap-0.5 rounded-bench border border-line bg-raised p-0.5', className)}
+  >
+    {options.map((option) => {
+      const Icon = option.icon;
+      const active = value === option.value;
+      return (
+        <button
+          key={option.value}
+          type="button"
+          aria-pressed={active}
+          aria-label={option.ariaLabel}
+          title={option.ariaLabel}
+          onClick={() => onChange(option.value)}
+          className={cn(
+            'flex h-7 flex-1 items-center justify-center gap-1.5 rounded-bench border px-2 font-mono text-caption uppercase tracking-[0.1em] transition-colors sm:px-2.5',
+            active
+              ? 'border-accent bg-accent text-accent-ink'
+              : 'border-transparent text-muted hover:bg-hover hover:text-ink'
+          )}
+        >
+          {Icon && <Icon className="size-3.5 shrink-0" />}
+          <span className={cn(Icon && iconOnlyOnPhone && 'hidden sm:inline')}>{option.label}</span>
+          {option.badge ? (
+            <Tag tone={active ? 'onAccent' : 'warning'}>{option.badge}</Tag>
+          ) : null}
+        </button>
+      );
+    })}
+  </div>
+);

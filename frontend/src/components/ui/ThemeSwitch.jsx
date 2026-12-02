@@ -1,49 +1,23 @@
 import { Monitor, Moon, Sun } from 'lucide-react';
-import { cn } from '../../lib/cn';
 import { useUIStore } from '../../store/useUIStore';
+import { SegmentedControl } from './SegmentedControl';
 
 const OPTIONS = [
-  { mode: 'light', label: 'Light theme', icon: Sun },
-  { mode: 'system', label: 'System theme', icon: Monitor },
-  { mode: 'dark', label: 'Dark theme', icon: Moon }
+  { value: 'light', label: 'Light', icon: Sun, ariaLabel: 'Light theme' },
+  { value: 'system', label: 'System', icon: Monitor, ariaLabel: 'System theme' },
+  { value: 'dark', label: 'Dark', icon: Moon, ariaLabel: 'Dark theme' }
 ];
 
 export const ThemeSwitch = ({ className }) => {
   const themeMode = useUIStore((state) => state.themeMode);
   const setThemeMode = useUIStore((state) => state.setThemeMode);
-
   return (
-    <div
-      className={cn(
-        'grid grid-cols-3 border border-line bg-raised p-0.5',
-        className
-      )}
-      role="group"
-      aria-label="Appearance"
-    >
-      {OPTIONS.map((option) => {
-        const Icon = option.icon;
-        const active = themeMode === option.mode;
-        return (
-          <button
-            key={option.mode}
-            type="button"
-            aria-label={option.label}
-            aria-pressed={active}
-            title={option.label}
-            onClick={() => setThemeMode(option.mode)}
-            className={cn(
-              'flex h-7 items-center justify-center gap-1.5 border border-transparent text-caption font-medium transition-colors',
-              active
-                ? 'border-accent bg-accent text-accent-ink'
-                : 'text-muted hover:bg-hover hover:text-ink'
-            )}
-          >
-            <Icon className="size-3.5" />
-            <span className="hidden sm:inline">{option.mode.toUpperCase()}</span>
-          </button>
-        );
-      })}
-    </div>
+    <SegmentedControl
+      options={OPTIONS}
+      value={themeMode}
+      onChange={setThemeMode}
+      ariaLabel="Appearance"
+      className={className}
+    />
   );
 };

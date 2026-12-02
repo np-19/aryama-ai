@@ -4,6 +4,7 @@ import { Modal } from '../ui/Modal';
 import { Button } from '../ui/Button';
 import { useUIStore } from '../../store/useUIStore';
 import { clearGuestSessionId } from '../../lib/api';
+import { IconButton } from '../ui/IconButton';
 
 export const UnsavedChatModal = () => {
   const navigate = useNavigate();
@@ -60,14 +61,12 @@ export const UnsavedChatModal = () => {
             {isHome ? 'Leave current chat?' : 'Start new chat?'}
           </h2>
         </div>
-        <button
-          type="button"
+        <IconButton
           onClick={() => setOpen(false)}
-          className="text-muted hover:text-ink transition-colors"
-          aria-label="Close"
+          label="Close"
         >
-          <X className="h-4 w-4" />
-        </button>
+          <X />
+        </IconButton>
       </div>
 
       <p className="mt-3 text-small leading-relaxed text-muted">

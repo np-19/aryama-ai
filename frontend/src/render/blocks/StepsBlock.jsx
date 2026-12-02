@@ -9,6 +9,7 @@ import {
   stepsTitle,
   visibleSteps
 } from '../toolBlocks';
+import { PlainButton } from '../../components/ui/ListRow';
 
 // App-built STEPS block (kind colour c5): one mono line per tool call, from the
 // message's tool events. Open while the turn is working; once done only the
@@ -21,8 +22,7 @@ const StepLine = ({ tool, onOpen }) => {
   const detail = stepDetail(tool);
   return (
     <li>
-      <button
-        type="button"
+      <PlainButton
         onClick={() => onOpen(tool)}
         title={`Open ${toolLabel(tool.name)} in the Inspector`}
         data-status={status}
@@ -49,7 +49,7 @@ const StepLine = ({ tool, onOpen }) => {
         >
           {status === 'failed' ? 'failed' : status === 'running' ? '' : formatStepDuration(tool.duration_ms)}
         </span>
-      </button>
+      </PlainButton>
     </li>
   );
 };

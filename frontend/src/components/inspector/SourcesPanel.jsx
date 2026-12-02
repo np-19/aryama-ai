@@ -4,29 +4,20 @@ import { Button } from '../ui/Button';
 import { useChatStore } from '../../store/useChatStore';
 import { useUIStore } from '../../store/useUIStore';
 import { useSessionDetail } from '../../hooks/useSessions';
-import { cn } from '../../lib/cn';
 import { formatBytes } from '../../lib/format';
 import { buildInspectorTimeline } from '../../lib/inspector';
+import { Tag } from '../ui/Tag';
 import { CopyTextBlock, TimelineRow, TurnTimeline } from './TurnTimeline';
 
-const KIND_STYLES = {
-  attachment: 'border-line-strong text-ink',
-  rag: 'border-line-strong bg-raised text-ink',
-  memory: 'border-line-strong bg-raised text-ink',
-  web: 'border-line text-muted',
-  article: 'border-line bg-raised text-muted'
+const KIND_TONE = {
+  attachment: 'strong',
+  rag: 'raised',
+  memory: 'raised',
+  web: 'default',
+  article: 'default'
 };
 
-const KindBadge = ({ badge, kind }) => (
-  <span
-    className={cn(
-      'inline-flex h-4 shrink-0 items-center border px-1 font-mono text-caption uppercase tracking-[0.12em]',
-      KIND_STYLES[kind] || KIND_STYLES.web
-    )}
-  >
-    {badge}
-  </span>
-);
+const KindBadge = ({ badge, kind }) => <Tag tone={KIND_TONE[kind] || 'default'}>{badge}</Tag>;
 
 export const SourcesPanel = () => {
   const { sessionId } = useParams();
@@ -60,14 +51,10 @@ export const SourcesPanel = () => {
             <div className="flex flex-wrap items-center gap-2">
               <KindBadge badge={activeSource.badge} kind={activeSource.kind} />
               {activeSource.engine && (
-                <span className="border border-line bg-raised px-1 py-0.5 font-mono text-caption uppercase tracking-[0.1em] text-muted">
-                  {activeSource.engine}
-                </span>
+                <Tag>{activeSource.engine}</Tag>
               )}
               {activeSource.page !== null && activeSource.page !== undefined && (
-                <span className="border border-line px-1 py-0.5 font-mono text-caption uppercase tracking-[0.1em] text-muted">
-                  Page {activeSource.page}
-                </span>
+                <Tag>Page {activeSource.page}</Tag>
               )}
             </div>
             <h3 className="mt-1.5 break-words font-mono text-body font-semibold leading-snug tracking-[-0.01em] text-ink">

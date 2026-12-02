@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { BlockFrame } from '../BlockFrame';
 import { collectSources, SOURCE_TOOLS, toolEventSource } from '../toolBlocks';
+import { Button } from '../../components/ui/Button';
 
 // App-built SOURCES block (kind colour c1), shown after the reply when
 // search_web / fetch_web_page ran. Pages that were read come first (READ), then
@@ -58,15 +59,17 @@ export const SourcesBlock = ({ tools = [] }) => {
         ))}
       </ol>
       {extra > 0 ? (
-        <button
-          type="button"
+        <Button
+          variant="ghost"
+          size="mini"
+          mono
           data-fold-control
           onClick={() => setShowAll((v) => !v)}
           aria-expanded={showAll}
-          className="mt-2 -ml-1.5 h-6 px-1.5 font-mono text-caption uppercase tracking-[0.08em] text-muted transition-colors hover:bg-hover hover:text-ink"
+          className="mt-2 -ml-1.5"
         >
           {showAll ? 'Show less' : `+ ${extra} more`}
-        </button>
+        </Button>
       ) : null}
     </BlockFrame>
   );

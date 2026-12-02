@@ -4,10 +4,10 @@ import { Button } from '../ui/Button';
 import { useChatStore } from '../../store/useChatStore';
 import { useUIStore } from '../../store/useUIStore';
 import { useSessionDetail } from '../../hooks/useSessions';
-import { cn } from '../../lib/cn';
 import { formatDuration } from '../../lib/format';
 import { buildInspectorTimeline } from '../../lib/inspector';
-import { CopyTextBlock, StatusBadge, TurnTimeline } from './TurnTimeline';
+import { Tag } from '../ui/Tag';
+import { CopyTextBlock, StatusBadge, StatusDot, TimelineRow, TurnTimeline } from './TurnTimeline';
 
 export const ArtifactsPanel = () => {
   const { sessionId } = useParams();
@@ -39,12 +39,8 @@ export const ArtifactsPanel = () => {
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="border border-line-strong bg-raised px-1.5 py-0.5 font-mono text-caption uppercase tracking-[0.12em] text-ink">
-                {activeArtifact.badge}
-              </span>
-              <span className="border border-line px-1 py-0.5 font-mono text-caption uppercase tracking-[0.1em] text-muted">
-                Turn {String(activeArtifact.turnNumber || 1).padStart(2, '0')}
-              </span>
+              <Tag tone="raised">{activeArtifact.badge}</Tag>
+              <Tag>Turn {String(activeArtifact.turnNumber || 1).padStart(2, '0')}</Tag>
             </div>
             <h3 className="mt-1.5 font-mono text-body font-semibold tracking-[-0.01em] text-ink">
               {activeArtifact.title}
@@ -161,80 +157,31 @@ export const ArtifactsPanel = () => {
       unitSingular="artifact"
       unitPlural="artifacts"
       emptyTurnMessage="No artifacts produced in this turn yet"
-      renderItem={(artifact, idx, { compact }) => (
-        <div
+      renderItem={(artifact, idx) => (
+        <TimelineRow
           key={artifact.id || `${artifact.kind}-${idx}`}
-          className={cn(
-            'group flex items-center justify-between gap-3 transition-colors hover:bg-hover',
-            compact ? 'px-3 py-2' : 'px-3 py-2.5'
-          )}
+          onClick={() => setActiveArtifact(artifact)}
+          title={`Inspect ${artifact.title}`}
         >
-          <div className={cn('flex min-w-0 flex-1 items-center', compact ? 'gap-2' : 'gap-2.5')}>
-            {artifact.kind === 'image' ? (
-              <button
-                type="button"
-                onClick={() => setActiveArtifact(artifact)}
-                className={cn(
-                  'shrink-0 overflow-hidden border border-line bg-raised',
-                  compact ? 'size-7' : 'size-8'
-                )}
-                title="Inspect figure"
-              >
-                <img
-                  src={artifact.url}
-                  alt={artifact.title}
-                  className="size-full object-cover"
-                />
-              </button>
-            ) : (
-              <StatusBadge status={artifact.status} />
-            )}
-
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span
-                  className={cn(
-                    'truncate font-mono font-medium text-ink',
-                    compact ? 'text-small' : 'text-small'
-                  )}
-                >
-                  {artifact.title}
-                </span>
-                <span
-                  className={cn(
-                    'border border-line bg-raised px-1 font-mono uppercase tracking-[0.08em] text-muted',
-                    compact ? 'text-caption' : 'text-caption'
-                  )}
-                >
-                  {artifact.badge}
-                </span>
-              </div>
-              <span
-                className={cn(
-                  'meta block truncate font-mono text-note',
-                  compact ? 'text-caption' : 'text-caption'
-                )}
-              >
-                {artifact.kind === 'code_output' && artifact.duration_ms
-                  ? formatDuration(artifact.duration_ms)
-                  : artifact.kind === 'code_output'
-                    ? 'Python sandbox'
-                    : 'Generated figure'}
-              </span>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => setActiveArtifact(artifact)}
-            className={cn(
-              'shrink-0 border border-line py-0.5 font-mono text-caption uppercase tracking-[0.08em] text-muted transition-colors hover:border-ink hover:text-ink',
-              compact ? 'px-1.5' : 'px-2'
-            )}
-          >
-            Inspect
-          </button>
-        </div>
+          {artifact.kind === 'image' ? (
+            <img
+              src={artifact.url}
+              alt=""
+              className="size-5 shrink-0 border border-line bg-raised object-cover"
+            />
+          ) : (
+            <StatusDot status={artifact.status} />
+          )}
+          <span className="truncate font-mono text-small font-medium text-ink">
+            {artifact.title}
+          </span>
+          <Tag>{artifact.badge}</Tag>
+          <span className="ml-auto shrink-0 pl-1 font-mono text-caption text-note">
+            {artifact.kind === 'code_output' && artifact.duration_ms
+              ? formatDuration(artifact.duration_ms)
+              : ''}
+          </span>
+        </TimelineRow>
       )}
     />
   );

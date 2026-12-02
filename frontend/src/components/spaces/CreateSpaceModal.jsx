@@ -5,6 +5,7 @@ import { Modal } from '../ui/Modal';
 import { Button } from '../ui/Button';
 import { FieldLabel, Input, Textarea } from '../ui/Field';
 import { useCreateSpace } from '../../hooks/useSpaces';
+import { IconButton } from '../ui/IconButton';
 
 export const CreateSpaceModal = ({ open, onClose, onCreated }) => {
   const [name, setName] = useState('');
@@ -55,14 +56,12 @@ export const CreateSpaceModal = ({ open, onClose, onCreated }) => {
             New Space
           </span>
         </div>
-        <button
-          type="button"
+        <IconButton
           onClick={onClose}
-          className="flex size-7 items-center justify-center text-muted hover:bg-hover hover:text-ink"
-          aria-label="Close"
+          label="Close"
         >
-          <X className="size-4" />
-        </button>
+          <X />
+        </IconButton>
       </header>
 
       <form onSubmit={handleSubmit} className="space-y-4 p-4">

@@ -25,32 +25,22 @@ import { useUIStore } from '../../store/useUIStore';
 import { useIsMobile } from '../../hooks/useIsMobile';
 import { CreateSpaceModal } from '../spaces/CreateSpaceModal';
 import { Kbd } from '../ui/Kbd';
-import { cn } from '../../lib/cn';
 import { formatRelative, groupSessions, initialsFor } from '../../lib/format';
 import { shortcut } from '../../lib/keys';
 import { deleteWithUndo, usePendingDeletes } from '../../lib/deleteWithUndo';
 import { MOTION_TRANSITION, useMotionSafe } from '../../lib/motion';
+import { IconButton } from '../ui/IconButton';
+import { ListRow, PlainButton } from '../ui/ListRow';
 
 const EMPTY_SESSIONS = [];
 const EMPTY_SPACES = [];
-
-// Row buttons: 28px on touch screens, 24px with a mouse.
-const ROW_ICON_BUTTON =
-  'flex size-7 shrink-0 items-center justify-center text-note transition-colors hover:bg-hover hover:text-ink md:size-6';
 
 /** One chat in the sidebar, used both at the top level and inside a Space. */
 const SessionRow = ({ session, active, renaming, renameDraft, onRenameDraft, onOpen, onStartRename, onCommitRename, onCancelRename, onDelete }) => {
   const title = session.title || 'Untitled chat';
   const time = formatRelative(session.updated_at || session.created_at);
   return (
-    <div
-      className={cn(
-        'group flex items-center gap-1 border-l-2 py-0.5 pl-2 pr-0.5 transition-colors',
-        active
-          ? 'border-accent bg-accent-tint text-ink'
-          : 'border-transparent text-muted hover:bg-hover hover:text-ink'
-      )}
-    >
+    <ListRow as="div" selected={active} density="compact">
       {renaming ? (
         <input
           type="text"
@@ -71,39 +61,32 @@ const SessionRow = ({ session, active, renaming, renameDraft, onRenameDraft, onO
         />
       ) : (
         <>
-          <button
-            type="button"
+          <PlainButton
             onClick={onOpen}
             onDoubleClick={onStartRename}
             title={time ? `${title} · ${time}` : title}
             aria-current={active ? 'page' : undefined}
-            className="min-w-0 flex-1 truncate py-1 text-left text-small leading-5"
+            className="flex-1 truncate text-small leading-5"
           >
             {title}
-          </button>
+          </PlainButton>
           <div className="flex shrink-0 items-center opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100">
-            <button
-              type="button"
-              onClick={onStartRename}
-              title="Rename chat"
-              aria-label={`Rename ${title}`}
-              className={ROW_ICON_BUTTON}
-            >
-              <Pencil className="size-3" />
-            </button>
-            <button
-              type="button"
-              onClick={onDelete}
+            <IconButton size="sm" label={`Rename ${title}`} title="Rename chat" onClick={onStartRename}>
+              <Pencil />
+            </IconButton>
+            <IconButton
+              size="sm"
+              variant="danger"
+              label={`Delete ${title}`}
               title="Delete chat"
-              aria-label={`Delete ${title}`}
-              className={cn(ROW_ICON_BUTTON, 'hover:text-danger')}
+              onClick={onDelete}
             >
-              <Trash2 className="size-3" />
-            </button>
+              <Trash2 />
+            </IconButton>
           </div>
         </>
       )}
-    </div>
+    </ListRow>
   );
 };
 
@@ -242,14 +225,13 @@ export const Sidebar = () => {
           >
             <div className="flex h-10 shrink-0 items-center justify-between border-b border-line px-3">
               <Brand />
-              <button
-                type="button"
-                className="flex size-7 items-center justify-center text-muted hover:bg-hover hover:text-ink md:hidden"
+              <IconButton
+        className="md:hidden"
                 onClick={() => setSidebarOpen(false)}
-                aria-label="Close sidebar"
+                label="Close sidebar"
               >
-                <X className="size-3.5" />
-              </button>
+                <X />
+              </IconButton>
             </div>
 
             <div className="shrink-0 space-y-1.5 border-b border-line p-2.5">
@@ -280,26 +262,21 @@ export const Sidebar = () => {
                 <div className="border-b border-line px-2 py-2.5">
                   <div className="flex items-center justify-between px-1.5 pb-1.5">
                     <span className="label">Spaces</span>
-                    <button
-                      type="button"
-                      onClick={() => setCreateSpaceOpen(true)}
-                      title="New Space"
-                      aria-label="New Space"
-                      className={ROW_ICON_BUTTON}
-                    >
-                      <FolderPlus className="size-3.5" />
-                    </button>
+                    <IconButton size="sm" label="New Space" onClick={() => setCreateSpaceOpen(true)}>
+                      <FolderPlus />
+                    </IconButton>
                   </div>
 
                   {spaces.length === 0 ? (
-                    <button
-                      type="button"
+                    <Button
+                      variant="outline"
+                      size="sm"
                       onClick={() => setCreateSpaceOpen(true)}
-                      className="flex w-full items-center gap-2 border border-dashed border-line px-2.5 py-1.5 text-left text-small text-muted transition-colors hover:border-line-strong hover:text-ink"
+                      className="w-full"
                     >
-                      <Plus className="size-3" />
+                      <Plus />
                       Create a Space
-                    </button>
+                    </Button>
                   ) : (
                     <div className="space-y-px">
                       {spaces.map((sp) => {
@@ -313,62 +290,50 @@ export const Sidebar = () => {
                         const isActiveSpace = activeSpaceParam === sp.id;
                         return (
                           <div key={sp.id}>
-                            <div
-                              className={cn(
-                                'group flex items-center gap-0.5 border-l-2 pr-0.5 transition-colors',
-                                isActiveSpace
-                                  ? 'border-accent bg-accent-tint text-ink'
-                                  : 'border-transparent text-muted hover:bg-hover hover:text-ink'
-                              )}
+                            <ListRow
+                              as="div"
+                              selected={isActiveSpace}
+                              density="compact"
+                              className="pl-0.5"
                             >
-                              <button
-                                type="button"
+                              <IconButton
+                                size="sm"
+                                label={`${isExpanded ? 'Collapse' : 'Expand'} ${sp.name}`}
+                                title={isExpanded ? 'Hide chats' : 'Show chats'}
+                                aria-expanded={isExpanded}
                                 onClick={() =>
                                   setExpandedSpaces((prev) => ({ ...prev, [sp.id]: !isExpanded }))
                                 }
-                                aria-expanded={isExpanded}
-                                aria-label={`${isExpanded ? 'Collapse' : 'Expand'} ${sp.name}`}
-                                title={isExpanded ? 'Hide chats' : 'Show chats'}
-                                className={ROW_ICON_BUTTON}
                               >
-                                {isExpanded ? (
-                                  <ChevronDown className="size-3" />
-                                ) : (
-                                  <ChevronRight className="size-3" />
-                                )}
-                              </button>
-                              <button
-                                type="button"
+                                {isExpanded ? <ChevronDown /> : <ChevronRight />}
+                              </IconButton>
+                              <PlainButton
                                 onClick={() => {
                                   setExpandedSpaces((prev) => ({ ...prev, [sp.id]: true }));
                                   navigate(`/s/${sp.id}`);
                                   closeOnMobile();
                                 }}
                                 aria-current={isActiveSpace ? 'page' : undefined}
-                                className="flex min-w-0 flex-1 items-center gap-1.5 py-1 text-left"
+                                className="flex flex-1 items-center gap-1.5"
                                 title={`Open ${sp.name}`}
                               >
                                 <FolderOpen className="size-3.5 shrink-0 text-muted" />
                                 <span className="truncate text-small font-medium">{sp.name}</span>
-                              </button>
-                              <button
-                                type="button"
+                              </PlainButton>
+                              <IconButton
+                                size="sm"
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   navigate(`/s/${sp.id}/chat`);
                                   requestComposerFocus();
                                   closeOnMobile();
                                 }}
-                                title={`New chat in ${sp.name}`}
-                                aria-label={`New chat in ${sp.name}`}
-                                className={cn(
-                                  ROW_ICON_BUTTON,
-                                  'opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100'
-                                )}
+                                label={`New chat in ${sp.name}`}
+                                className="opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100"
                               >
-                                <Plus className="size-3.5" />
-                              </button>
-                            </div>
+                                <Plus />
+                              </IconButton>
+                            </ListRow>
 
                             {isExpanded && spaceSessions.length > 0 && (
                               <div className="ml-4 space-y-px border-l border-line pl-1 pt-px">
@@ -434,13 +399,12 @@ export const Sidebar = () => {
             <div className="shrink-0 border-t border-line p-3">
               {authenticated ? (
                 <div className="flex items-center gap-2 border border-line bg-raised p-2">
-                  <button
-                    type="button"
+                  <PlainButton
                     onClick={() => {
                       openSettings('account');
                       closeOnMobile();
                     }}
-                    className="flex min-w-0 flex-1 items-center gap-2 text-left transition-opacity hover:opacity-80"
+                    className="flex flex-1 items-center gap-2 transition-opacity hover:opacity-80"
                     title="Account settings"
                   >
                     <span className="flex size-7 shrink-0 items-center justify-center border border-line-strong bg-panel font-mono text-small font-medium">
@@ -454,19 +418,17 @@ export const Sidebar = () => {
                         <p className="meta uppercase tracking-[0.14em] text-note">{user.plan}</p>
                       ) : null}
                     </div>
-                  </button>
-                  <button
-                    type="button"
+                  </PlainButton>
+                  <IconButton
                     onClick={() => {
                       openSettings('general');
                       closeOnMobile();
                     }}
                     title={`Settings (${shortcut('mod', ',')})`}
-                    aria-label="Settings"
-                    className="flex size-7 shrink-0 items-center justify-center text-muted transition-colors hover:bg-hover hover:text-ink"
+                    label="Settings"
                   >
-                    <SettingsIcon className="size-3.5" />
-                  </button>
+                    <SettingsIcon />
+                  </IconButton>
                 </div>
               ) : (
                 <div className="border border-line bg-raised p-2.5">

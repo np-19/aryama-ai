@@ -34,6 +34,8 @@ import { DOC_ACCEPT } from '../../lib/constants';
 import { formatBytes, formatRelative } from '../../lib/format';
 import { cn } from '../../lib/cn';
 import { deleteWithUndo, usePendingDeletes } from '../../lib/deleteWithUndo';
+import { PlainButton } from '../ui/ListRow';
+import { IconButton } from '../ui/IconButton';
 
 export const SpaceView = () => {
   const { spaceId } = useParams();
@@ -363,17 +365,15 @@ export const SpaceView = () => {
                       <Pencil className="size-3" />
                       Edit
                     </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon"
+                    <IconButton
+                      size="lg"
+                      variant="danger"
+                      label="Delete Space"
                       onClick={() => setConfirmDelete({ type: 'space' })}
                       disabled={deleteSpace.isPending}
-                      title="Delete Space"
-                      aria-label="Delete Space"
-                      className="text-muted hover:text-danger"
                     >
-                      <Trash2 className="size-3.5" />
-                    </Button>
+                      <Trash2 />
+                    </IconButton>
                   </div>
                 </div>
 
@@ -473,14 +473,15 @@ export const SpaceView = () => {
                             {item.status === 'indexing' && 'Processing…'}
                             {item.status === 'done' && 'Added'}
                             {item.status === 'error' && (
-                              <button
-                                type="button"
+                              <Button
+                                variant="danger"
+                                size="mini"
+                                mono
                                 onClick={() => setUploadQueue((prev) => prev.filter((u) => u.id !== item.id))}
-                                className="text-danger hover:underline"
                                 title={item.error || 'Dismiss'}
                               >
                                 Failed · Dismiss
-                              </button>
+                              </Button>
                             )}
                           </span>
                         </div>
@@ -532,16 +533,14 @@ export const SpaceView = () => {
                           </p>
                         </div>
                       </div>
-                      <button
-                        type="button"
+                      <IconButton size="sm" variant="danger"
                         onClick={() => setConfirmDelete({ type: 'file', doc })}
                         disabled={deleteFile.isPending}
-                        className="shrink-0 p-1 text-note hover:text-danger"
                         title="Remove file"
-                        aria-label={`Remove ${doc.filename}`}
+                        label={`Remove ${doc.filename}`}
                       >
-                        <Trash2 className="size-3.5" />
-                      </button>
+                        <Trash2 />
+                      </IconButton>
                     </div>
                   ))}
                 </div>
@@ -569,10 +568,9 @@ export const SpaceView = () => {
                       key={s.id}
                       className="group flex w-full items-center justify-between gap-2 bg-raised/40 px-3 py-2.5 transition-colors hover:bg-hover"
                     >
-                      <button
-                        type="button"
+                      <PlainButton
                         onClick={() => navigate(`/c/${s.id}`)}
-                        className="flex min-w-0 flex-1 items-center justify-between gap-3 text-left"
+                        className="flex flex-1 items-center justify-between gap-3"
                       >
                         <span className="truncate text-small font-medium text-ink">
                           {s.title || 'Untitled chat'}
@@ -580,9 +578,8 @@ export const SpaceView = () => {
                         <span className="meta shrink-0 text-note">
                           {formatRelative(s.updated_at || s.created_at)}
                         </span>
-                      </button>
-                      <button
-                        type="button"
+                      </PlainButton>
+                      <IconButton size="sm" variant="danger"
                         onClick={(e) => {
                           e.stopPropagation();
                           deleteWithUndo({
@@ -593,11 +590,11 @@ export const SpaceView = () => {
                           });
                         }}
                         title="Delete chat"
-                        aria-label={`Delete ${s.title || 'chat'}`}
-                        className="shrink-0 p-1 text-note opacity-100 transition-opacity hover:text-danger md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100"
+                        label={`Delete ${s.title || 'chat'}`}
+        className="opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100"
                       >
-                        <Trash2 className="size-3.5" />
-                      </button>
+                        <Trash2 />
+                      </IconButton>
                     </div>
                   ))}
                 </div>

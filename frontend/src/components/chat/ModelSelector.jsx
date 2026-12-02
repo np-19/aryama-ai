@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion as Motion } from 'framer-motion';
-import { ChevronDown, Check, Eye, Wrench } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronDown, Eye, Wrench } from 'lucide-react';
 import { useModels } from '../../hooks/useModels';
 import { useChatStore } from '../../store/useChatStore';
 import { cn } from '../../lib/cn';
-import { MOTION_TRANSITION, fadeScale, useMotionSafe } from '../../lib/motion';
+import { useDismiss } from '../../hooks/useDismiss';
+import { Button } from '../ui/Button';
+import { MenuItem, MenuLabel, MenuPopover } from '../ui/Menu';
 import { formatTokens } from '../../lib/format';
 
 const OPTION_ID = (modelId) => `model-option-${modelId}`;
@@ -15,7 +16,6 @@ export const ModelSelector = () => {
   const [activeIndex, setActiveIndex] = useState(-1);
   const containerRef = useRef(null);
   const listRef = useRef(null);
-  const reducedMotion = useMotionSafe();
 
   const { data: rawModels, isLoading, isError, refetch } = useModels();
   // Grouped by provider (in the order providers first appear); keyboard order follows the groups.
@@ -54,10 +54,11 @@ export const ModelSelector = () => {
 
   const modelCount = models?.length || 0;
 
-  const close = () => {
+  const close = useCallback(() => {
     setIsOpen(false);
     setActiveIndex(-1);
-  };
+  }, []);
+  useDismiss(containerRef, isOpen, close);
 
   const open = () => {
     if (isStreaming) return;
@@ -71,19 +72,6 @@ export const ModelSelector = () => {
     setSelectedModel(model.id);
     close();
   };
-
-  // Outside click.
-  useEffect(() => {
-    if (!isOpen) return undefined;
-    const handleOutsideClick = (event) => {
-      if (containerRef.current && !containerRef.current.contains(event.target)) {
-        setIsOpen(false);
-        setActiveIndex(-1);
-      }
-    };
-    document.addEventListener('mousedown', handleOutsideClick);
-    return () => document.removeEventListener('mousedown', handleOutsideClick);
-  }, [isOpen]);
 
   // Keep the active option visible while arrowing through the list.
   useEffect(() => {
@@ -135,20 +123,16 @@ export const ModelSelector = () => {
     }
   };
 
-  const dropdownMotion = fadeScale(reducedMotion, { y: 4, scale: 0.99 });
-
   return (
     <div className="relative inline-block text-left" ref={containerRef}>
-      <button
-        type="button"
+      <Button
+        variant="ghost"
+        size="sm"
+        mono
         disabled={isStreaming}
         onClick={() => (isOpen ? close() : open())}
         onKeyDown={handleTriggerKeyDown}
-        className={cn(
-          'inline-flex h-8 items-center gap-1.5 px-1.5 font-mono text-caption tracking-wider transition-colors sm:px-2',
-          isOpen ? 'bg-hover text-ink' : 'text-muted hover:bg-hover hover:text-ink',
-          isStreaming && 'cursor-not-allowed opacity-60'
-        )}
+        className="max-sm:px-1.5"
         title={isStreaming ? "Can't switch models while a reply is generating" : 'Choose model'}
         aria-haspopup="listbox"
         aria-expanded={isOpen}
@@ -168,36 +152,16 @@ export const ModelSelector = () => {
         <span className="max-w-[200px] truncate font-semibold uppercase sm:max-w-[180px]">
           {displayName}
         </span>
-        <ChevronDown
-          className={cn(
-            'size-3 text-note transition-transform duration-150',
-            !isOpen && 'rotate-180',
-            isOpen && 'text-ink'
-          )}
-        />
-      </button>
+        <ChevronDown className={cn('transition-transform duration-150', !isOpen && 'rotate-180')} />
+      </Button>
 
-      <AnimatePresence>
-        {isOpen && (
-          <Motion.div
-            key="model-dropdown"
-            variants={dropdownMotion}
-            initial="initial"
-            animate="animate"
-            exit="exit"
-            transition={MOTION_TRANSITION}
-            className="absolute bottom-full right-0 z-50 mb-1.5 w-[22rem] max-w-[calc(100vw-1.25rem)] border border-line bg-canvas p-1"
-          >
+      <MenuPopover open={isOpen} placement="up" className="w-[22rem]">
             {isError ? (
               <div className="space-y-2 p-3 text-center">
                 <p className="text-small text-muted">Unable to reach model service.</p>
-                <button
-                  type="button"
-                  onClick={() => refetch()}
-                  className="border border-line px-2 py-1 font-mono text-caption uppercase text-ink hover:bg-hover"
-                >
+                <Button variant="outline" size="xs" mono onClick={() => refetch()}>
                   Retry connection
-                </button>
+                </Button>
               </div>
             ) : (
               <div
@@ -209,18 +173,14 @@ export const ModelSelector = () => {
               >
                 {groups.map(([provider, items]) => (
                   <div key={provider} role="group" aria-label={provider}>
-                    <p
-                      aria-hidden="true"
-                      className="px-2 pb-0.5 pt-2 font-mono text-caption uppercase tracking-widest text-note first:pt-1"
-                    >
-                      {provider}
-                    </p>
+                    <MenuLabel>{provider}</MenuLabel>
                     {items.map((model) => {
                       const index = models.indexOf(model);
                       const isSelected = model.id === (activeModel?.id || selectedModelId);
                       const isActive = index === activeIndex;
                       return (
-                        <div
+                        <MenuItem
+                          as="div"
                           key={model.id}
                           id={OPTION_ID(model.id)}
                           data-index={index}
@@ -230,56 +190,42 @@ export const ModelSelector = () => {
                           title={model.description || undefined}
                           onMouseMove={() => setActiveIndex(index)}
                           onClick={() => select(model)}
-                          className={cn(
-                            'flex min-h-8 cursor-pointer items-center gap-2 border-l-2 py-1 pl-2 pr-1.5 transition-colors',
-                            isSelected
-                              ? 'border-accent bg-accent-tint text-ink'
-                              : 'border-transparent text-muted hover:text-ink',
-                            isActive && !isSelected && 'bg-hover',
-                            isActive && 'outline outline-1 outline-offset-[-1px] outline-line-strong'
-                          )}
-                        >
-                          <span className="min-w-0 flex-1 truncate text-small font-medium text-ink">
-                            {model.name}
-                          </span>
-                          {/* Fixed slots keep the icons in columns when a model lacks one. */}
-                          <span className="flex shrink-0 items-center gap-1.5 font-mono text-caption text-note">
-                            <span className="flex size-3.5 items-center justify-center">
-                              {model.supports_vision && (
-                                <Eye className="size-3.5" aria-label="Vision" role="img">
-                                  <title>Can read images</title>
-                                </Eye>
-                              )}
+                          selected={isSelected}
+                          active={isActive}
+                          label={model.name}
+                          aside={
+                            // Fixed slots keep the icons in columns when a model lacks one.
+                            <span className="flex shrink-0 items-center gap-1.5 font-mono text-caption text-note">
+                              <span className="flex size-3.5 items-center justify-center">
+                                {model.supports_vision && (
+                                  <Eye className="size-3.5" aria-label="Vision" role="img">
+                                    <title>Can read images</title>
+                                  </Eye>
+                                )}
+                              </span>
+                              <span className="flex size-3.5 items-center justify-center">
+                                {model.supports_tools && (
+                                  <Wrench className="size-3" aria-label="Tools" role="img">
+                                    <title>Can use tools</title>
+                                  </Wrench>
+                                )}
+                              </span>
+                              <span
+                                className="min-w-[3.25rem] text-right"
+                                title={`${model.context_window.toLocaleString()}-token context window`}
+                              >
+                                {formatTokens(model.context_window)}
+                              </span>
                             </span>
-                            <span className="flex size-3.5 items-center justify-center">
-                              {model.supports_tools && (
-                                <Wrench className="size-3" aria-label="Tools" role="img">
-                                  <title>Can use tools</title>
-                                </Wrench>
-                              )}
-                            </span>
-                            <span
-                              className="min-w-[3.25rem] text-right"
-                              title={`${model.context_window.toLocaleString()}-token context window`}
-                            >
-                              {formatTokens(model.context_window)}
-                            </span>
-                          </span>
-                          {isSelected ? (
-                            <Check className="size-3.5 shrink-0 text-accent" />
-                          ) : (
-                            <span className="size-3.5 shrink-0" />
-                          )}
-                        </div>
+                          }
+                        />
                       );
                     })}
                   </div>
                 ))}
               </div>
             )}
-          </Motion.div>
-        )}
-      </AnimatePresence>
+      </MenuPopover>
     </div>
   );
 };

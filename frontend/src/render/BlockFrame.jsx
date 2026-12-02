@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { X } from 'lucide-react';
 import { Modal } from '../components/ui/Modal';
 import { cn } from '../lib/cn';
+import { IconButton } from '../components/ui/IconButton';
+import { Button } from '../components/ui/Button';
 
 // Ledger chrome around every rich block: kind label + title + status, actions,
 // the content. The raw text only shows when a block fails to render. The kind colour (--k) comes from
@@ -35,14 +37,15 @@ const canHover = () =>
     : !window.matchMedia('(hover: none)').matches;
 
 export const ActionButton = ({ label, onClick, pressed }) => (
-  <button
-    type="button"
+  <Button
+    variant="ghost"
+    size="mini"
+    mono
     onClick={onClick}
     aria-pressed={pressed === undefined ? undefined : Boolean(pressed)}
-    className="h-6 px-1.5 font-mono text-caption uppercase tracking-[0.08em] text-muted transition-colors hover:bg-hover hover:text-ink aria-pressed:bg-active aria-pressed:text-ink"
   >
     {label}
-  </button>
+  </Button>
 );
 
 export const SourcePanel = ({ source, origin = 'model', note }) => (
@@ -141,14 +144,13 @@ const FrameBody = ({
                   />
                 ))}
                 {expanded && onClose ? (
-                  <button
-                    type="button"
+                  <IconButton size="sm"
                     onClick={onClose}
-                    aria-label="Close"
-                    className="ml-1 flex size-6 items-center justify-center text-muted transition-colors hover:bg-hover hover:text-ink"
+                    label="Close"
+        className="ml-1"
                   >
-                    <X className="size-3.5" />
-                  </button>
+                    <X />
+                  </IconButton>
                 ) : null}
               </div>
             ) : null}

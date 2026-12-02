@@ -24,9 +24,10 @@ import { useChatStore } from '../../store/useChatStore';
 import { useSessions, useSearchSessions } from '../../hooks/useSessions';
 import { useModels } from '../../hooks/useModels';
 import { formatRelative, getSessionGroup } from '../../lib/format';
-import { cn } from '../../lib/cn';
 import { shortcut } from '../../lib/keys';
 import { usePendingDeletes } from '../../lib/deleteWithUndo';
+import { Tag } from '../ui/Tag';
+import { ListRow } from '../ui/ListRow';
 
 export const CommandPalette = () => {
   const navigate = useNavigate();
@@ -445,79 +446,40 @@ export const CommandPalette = () => {
                 const isActive = index === activeIndex;
                 const Icon = item.icon;
                 return (
-                  <button
+                  <ListRow
                     key={item.id}
                     id={`command-item-${index}`}
                     data-index={index}
-                    type="button"
                     role="option"
                     aria-selected={isActive}
+                    selected={isActive}
                     onMouseMove={() => setActiveIndex(index)}
                     onClick={() => choose(items[index])}
-                    className={cn(
-                      'flex w-full items-center gap-2.5 border-b border-line px-3 py-2.5 text-left transition-colors last:border-b-0',
-                      isActive
-                        ? 'bg-accent text-accent-ink'
-                        : 'text-ink hover:bg-hover'
-                    )}
+                    className="gap-2.5 border-b border-b-line last:border-b-0"
                   >
-                    <span
-                      className={cn(
-                        'flex size-6 shrink-0 items-center justify-center border',
-                        isActive
-                          ? 'border-accent-ink/40'
-                          : 'border-line bg-raised'
-                      )}
-                    >
+                    <span className="flex size-6 shrink-0 items-center justify-center border border-line bg-raised text-muted">
                       <Icon className="size-3.5" />
                     </span>
                     <span className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-2">
+                      <span className="flex items-center justify-between gap-2">
                         <span className="flex min-w-0 items-center gap-1.5">
-                          <span className="block truncate text-small font-medium">
+                          <span className="block truncate text-small font-medium text-ink">
                             {item.label}
                           </span>
-                          {item.badge && (
-                            <span
-                              className={cn(
-                                'shrink-0 rounded-bench px-1.5 py-0.2 text-caption font-mono uppercase tracking-wider border',
-                                isActive
-                                  ? 'border-accent-ink/50 text-accent-ink font-semibold'
-                                  : 'border-line bg-raised text-note'
-                              )}
-                            >
-                              {item.badge}
-                            </span>
-                          )}
+                          {item.badge && <Tag tone="subtle">{item.badge}</Tag>}
                         </span>
                         {item.time && (
-                          <span
-                            className={cn(
-                              'shrink-0 text-caption font-mono',
-                              isActive ? 'text-accent-ink' : 'text-note'
-                            )}
-                          >
-                            {item.time}
-                          </span>
+                          <span className="shrink-0 font-mono text-caption text-note">{item.time}</span>
                         )}
-                      </div>
+                      </span>
                       {item.detail && (
-                        <span
-                          className={cn(
-                            'mt-0.5 block truncate text-small',
-                            isActive ? 'text-accent-ink' : 'text-muted'
-                          )}
-                        >
+                        <span className="mt-0.5 block truncate text-small text-muted">
                           {item.detail}
                         </span>
                       )}
                     </span>
-                    {item.hint && (
-                      <Kbd tone={isActive ? 'accent' : 'default'} className="shrink-0">
-                        {item.hint}
-                      </Kbd>
-                    )}
-                  </button>
+                    {item.hint && <Kbd className="shrink-0">{item.hint}</Kbd>}
+                  </ListRow>
                 );
               })}
             </div>

@@ -12,6 +12,7 @@ import sql from 'react-syntax-highlighter/dist/esm/languages/prism/sql';
 import css from 'react-syntax-highlighter/dist/esm/languages/prism/css';
 import markdown from 'react-syntax-highlighter/dist/esm/languages/prism/markdown';
 import { toast } from 'sonner';
+import { Button } from '../ui/Button';
 
 SyntaxHighlighter.registerLanguage('python', python);
 SyntaxHighlighter.registerLanguage('py', python);
@@ -93,14 +94,10 @@ export const CodeBlock = ({ language, children }) => {
         <span className="font-mono text-caption uppercase tracking-[0.14em] text-code-muted">
           {language || 'text'}
         </span>
-        <button
-          type="button"
-          onClick={copyCode}
-          className="flex items-center gap-1.5 font-mono text-caption uppercase tracking-[0.1em] text-code-muted transition-colors hover:text-code-ink"
-        >
-          {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
+        <Button variant="code" size="mini" mono onClick={copyCode} className="-mr-1.5">
+          {copied ? <Check /> : <Copy />}
           {copied ? 'Copied' : 'Copy'}
-        </button>
+        </Button>
       </div>
       <div className="overflow-x-auto">
         <SyntaxHighlighter

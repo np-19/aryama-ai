@@ -9,6 +9,8 @@ import { useModels } from '../../hooks/useModels';
 import { useActiveSession } from '../../hooks/useActiveSession';
 import { useSaveTemporaryChat } from '../../hooks/useSessions';
 import { ChatColumn } from '../layout/ChatColumn';
+import { Button } from '../ui/Button';
+import { IconButton } from '../ui/IconButton';
 import { ModelSelector } from './ModelSelector';
 import { ContextUsage } from './ContextUsage';
 import { useContextUsage } from '../../hooks/useContextUsage';
@@ -299,15 +301,14 @@ export const ChatComposer = ({
                       {formatBytes(att.size)}
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => removeAttachment(att.id)}
-                    className="flex size-6 shrink-0 items-center justify-center text-muted hover:bg-hover hover:text-ink"
-                    aria-label={`Remove ${att.name}`}
+                  <IconButton
+                    size="sm"
+                    label={`Remove ${att.name}`}
                     title="Remove attachment"
+                    onClick={() => removeAttachment(att.id)}
                   >
-                    <X className="size-3" />
-                  </button>
+                    <X />
+                  </IconButton>
                 </div>
               ))}
             </div>
@@ -332,16 +333,15 @@ export const ChatComposer = ({
             }}
           />
 
-          <button
-            type="button"
+          <IconButton
+            size="lg"
+            label="Attach files"
+            title={`Attach up to ${MAX_UPLOAD_FILES} images or documents`}
             onClick={() => fileInputRef.current?.click()}
             disabled={isStreaming}
-            className="flex size-8 shrink-0 items-center justify-center text-muted transition-colors hover:bg-hover hover:text-ink disabled:opacity-40"
-            title={`Attach up to ${MAX_UPLOAD_FILES} images or documents`}
-            aria-label="Attach files"
           >
-            <Paperclip className="size-4" />
-          </button>
+            <Paperclip />
+          </IconButton>
 
           <textarea
             ref={textareaRef}
@@ -374,30 +374,19 @@ export const ChatComposer = ({
           </div>
 
           {isStreaming ? (
-            <button
-              type="button"
-              onClick={abortStream}
-              className="flex size-8 shrink-0 items-center justify-center border border-accent bg-accent text-accent-ink transition-opacity hover:opacity-90"
-              aria-label="Stop generation"
-              title="Stop generation"
-            >
-              <Square className="size-3 fill-current" />
-            </button>
+            <IconButton size="lg" variant="primary" label="Stop generation" onClick={abortStream}>
+              <Square className="fill-current" />
+            </IconButton>
           ) : (
-            <button
+            <IconButton
               type="submit"
+              size="lg"
+              variant={canSend ? 'primary' : 'outline'}
+              label="Send message"
               disabled={!canSend}
-              className={cn(
-                'flex size-8 shrink-0 items-center justify-center border transition-colors',
-                canSend
-                  ? 'border-accent bg-accent text-accent-ink hover:opacity-90'
-                  : 'border-line bg-transparent text-note'
-              )}
-              aria-label="Send message"
-              title="Send message"
             >
-              <ArrowUp className="size-4 stroke-[2.5]" />
-            </button>
+              <ArrowUp className="stroke-[2.5]" />
+            </IconButton>
           )}
         </div>
       </ChatColumn>
@@ -409,14 +398,15 @@ export const ChatComposer = ({
               <span className="flex items-center gap-2 text-accent">
                 Temporary chat · not in your history
                 {sessionId && (
-                  <button
-                    type="button"
+                  <Button
+                    variant="link"
+                    size="inline"
+                    mono
                     onClick={saveChat}
                     disabled={isStreaming || saveTemporaryChat.isPending}
-                    className="uppercase text-ink underline decoration-line-strong underline-offset-2 transition-colors hover:decoration-ink disabled:opacity-40"
                   >
                     {saveTemporaryChat.isPending ? 'Saving…' : 'Save chat'}
-                  </button>
+                  </Button>
                 )}
               </span>
             )}

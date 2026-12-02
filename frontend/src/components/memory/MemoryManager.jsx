@@ -27,7 +27,9 @@ import {
 } from '../../hooks/useMemories';
 import { MEMORY_CATEGORIES } from '../../lib/constants';
 import { formatRelative } from '../../lib/format';
-import { cn } from '../../lib/cn';
+import { IconButton } from '../ui/IconButton';
+import { SegmentedControl } from '../ui/SegmentedControl';
+import { Tag } from '../ui/Tag';
 
 /**
  * Reusable memory management panel parameterized by scope.
@@ -138,44 +140,20 @@ export const MemoryManager = ({ active = true, spaceId = null, spaceName = null 
   return (
     <div className="space-y-4">
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-center gap-1 border border-line bg-raised p-0.5">
-          {[
-            { id: 'facts', label: 'Facts' },
+        <SegmentedControl
+          ariaLabel="Memory view"
+          value={subTab}
+          onChange={setSubTab}
+          className="self-start"
+          options={[
+            { value: 'facts', label: 'Facts' },
             {
-              id: 'conflicts',
+              value: 'conflicts',
               label: 'Conflicts',
               badge: conflicts.length > 0 ? conflicts.length : null
             }
-          ].map((tab) => {
-            const activeSub = subTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                aria-pressed={activeSub}
-                onClick={() => setSubTab(tab.id)}
-                className={cn(
-                  'flex h-7 items-center gap-1.5 border px-2.5 font-mono text-caption uppercase tracking-[0.12em] transition-colors',
-                  activeSub
-                    ? 'border-accent bg-accent text-accent-ink'
-                    : 'border-transparent text-muted hover:bg-hover hover:text-ink'
-                )}
-              >
-                <span>{tab.label}</span>
-                {tab.badge && (
-                  <span
-                    className={cn(
-                      'flex h-4 min-w-4 items-center justify-center border px-0.5 font-mono text-caption leading-none',
-                      activeSub ? 'border-accent-ink/60 text-accent-ink' : 'border-warning text-warning'
-                    )}
-                  >
-                    {tab.badge}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
+          ]}
+        />
 
         <Button
           variant="primary"
@@ -239,10 +217,11 @@ export const MemoryManager = ({ active = true, spaceId = null, spaceName = null 
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-            <button
-              type="button"
+            <Button
+              variant="ghost"
+              size="xs"
               onClick={() => setFormLocked((v) => !v)}
-              className="flex cursor-pointer items-center gap-1.5 text-small text-muted hover:text-ink"
+              className="-ml-2.5"
             >
               {formLocked ? (
                 <>
@@ -255,7 +234,7 @@ export const MemoryManager = ({ active = true, spaceId = null, spaceName = null 
                   <span>Unlocked: Aryama can refine it from later chats</span>
                 </>
               )}
-            </button>
+            </Button>
             <Button
               type="submit"
               variant="primary"
@@ -354,13 +333,9 @@ export const MemoryManager = ({ active = true, spaceId = null, spaceName = null 
               className="w-full bg-transparent text-small text-ink outline-none placeholder:text-note"
             />
             {search && (
-              <button
-                type="button"
-                onClick={() => setSearch('')}
-                className="text-small text-muted hover:text-ink"
-              >
+              <Button variant="ghost" size="mini" mono onClick={() => setSearch('')}>
                 Clear
-              </button>
+              </Button>
             )}
           </div>
 
@@ -400,9 +375,7 @@ export const MemoryManager = ({ active = true, spaceId = null, spaceName = null 
                   >
                     <div className="min-w-0 flex-1 space-y-1">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="border border-line bg-raised px-1.5 py-0.5 font-mono text-caption uppercase tracking-wider text-muted">
-                          {m.category || 'general'}
-                        </span>
+                        <Tag>{m.category || 'general'}</Tag>
 
                         {m.is_locked ? (
                           <span className="inline-flex items-center gap-0.5 text-warning" title="Locked memory">
@@ -487,48 +460,40 @@ export const MemoryManager = ({ active = true, spaceId = null, spaceName = null 
 
                     {!isEditing && (
                       <div className="flex shrink-0 items-center gap-1 opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100">
-                        <button
-                          type="button"
+                        <IconButton size="sm"
                           onClick={() => updateMemory.mutate({ id: m.id, is_locked: !m.is_locked })}
                           title={m.is_locked ? 'Unlock: let Aryama refine it' : "Lock: Aryama won't change it"}
-                          aria-label={m.is_locked ? 'Unlock memory' : 'Lock memory'}
-                          className="p-1 text-note transition-colors hover:text-ink"
+                          label={m.is_locked ? 'Unlock memory' : 'Lock memory'}
                         >
-                          {m.is_locked ? <Lock className="size-3.5 text-warning" /> : <Unlock className="size-3.5" />}
-                        </button>
+                          {m.is_locked ? <Lock className="size-3.5 text-warning" /> : <Unlock />}
+                        </IconButton>
 
                         {isSpaceMode && (
-                          <button
-                            type="button"
+                          <IconButton size="sm"
                             onClick={() => updateMemory.mutate({ id: m.id, promote_to_global: true })}
                             title="Move to global memory (used in every chat)"
-                            aria-label="Move to global memory"
-                            className="p-1 text-note transition-colors hover:text-ink"
+                            label="Move to global memory"
                           >
-                            <ArrowUpToLine className="size-3.5" />
-                          </button>
+                            <ArrowUpToLine />
+                          </IconButton>
                         )}
 
-                        <button
-                          type="button"
+                        <IconButton size="sm"
                           onClick={() => handleStartEdit(m)}
                           title="Edit fact"
-                          aria-label="Edit fact"
-                          className="p-1 text-note transition-colors hover:text-ink"
+                          label="Edit fact"
                         >
-                          <Pencil className="size-3.5" />
-                        </button>
+                          <Pencil />
+                        </IconButton>
 
-                        <button
-                          type="button"
+                        <IconButton size="sm" variant="danger"
                           onClick={() => handleForget(m)}
                           disabled={deleteMemory.isPending}
                           title="Forget memory"
-                          aria-label="Forget memory"
-                          className="p-1 text-note transition-colors hover:text-danger"
+                          label="Forget memory"
                         >
-                          <Trash2 className="size-3.5" />
-                        </button>
+                          <Trash2 />
+                        </IconButton>
                       </div>
                     )}
                   </div>

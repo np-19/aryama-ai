@@ -3,6 +3,7 @@ import { Check, Copy, FileText, Pencil, RotateCw, UserRound, X } from 'lucide-re
 import { toast } from 'sonner';
 import { BenchMark } from '../ui/BenchMark';
 import { Button } from '../ui/Button';
+import { PlainButton } from '../ui/ListRow';
 import { Textarea } from '../ui/Field';
 import { MessageContent } from '../../render/MessageContent';
 import { StepsBlock } from '../../render/blocks/StepsBlock';
@@ -12,17 +13,13 @@ import { assetUrl } from '../../lib/api';
 import { formatBytes, formatTime, formatModelLabel, formatTokens } from '../../lib/format';
 import { isUtilityTool, toolRunningText } from '../../lib/constants';
 import { cn } from '../../lib/cn';
+import { Tag } from '../ui/Tag';
 
 const ActionButton = ({ icon, label, onClick, disabled }) => (
-  <button
-    type="button"
-    onClick={onClick}
-    disabled={disabled}
-    className="flex h-6 items-center gap-1 px-1.5 font-mono text-caption uppercase tracking-[0.08em] text-muted transition-colors hover:bg-hover hover:text-ink disabled:opacity-40"
-  >
+  <Button variant="ghost" size="mini" mono onClick={onClick} disabled={disabled}>
     {icon}
     {label}
-  </button>
+  </Button>
 );
 
 const REPLY_LABEL = { choices: 'Choice', form: 'Form' };
@@ -125,9 +122,9 @@ export const MessageItem = ({
             </span>
           )}
           {message.interrupted && (
-            <span className="border border-dashed border-ink px-1.5 py-0.5 font-mono text-caption uppercase tracking-[0.1em] text-muted">
+            <Tag tone="dashed">
               {message.stopReason === 'stopped' ? 'Stopped' : 'Interrupted'}
-            </span>
+            </Tag>
           )}
         </div>
 
@@ -185,9 +182,8 @@ export const MessageItem = ({
                 const name = att.filename || att.name || 'Attachment';
                 if (isImg && resolvedUrl) {
                   return (
-                    <button
+                    <PlainButton
                       key={`${name}-${idx}`}
-                      type="button"
                       onClick={() => setLightboxUrl(resolvedUrl)}
                       className="group/att flex items-center gap-2 border border-line bg-panel p-1 pr-2 text-left transition-colors hover:border-ink"
                       title={`Preview ${name}`}
@@ -200,7 +196,7 @@ export const MessageItem = ({
                       <span className="max-w-[160px] truncate font-mono text-caption text-ink">
                         {name}
                       </span>
-                    </button>
+                    </PlainButton>
                   );
                 }
                 return (
@@ -298,13 +294,15 @@ export const MessageItem = ({
                       <span className="font-mono text-caption uppercase tracking-[0.12em] text-note">
                         Artifact {String(index + 1).padStart(2, '0')} / Image
                       </span>
-                      <button
-                        type="button"
+                      <Button
+                        variant="ghost"
+                        size="mini"
+                        mono
                         onClick={() => setLightboxUrl(url)}
-                        className="font-mono text-caption uppercase tracking-[0.1em] text-muted hover:text-ink"
+                        className="-mr-1.5"
                       >
                         Open
-                      </button>
+                      </Button>
                     </figcaption>
                   </figure>
                 );
@@ -349,15 +347,17 @@ export const MessageItem = ({
                 {formatTokens(usage.totalTokens)} tok
                 {usage.estimated ? ' (est.)' : ''}
               </span>
-              <button
-                type="button"
+              <Button
+                variant="ghost"
+                size="mini"
+                mono
                 onClick={() => openSettings('usage')}
-                className="text-caption uppercase tracking-[0.1em] text-note hover:text-ink"
                 title="Open Usage settings"
+                className="-mr-1.5"
               >
                 Ctx {usage.estimated ? '~' : ''}
                 {formatTokens(usage.contextTokens)}
-              </button>
+              </Button>
             </div>
           )}
         </div>

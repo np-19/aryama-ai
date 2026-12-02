@@ -3,6 +3,7 @@ import { Kbd } from '../ui/Kbd';
 import { useUIStore } from '../../store/useUIStore';
 import { useAuthStore } from '../../store/useAuthStore';
 import { keys } from '../../lib/keys';
+import { IconButton } from '../ui/IconButton';
 
 const GROUPS = [
   {
@@ -61,14 +62,12 @@ export const ShortcutsOverlay = () => {
             Keyboard shortcuts
           </h2>
         </div>
-        <button
-          type="button"
+        <IconButton
           onClick={closeShortcuts}
-          className="flex size-7 items-center justify-center text-muted hover:bg-hover hover:text-ink"
-          aria-label="Close shortcuts"
+          label="Close shortcuts"
         >
           ✕
-        </button>
+        </IconButton>
       </div>
 
       <div className="max-h-[70vh] overflow-y-auto p-4">

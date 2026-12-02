@@ -4,24 +4,12 @@ import { toast } from 'sonner';
 import { cn } from '../../lib/cn';
 import { formatTime, pluralize, safeJson } from '../../lib/format';
 import { cleanTurnPrompt } from '../../lib/inspector';
+import { Button } from '../ui/Button';
+import { ListRow } from '../ui/ListRow';
+import { Tag } from '../ui/Tag';
 
-const STATUS_STYLES = {
-  running: 'border-ink bg-inverse text-inverse-ink',
-  completed: 'border-line-strong text-ink',
-  failed: 'border-dashed border-ink text-ink'
-};
-
-export const StatusBadge = ({ status }) => (
-  <span
-    className={cn(
-      'inline-flex h-5 shrink-0 items-center gap-1 border px-1.5 font-mono text-caption uppercase tracking-[0.12em]',
-      STATUS_STYLES[status] || STATUS_STYLES.completed
-    )}
-  >
-    {status === 'running' && <span className="size-1 animate-pulse bg-current" />}
-    {status || 'completed'}
-  </span>
-);
+// Detail views show the full status; one-line rows use StatusDot.
+export { StatusTag as StatusBadge } from '../ui/Tag';
 
 const DOT_STYLES = {
   running: 'animate-pulse bg-accent',
@@ -41,15 +29,10 @@ export const StatusDot = ({ status = 'completed' }) => (
 
 /** Shared one-line row for the inspector lists; the whole row opens the detail view. */
 export const TimelineRow = ({ onClick, title, children }) => (
-  <button
-    type="button"
-    onClick={onClick}
-    title={title}
-    className="group flex min-h-7 w-full items-center gap-2 px-3 py-1 text-left transition-colors hover:bg-hover"
-  >
+  <ListRow density="compact" onClick={onClick} title={title} className="pl-2.5">
     {children}
     <ChevronRight className="size-3 shrink-0 text-note group-hover:text-ink" />
-  </button>
+  </ListRow>
 );
 
 export const CopyTextBlock = ({
@@ -78,14 +61,10 @@ export const CopyTextBlock = ({
       <div className="mb-1.5 flex items-center justify-between">
         <span className="label">{label}</span>
         {text && (
-          <button
-            type="button"
-            onClick={copy}
-            className="flex items-center gap-1 font-mono text-caption uppercase tracking-[0.1em] text-muted hover:text-ink"
-          >
-            <Copy className="size-3" />
+          <Button variant="ghost" size="mini" mono onClick={copy} className="-mr-1.5">
+            <Copy />
             {copied ? 'Copied' : 'Copy'}
-          </button>
+          </Button>
         )}
       </div>
       {monospace ? (
@@ -135,15 +114,13 @@ export const TurnTimeline = ({
             {latestTurn.isStaged ? 'Staged' : `Turn ${String(latestTurn.turnNumber).padStart(2, '0')}`}
           </span>
           {latestTurn.isStaged ? (
-            <span className="shrink-0 border border-ink bg-inverse px-1 uppercase tracking-[0.1em] text-inverse-ink">
-              Ready
-            </span>
+            <Tag tone="inverse">Ready</Tag>
           ) : (
             latestTurn.isLive && (
-              <span className="flex shrink-0 items-center gap-1 border border-ink bg-inverse px-1 uppercase tracking-[0.1em] text-inverse-ink">
+              <Tag tone="inverse">
                 <span className="size-1 animate-pulse bg-current" />
                 Live
-              </span>
+              </Tag>
             )
           )}
           <span
@@ -188,11 +165,10 @@ export const TurnTimeline = ({
 
               return (
                 <div key={turn.id} className="border-b border-line last:border-b-0">
-                  <button
-                    type="button"
+                  <ListRow
                     onClick={() => toggleTurn(turn.id)}
                     aria-expanded={isExpanded}
-                    className="flex w-full items-center justify-between gap-3 px-3 py-2.5 text-left transition-colors hover:bg-hover"
+                    className="justify-between pl-2.5"
                   >
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">
@@ -220,7 +196,7 @@ export const TurnTimeline = ({
                         <ChevronRight className="size-3.5" />
                       )}
                     </span>
-                  </button>
+                  </ListRow>
 
                   {isExpanded && (
                     <div className="border-t border-line bg-raised/30">

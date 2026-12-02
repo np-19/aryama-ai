@@ -1,6 +1,7 @@
 import { X } from 'lucide-react';
 import { Modal } from '../ui/Modal';
 import { MemoryManager } from '../memory/MemoryManager';
+import { IconButton } from '../ui/IconButton';
 
 export const SpaceMemoryModal = ({ open, onClose, space }) => {
   if (!open || !space) return null;
@@ -19,14 +20,12 @@ export const SpaceMemoryModal = ({ open, onClose, space }) => {
             {space.name}
           </span>
         </div>
-        <button
-          type="button"
+        <IconButton
           onClick={onClose}
-          className="flex size-7 shrink-0 items-center justify-center text-muted hover:bg-hover hover:text-ink"
-          aria-label="Close Space memory"
+          label="Close Space memory"
         >
-          <X className="size-4" />
-        </button>
+          <X />
+        </IconButton>
       </header>
 
       <div className="min-h-0 flex-1 overflow-y-auto p-5">

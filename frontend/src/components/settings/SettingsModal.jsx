@@ -19,7 +19,10 @@ import { formatModelLabel, formatTokens, initialsFor } from '../../lib/format';
 import { ACCENTS, PALETTES, TEXT_SIZES } from '../../lib/palette';
 import { cn } from '../../lib/cn';
 import { shortcut } from '../../lib/keys';
-import { handleTabKeyDown } from '../../lib/tabs';
+import { IconButton } from '../ui/IconButton';
+import { Tabs } from '../ui/Tabs';
+import { SegmentedControl } from '../ui/SegmentedControl';
+import { Swatch } from '../ui/Swatch';
 
 const TABS = [
   { id: 'general', label: 'General' },
@@ -27,7 +30,6 @@ const TABS = [
   { id: 'account', label: 'Account' },
   { id: 'memory', label: 'Memory' }
 ];
-const TAB_IDS = TABS.map((tab) => tab.id);
 const tabDomId = (id) => `settings-tab-${id}`;
 
 const SectionHeading = ({ children }) => (
@@ -62,31 +64,13 @@ const PaletteRow = ({ id, label, value, onChange, swatches, options = PALETTES }
     <span id={id} className="w-28 shrink-0 text-small font-medium text-ink">
       {label}
     </span>
-    <div
-      className="grid w-[204px] grid-cols-3 border border-line bg-raised p-0.5"
-      role="group"
-      aria-labelledby={id}
-    >
-      {options.map((palette) => {
-        const active = value === palette;
-        return (
-          <button
-            key={palette}
-            type="button"
-            aria-pressed={active}
-            onClick={() => onChange(palette)}
-            className={cn(
-              'flex h-7 items-center justify-center border border-transparent font-mono text-caption uppercase tracking-[0.12em] transition-colors',
-              active
-                ? 'border-accent bg-accent text-accent-ink'
-                : 'text-muted hover:bg-hover hover:text-ink'
-            )}
-          >
-            {palette}
-          </button>
-        );
-      })}
-    </div>
+    <SegmentedControl
+      options={options.map((palette) => ({ value: palette, label: palette }))}
+      value={value}
+      onChange={onChange}
+      ariaLabelledBy={id}
+      className="min-w-[204px]"
+    />
     {swatches}
   </div>
 );
@@ -104,23 +88,15 @@ const AccentHueRow = ({ style, value, onChange }) => {
         {ACCENTS.map((hue) => {
           const active = value === hue;
           return (
-            <button
+            <Swatch
               key={hue}
-              type="button"
-              aria-label={hue}
-              title={hue}
-              aria-pressed={active}
+              label={hue}
+              pressed={active}
               disabled={isMono}
               onClick={() => onChange(hue)}
               data-accent={hue}
               data-app-palette={isMono ? 'soft' : style}
-              className={cn(
-                'flex size-7 items-center justify-center border p-[3px] transition-colors disabled:cursor-not-allowed disabled:opacity-40',
-                active ? 'border-ink' : 'border-line hover:border-line-strong'
-              )}
-            >
-              <span className="block size-full bg-accent" />
-            </button>
+            />
           );
         })}
       </div>
@@ -448,50 +424,25 @@ export const SettingsModal = () => {
           <SettingsIcon className="size-4 text-muted" />
           <span className="text-small font-semibold tracking-[-0.01em] text-ink">Settings</span>
         </div>
-        <button
-          type="button"
+        <IconButton
           onClick={closeSettings}
-          className="flex size-7 items-center justify-center text-muted hover:bg-hover hover:text-ink"
-          aria-label="Close settings"
+          label="Close settings"
         >
-          <X className="size-4" />
-        </button>
+          <X />
+        </IconButton>
       </header>
 
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden sm:flex-row">
         {/* Left Navigation Tabs */}
-        <nav
-          className="flex shrink-0 flex-row overflow-x-auto border-b border-line bg-raised sm:w-[170px] sm:flex-col sm:border-b-0 sm:border-r"
-          role="tablist"
-          aria-label="Settings sections"
-        >
-          {TABS.map((tab) => {
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                id={tabDomId(tab.id)}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                aria-controls="settings-panel"
-                tabIndex={active ? 0 : -1}
-                onClick={() => setSettingsTab(tab.id)}
-                onKeyDown={(event) =>
-                  handleTabKeyDown(event, TAB_IDS, activeTab, setSettingsTab, tabDomId)
-                }
-                className={cn(
-                  'flex flex-1 items-center justify-center border-b-2 border-transparent px-3.5 py-2.5 text-small font-medium transition-colors sm:flex-initial sm:justify-start sm:border-b-0 sm:border-r-2',
-                  active
-                    ? 'border-accent bg-accent-tint text-ink'
-                    : 'text-muted hover:bg-hover hover:text-ink'
-                )}
-              >
-                <span className="truncate">{tab.label}</span>
-              </button>
-            );
-          })}
-        </nav>
+        <Tabs
+          variant="nav"
+          items={TABS}
+          value={activeTab}
+          onChange={setSettingsTab}
+          idPrefix="settings-tab"
+          panelId="settings-panel"
+          ariaLabel="Settings sections"
+        />
 
         {/* Tab Content Panel */}
         <div

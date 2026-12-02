@@ -4,6 +4,7 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import { MessageItem } from './MessageItem';
 import { ChatColumn } from '../layout/ChatColumn';
 import { ErrorBoundary } from '../ui/ErrorBoundary';
+import { Button } from '../ui/Button';
 import { blockMode, collectBlockReplies, latestModelIndex } from '../../render/replies';
 
 // Below this many turns the DOM cost is negligible and native scrolling is
@@ -173,14 +174,16 @@ export const MessageList = ({
         </div>
 
         {showJump && (
-          <button
-            type="button"
+          <Button
+            variant="secondary"
+            size="xs"
+            mono
             onClick={jumpToLatest}
-            className="absolute bottom-4 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1.5 border border-line-strong bg-panel px-2.5 py-1.5 font-mono text-caption uppercase tracking-[0.1em] text-muted transition-colors hover:border-ink hover:text-ink"
+            className="absolute bottom-4 left-1/2 z-10 -translate-x-1/2 bg-panel"
           >
-            <ArrowDown className="size-3" />
+            <ArrowDown />
             Jump to latest
-          </button>
+          </Button>
         )}
       </div>
     </ErrorBoundary>

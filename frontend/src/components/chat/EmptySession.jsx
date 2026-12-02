@@ -2,6 +2,8 @@ import { useNavigate } from 'react-router';
 import { ArrowUpRight, FolderOpen } from 'lucide-react';
 import { BenchMark } from '../ui/BenchMark';
 import { CAPABILITIES, PROMPT_STARTERS } from '../../lib/constants';
+import { ListRow } from '../ui/ListRow';
+import { Tag } from '../ui/Tag';
 
 // Starters for a Space follow what it holds: with files they work on the files,
 // without files they help plan and point to where files are added.
@@ -64,11 +66,10 @@ const StarterList = ({ label, starters, onPickPrompt }) => (
     </div>
     <div className="divide-y divide-line">
       {starters.map((starter, index) => (
-        <button
+        <ListRow
           key={starter.title}
-          type="button"
+          density="roomy"
           onClick={() => (starter.run ? starter.run() : onPickPrompt(starter.prompt))}
-          className="group flex w-full items-center gap-3 py-3 text-left transition-colors hover:bg-hover sm:gap-4 sm:px-2"
         >
           <span className="font-mono text-caption text-note">
             {String(index + 1).padStart(2, '0')}
@@ -78,17 +79,12 @@ const StarterList = ({ label, starters, onPickPrompt }) => (
             <span className="mt-0.5 block text-small text-muted">{starter.detail}</span>
           </span>
           <ArrowUpRight className="size-3.5 shrink-0 text-note transition-colors group-hover:text-ink" />
-        </button>
+        </ListRow>
       ))}
     </div>
   </div>
 );
 
-const Chip = ({ children }) => (
-  <span className="inline-flex items-center border border-line bg-raised px-2 py-0.5 font-mono text-caption uppercase tracking-[0.08em] text-muted">
-    {children}
-  </span>
-);
 
 export const EmptySession = ({ onPickPrompt, space = null }) => {
   const navigate = useNavigate();
@@ -117,11 +113,11 @@ export const EmptySession = ({ onPickPrompt, space = null }) => {
             </p>
 
             <div className="mt-5 flex flex-wrap items-center gap-1.5">
-              <Chip>
+              <Tag>
                 {docs.length} {docs.length === 1 ? 'file' : 'files'}
-              </Chip>
-              {alwaysSearch && <Chip>Searches files first</Chip>}
-              {isStrict && <Chip>Files only</Chip>}
+              </Tag>
+              {alwaysSearch && <Tag>Searches files first</Tag>}
+              {isStrict && <Tag>Files only</Tag>}
             </div>
 
             {docs.length > 0 && (

@@ -1,6 +1,8 @@
 import { HatGlasses, Menu, PanelLeft, PanelRight, Plus } from 'lucide-react';
 import { useLocation, useNavigate, useParams } from 'react-router';
 import { Brand } from '../ui/Brand';
+import { Button } from '../ui/Button';
+import { IconButton } from '../ui/IconButton';
 import { TemporaryChatMenu } from '../chat/TemporaryChatMenu';
 import { useUIStore } from '../../store/useUIStore';
 import { useChatStore } from '../../store/useChatStore';
@@ -37,25 +39,18 @@ export const TopBar = ({ sessionTitle }) => {
   return (
     <header className="flex h-10 shrink-0 items-center justify-between gap-1.5 border-b border-line bg-canvas px-2 sm:gap-2 sm:px-3">
       <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2">
-        <button
-          type="button"
-          onClick={toggleSidebar}
-          className="flex size-7 shrink-0 items-center justify-center text-muted hover:bg-hover hover:text-ink md:hidden"
-          aria-label="Open sidebar"
-          title="Open sidebar"
-        >
-          <Menu className="size-3.5" />
-        </button>
+        <IconButton label="Open sidebar" onClick={toggleSidebar} className="md:hidden">
+          <Menu />
+        </IconButton>
 
-        <button
-          type="button"
-          onClick={toggleSidebar}
-          className="hidden size-7 shrink-0 items-center justify-center text-muted hover:bg-hover hover:text-ink md:flex"
-          aria-label="Toggle sidebar"
+        <IconButton
+          label="Toggle sidebar"
           title={`Toggle sidebar (${shortcut('mod', 'B')})`}
+          onClick={toggleSidebar}
+          className="max-md:hidden"
         >
-          <PanelLeft className="size-3.5" />
-        </button>
+          <PanelLeft />
+        </IconButton>
 
         <Brand
           className="shrink-0 md:hidden"
@@ -66,14 +61,15 @@ export const TopBar = ({ sessionTitle }) => {
         <div className="flex min-w-0 items-center gap-1.5 truncate">
           {activeSpaceId && activeSpaceName ? (
             <>
-              <button
-                type="button"
+              <Button
+                variant="ghost"
+                size="inline"
+                mono
                 onClick={() => navigate(`/s/${activeSpaceId}`)}
-                className="label shrink-0 hover:text-ink"
                 title={`Open ${activeSpaceName} Space`}
               >
                 {activeSpaceName}
-              </button>
+              </Button>
               <span className="shrink-0 text-note">/</span>
               <span className="truncate text-small font-medium text-ink">
                 {location.pathname.endsWith('/chat')
@@ -82,15 +78,13 @@ export const TopBar = ({ sessionTitle }) => {
                     ? 'Overview'
                     : sessionTitle || 'New chat'}
               </span>
-              <button
-                type="button"
+              <IconButton
+                size="sm"
+                label={`New chat in ${activeSpaceName}`}
                 onClick={() => navigate(`/s/${activeSpaceId}/chat`)}
-                title={`New chat in ${activeSpaceName}`}
-                aria-label={`New chat in ${activeSpaceName}`}
-                className="ml-0.5 flex size-5 shrink-0 items-center justify-center text-muted hover:bg-hover hover:text-ink"
               >
-                <Plus className="size-3.5" />
-              </button>
+                <Plus />
+              </IconButton>
             </>
           ) : (
             <span className="truncate text-small font-medium text-ink">
@@ -105,10 +99,9 @@ export const TopBar = ({ sessionTitle }) => {
         {authenticated && (
           <div className="flex items-center">
             {isTemporaryChat && <TemporaryChatMenu />}
-            <button
-              type="button"
-              aria-pressed={isTemporaryChat}
-              aria-label={isTemporaryChat ? 'Turn off temporary chat' : 'Turn on temporary chat'}
+            <IconButton
+              pressed={isTemporaryChat}
+              label={isTemporaryChat ? 'Turn off temporary chat' : 'Turn on temporary chat'}
               onClick={() => {
                 // The URL carries the mode (AppShell syncs the store). An open chat keeps the
                 // mode it started in, so switching always lands on a new chat, as in ChatGPT.
@@ -120,32 +113,20 @@ export const TopBar = ({ sessionTitle }) => {
                   ? "Temporary chat is on: it won't appear in your history"
                   : "Temporary chat: won't appear in your history"
               }
-              className={cn(
-                'flex size-7 shrink-0 items-center justify-center border transition-colors',
-                isTemporaryChat
-                  ? 'border-accent bg-accent text-accent-ink'
-                  : 'border-transparent text-muted hover:bg-hover hover:text-ink'
-              )}
             >
-              <HatGlasses className="size-3.5" />
-            </button>
+              <HatGlasses />
+            </IconButton>
           </div>
         )}
 
-        <button
-          type="button"
-          onClick={() => toggleInspector()}
-          aria-pressed={Boolean(inspectorTab)}
-          aria-label="Toggle inspector"
+        <IconButton
+          pressed={Boolean(inspectorTab)}
+          label="Toggle inspector"
           title={`Toggle inspector (${shortcut('mod', 'J')})`}
-          className={cn(
-            'relative flex size-7 shrink-0 items-center justify-center border transition-colors',
-            inspectorTab
-              ? 'border-accent bg-accent text-accent-ink'
-              : 'border-transparent text-muted hover:bg-hover hover:text-ink'
-          )}
+          onClick={() => toggleInspector()}
+          className="relative"
         >
-          <PanelRight className="size-3.5" />
+          <PanelRight />
           {currentTools.length > 0 && (
             <span
               className={cn(
@@ -154,7 +135,7 @@ export const TopBar = ({ sessionTitle }) => {
               )}
             />
           )}
-        </button>
+        </IconButton>
       </div>
     </header>
   );

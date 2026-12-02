@@ -2,6 +2,7 @@ import { useRef } from 'react';
 import { ExternalLink, X } from 'lucide-react';
 import { Modal } from '../ui/Modal';
 import { useUIStore } from '../../store/useUIStore';
+import { IconButton } from '../ui/IconButton';
 
 export const Lightbox = () => {
   const lightboxUrl = useUIStore((state) => state.lightboxUrl);
@@ -36,15 +37,13 @@ export const Lightbox = () => {
               <span className="hidden sm:inline">Open original</span>
             </a>
           )}
-          <button
-            type="button"
+          <IconButton
             onClick={close}
-            className="flex size-7 items-center justify-center text-muted transition-colors hover:bg-hover hover:text-ink"
-            aria-label="Close preview"
+            label="Close preview"
             title="Close preview"
           >
-            <X className="size-4" />
-          </button>
+            <X />
+          </IconButton>
         </div>
       </div>
 
