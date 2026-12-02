@@ -3,11 +3,20 @@ from app.core.config import settings
 from app.providers.base import BaseLLMProvider
 from app.providers.gemini_provider import GeminiProvider
 from app.providers.openai_provider import OpenAICompatibleProvider
+from app.providers.models import normalize_thinking
 from app.providers.catalog import find_model_spec, get_available_models, ModelSpec
 
 class LLMProviderRegistry:
     @staticmethod
-    def get_provider(model_id: Optional[str] = None) -> BaseLLMProvider:
+    def get_provider(model_id: Optional[str] = None, thinking: Optional[str] = None) -> BaseLLMProvider:
+        provider = LLMProviderRegistry._build(model_id)
+        spec = find_model_spec(provider.model_id)
+        provider.supports_thinking = bool(spec and spec.supports_thinking)
+        provider.thinking = normalize_thinking(thinking)
+        return provider
+
+    @staticmethod
+    def _build(model_id: Optional[str] = None) -> BaseLLMProvider:
         """
         Resolves model_id into the corresponding BaseLLMProvider instance.
         If model_id is None or unknown, falls back to the default available model.

@@ -6,9 +6,16 @@ import { cn } from '../../lib/cn';
 import { useDismiss } from '../../hooks/useDismiss';
 import { Button } from '../ui/Button';
 import { MenuItem, MenuLabel, MenuPopover } from '../ui/Menu';
+import { SegmentedControl } from '../ui/SegmentedControl';
 import { formatTokens } from '../../lib/format';
 
 const OPTION_ID = (modelId) => `model-option-${modelId}`;
+
+const THINKING_OPTIONS = [
+  { value: 'fast', label: 'Fast', ariaLabel: 'Fast: answer with little or no thinking' },
+  { value: 'balanced', label: 'Balanced', ariaLabel: "Balanced: the model's usual thinking" },
+  { value: 'deep', label: 'Deep', ariaLabel: 'Deep: think as long as it needs (slower)' }
+];
 
 // Lives in the composer, so the list opens upward from the trigger.
 export const ModelSelector = () => {
@@ -35,6 +42,8 @@ export const ModelSelector = () => {
   const selectedModelId = useChatStore((state) => state.selectedModel);
   const setSelectedModel = useChatStore((state) => state.setSelectedModel);
   const isStreaming = useChatStore((state) => state.isStreaming);
+  const thinkingMode = useChatStore((state) => state.thinkingMode);
+  const setThinkingMode = useChatStore((state) => state.setThinkingMode);
 
   const activeModel = useMemo(
     () =>
@@ -53,6 +62,9 @@ export const ModelSelector = () => {
         : 'NO MODELS';
 
   const modelCount = models?.length || 0;
+  const canThink = Boolean(activeModel?.supports_thinking);
+  // Shown on the trigger only when it differs from the default.
+  const thinkingBadge = canThink && thinkingMode !== 'balanced' ? thinkingMode : null;
 
   const close = useCallback(() => {
     setIsOpen(false);
@@ -152,6 +164,7 @@ export const ModelSelector = () => {
         <span className="max-w-[200px] truncate font-semibold uppercase sm:max-w-[180px]">
           {displayName}
         </span>
+        {thinkingBadge && <span className="uppercase text-note">· {thinkingBadge}</span>}
         <ChevronDown className={cn('transition-transform duration-150', !isOpen && 'rotate-180')} />
       </Button>
 
@@ -223,6 +236,22 @@ export const ModelSelector = () => {
                     })}
                   </div>
                 ))}
+              </div>
+            )}
+            {canThink && !isError && (
+              <div className="mt-1 flex items-center justify-between gap-3 border-t border-line px-2 pb-1 pt-2">
+                <span
+                  id="thinking-mode-label"
+                  className="font-mono text-caption uppercase tracking-widest text-note"
+                >
+                  Thinking
+                </span>
+                <SegmentedControl
+                  options={THINKING_OPTIONS}
+                  value={thinkingMode}
+                  onChange={setThinkingMode}
+                  ariaLabelledBy="thinking-mode-label"
+                />
               </div>
             )}
       </MenuPopover>

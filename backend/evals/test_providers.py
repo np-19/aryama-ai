@@ -137,3 +137,24 @@ def test_build_gemini_contents_never_ends_with_model_turn():
     ])
     assert contents_tool[-1].role == "user"
     assert contents_tool[-1].parts[0].function_response.name == "clock"
+
+def test_thinking_modes():
+    from app.providers.models import normalize_thinking
+    from app.providers.catalog import ModelSpec
+
+    assert normalize_thinking("Deep") == "deep"
+    assert normalize_thinking(None) == "balanced"
+    assert normalize_thinking("max") == "balanced"
+
+    # Gemini and Nemotron accept a thinking mode; other models don't.
+    assert find_model_spec("gemini-3.5-flash-lite").supports_thinking is True
+    assert find_model_spec("nvidia-nemotron-3.5-super-vl-120b").supports_thinking is True
+    assert find_model_spec("gpt-4o").supports_thinking is False
+    custom = ModelSpec(id="x", name="x", provider="nvidia", model_name="nvidia/nemotron-x",
+                       description="", context_window=1, supports_vision=False, supports_tools=False)
+    assert custom.supports_thinking is True
+
+    p = LLMProviderRegistry.get_provider("nvidia-nemotron-3.5-super-vl-120b", thinking="fast")
+    assert p.supports_thinking is True and p.thinking == "fast"
+    p = LLMProviderRegistry.get_provider("gpt-4o", thinking="deep")
+    assert p.supports_thinking is False

@@ -862,6 +862,7 @@ async def chat_stream(
     session_id: Optional[str] = Form(None),
     space_id: Optional[str] = Form(None),
     model: Optional[str] = Form(None),
+    thinking: Optional[str] = Form(None),
     image: Optional[UploadFile] = File(None),
     images: Optional[List[UploadFile]] = File(None),
     file: Optional[UploadFile] = File(None),
@@ -1247,6 +1248,7 @@ async def chat_stream(
         user_id=str(current_user.id) if current_user else None,
         space_id=resolved_space_id,
         model_id=model,
+        thinking=thinking,
         client_timezone=client_tz,
         is_temporary=resolved_is_temporary if current_user else False,
         temp_personalized=bool(temp_personalized) and bool(current_user) and resolved_is_temporary

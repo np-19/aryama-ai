@@ -1,5 +1,5 @@
 from typing import List, Dict, Optional
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
 from app.core.config import settings
 
 class ModelSpec(BaseModel):
@@ -12,6 +12,22 @@ class ModelSpec(BaseModel):
     supports_vision: bool
     supports_tools: bool
     is_default: bool = False
+    # Accepts a thinking mode (fast / balanced / deep). Filled in from the provider and
+    # model name when not set.
+    supports_thinking: Optional[bool] = None
+
+    @model_validator(mode="after")
+    def _fill_supports_thinking(self):
+        if self.supports_thinking is None:
+            self.supports_thinking = model_supports_thinking(self.provider, self.model_name)
+        return self
+
+
+def model_supports_thinking(provider: str, model_name: str) -> bool:
+    # Gemini takes thinking_level; NVIDIA's Nemotron takes enable_thinking/reasoning_budget.
+    if provider == "gemini":
+        return True
+    return provider == "nvidia" and "nemotron" in model_name.lower()
 
 # Baseline catalog of known models with rich metadata
 MODEL_CATALOG: List[ModelSpec] = [

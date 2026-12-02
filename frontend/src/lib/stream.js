@@ -29,6 +29,7 @@ export const streamChatResponse = async ({
   sessionId,
   spaceId,
   model,
+  thinking = null,
   attachments = [],
   imageFile,
   documentFile,
@@ -52,6 +53,7 @@ export const streamChatResponse = async ({
   if (sessionId) form.append('session_id', sessionId);
   if (spaceId) form.append('space_id', spaceId);
   if (model) form.append('model', model);
+  if (thinking) form.append('thinking', thinking);
   if (isTemporary) form.append('is_temporary', 'true');
   if (isTemporary && temporaryPersonalized) form.append('temp_personalized', 'true');
   if (truncateFromMessageId) form.append('truncate_from_message_id', truncateFromMessageId);
@@ -98,6 +100,7 @@ export const streamChatResponse = async ({
             sessionId,
             spaceId,
             model,
+            thinking,
             attachments,
             imageFile,
             documentFile,

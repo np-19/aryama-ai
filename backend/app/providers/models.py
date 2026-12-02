@@ -64,6 +64,18 @@ class LLMToolDeclaration(BaseModel):
             }
         }
 
+# How hard a reasoning model thinks before answering. fast: little or none;
+# balanced: the model's default (Nemotron gets a thinking budget so it always answers);
+# deep: as much as it likes.
+THINKING_MODES = ("fast", "balanced", "deep")
+DEFAULT_THINKING = "balanced"
+
+
+def normalize_thinking(mode: Optional[str]) -> str:
+    mode = (mode or "").strip().lower()
+    return mode if mode in THINKING_MODES else DEFAULT_THINKING
+
+
 class LLMChunkType(str, Enum):
     TOKEN = "token"
     REASONING = "reasoning"  # the model thinking before it answers; shown live, not saved

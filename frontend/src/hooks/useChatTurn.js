@@ -154,6 +154,7 @@ export const useChatTurn = ({ sessionId, activeSpaceId, authenticated }) => {
           sessionId: currentSessionId,
           spaceId: currentSessionId ? null : targetSpaceId,
           model: activeModel,
+          thinking: useChatStore.getState().thinkingMode,
           attachments: normalizedAttachments,
           isTemporary,
           temporaryPersonalized: useChatStore.getState().temporaryPersonalized,

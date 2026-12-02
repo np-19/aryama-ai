@@ -43,6 +43,11 @@ def build_gemini_contents(messages: List[LLMMessage]) -> List[types.Content]:
     return contents
 
 
+# Levels to try, in order (models reject the ones they don't support). Balanced sends
+# no level: the model's own default. Lite models think least at MINIMAL; others start at LOW.
+GEMINI_THINKING_LEVELS = {"fast": ["MINIMAL", "LOW"], "deep": ["HIGH"]}
+
+
 class GeminiProvider(BaseLLMProvider):
     def __init__(
         self,
@@ -69,19 +74,49 @@ class GeminiProvider(BaseLLMProvider):
             declarations = [t.to_gemini_schema() for t in tools]
             gemini_tools = [types.Tool(function_declarations=declarations)]
 
-        try:
-            stream = await self.client.aio.models.generate_content_stream(
-                model=self.model_name,
-                contents=contents,
-                config=types.GenerateContentConfig(
-                    system_instruction=system_instruction,
-                    tools=gemini_tools,
-                    temperature=temperature,
-                )
+        def build_config(thinking_config):
+            return types.GenerateContentConfig(
+                system_instruction=system_instruction,
+                tools=gemini_tools,
+                temperature=temperature,
+                thinking_config=thinking_config,
             )
+
+        # Thinking settings to try in order: the chosen levels, then without a level,
+        # then without thinking settings at all.
+        thinking_attempts: List[Optional[types.ThinkingConfig]] = [None]
+        if self.supports_thinking:
+            thinking_attempts = [
+                types.ThinkingConfig(include_thoughts=True, thinking_level=level)
+                for level in GEMINI_THINKING_LEVELS.get(self.thinking, [])
+            ] + [types.ThinkingConfig(include_thoughts=True), None]
+
+        async def open_stream():
+            # The API reports a rejected setting on the first read, so read one chunk
+            # before settling on a config.
+            for index, thinking_config in enumerate(thinking_attempts):
+                try:
+                    stream = await self.client.aio.models.generate_content_stream(
+                        model=self.model_name,
+                        contents=contents,
+                        config=build_config(thinking_config),
+                    )
+                    first = await stream.__anext__()
+                except StopAsyncIteration:
+                    return
+                except Exception as ex:
+                    if index + 1 < len(thinking_attempts) and "thinking" in str(ex).lower():
+                        continue
+                    raise
+                yield first
+                async for chunk in stream:
+                    yield chunk
+                return
+
+        try:
             last_usage = None
             finish_reason = None
-            async for chunk in stream:
+            async for chunk in open_stream():
                 usage_meta = getattr(chunk, "usage_metadata", None)
                 if usage_meta:
                     prompt_tokens = int(getattr(usage_meta, "prompt_token_count", 0) or 0)
@@ -101,8 +136,10 @@ class GeminiProvider(BaseLLMProvider):
                     finish_reason = "length"
                 if not chunk.candidates or not chunk.candidates[0].content:
                     continue
-                for part in chunk.candidates[0].content.parts:
-                    if part.text:
+                for part in chunk.candidates[0].content.parts or []:
+                    if part.text and part.thought:
+                        yield LLMChunk(type=LLMChunkType.REASONING, text=part.text)
+                    elif part.text:
                         yield LLMChunk(type=LLMChunkType.TOKEN, text=part.text)
                     if part.function_call:
                         yield LLMChunk(

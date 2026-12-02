@@ -132,7 +132,8 @@ class AgentOrchestrator:
         model_id: Optional[str] = None,
         client_timezone: Optional[str] = None,
         is_temporary: bool = False,
-        temp_personalized: bool = False
+        temp_personalized: bool = False,
+        thinking: Optional[str] = None
     ):
         self.db = db
         self.session_id = session_id
@@ -143,7 +144,7 @@ class AgentOrchestrator:
         self.is_temporary = is_temporary
         # A personalized temporary chat reads memory but never writes it.
         self.temp_personalized = bool(is_temporary and temp_personalized)
-        self.provider = LLMProviderRegistry.get_provider(model_id)
+        self.provider = LLMProviderRegistry.get_provider(model_id, thinking=thinking)
         # Set by the stream endpoint; .deleted turns True when the chat is deleted mid-reply.
         self.active_stream = None
         self.loop_limiter = LoopLimiter(max_turns=settings.MAX_TOOL_CALLS_PER_TURN)

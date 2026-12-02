@@ -14,6 +14,9 @@ class BaseLLMProvider(ABC):
         self.model_name = model_name
         self.api_key = api_key
         self.base_url = base_url
+        # Set by the registry from the model spec and the user's choice.
+        self.supports_thinking = False
+        self.thinking = "balanced"
 
     @abstractmethod
     async def stream_chat(

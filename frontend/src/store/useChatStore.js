@@ -17,6 +17,18 @@ export const useChatStore = create((set, get) => ({
     set({ selectedModel: model });
   },
 
+  // How hard reasoning models think: fast | balanced | deep. Ignored by other models.
+  thinkingMode:
+    typeof window !== 'undefined'
+      ? localStorage.getItem('bench.thinkingMode') || 'balanced'
+      : 'balanced',
+  setThinkingMode: (thinkingMode) => {
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('bench.thinkingMode', thinkingMode);
+    }
+    set({ thinkingMode });
+  },
+
   prompt: '',
   setPrompt: (prompt) => set({ prompt }),
 

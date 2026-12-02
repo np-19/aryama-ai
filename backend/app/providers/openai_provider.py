@@ -6,6 +6,10 @@ import httpx
 from app.providers.base import BaseLLMProvider
 from app.providers.models import LLMMessage, LLMToolDeclaration, LLMChunk, LLMChunkType, Role
 
+# Thinking tokens Nemotron may spend in balanced mode before it must answer.
+NEMOTRON_BALANCED_BUDGET = 8192
+
+
 class OpenAICompatibleProvider(BaseLLMProvider):
     """
     Universal provider adapter for OpenAI-compatible chat completion APIs,
@@ -79,6 +83,14 @@ class OpenAICompatibleProvider(BaseLLMProvider):
             # No max_tokens: each provider applies its model's own output limit.
         }
 
+        if self.supports_thinking:
+            # Nemotron on NVIDIA NIM. Balanced caps the thinking so a big request still
+            # gets an answer instead of thinking for minutes; deep leaves it uncapped.
+            if self.thinking == "fast":
+                payload["chat_template_kwargs"] = {"enable_thinking": False}
+            elif self.thinking == "balanced":
+                payload["chat_template_kwargs"] = {"reasoning_budget": NEMOTRON_BALANCED_BUDGET}
+
         if tools:
             payload["tools"] = [t.to_openai_schema() for t in tools]
             payload["tool_choice"] = "auto"
@@ -97,21 +109,24 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         try:
             timeout = httpx.Timeout(60.0, connect=15.0)
             async with httpx.AsyncClient(timeout=timeout) as client:
-                # Retry once without stream_options if the provider rejects it.
-                for attempt in range(2):
+                # Retry without an option the provider rejects (stream_options, or the
+                # thinking settings on a model that doesn't take them).
+                for attempt in range(3):
 
                     async with client.stream("POST", url, headers=headers, json=payload) as response:
                         if response.status_code != 200:
                             err_body = await response.aread()
                             err_text = err_body.decode("utf-8", errors="replace")
-                            if (
-                                attempt == 0
-                                and response.status_code == 400
-                                and "stream_options" in err_text
-                                and "stream_options" in payload
-                            ):
-                                payload.pop("stream_options")
-                                continue
+                            if attempt < 2 and response.status_code == 400:
+                                if "stream_options" in err_text and "stream_options" in payload:
+                                    payload.pop("stream_options")
+                                    continue
+                                if "chat_template_kwargs" in payload and any(
+                                    word in err_text
+                                    for word in ("chat_template", "enable_thinking", "reasoning_budget")
+                                ):
+                                    payload.pop("chat_template_kwargs")
+                                    continue
                             yield LLMChunk(
                                 type=LLMChunkType.ERROR,
                                 error=f"Provider {self.model_id} returned status {response.status_code}: {err_text}"
