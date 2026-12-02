@@ -2,6 +2,7 @@ import sys
 import subprocess
 import uuid
 import os
+import hashlib
 import shutil
 import signal
 import resource
@@ -58,12 +59,35 @@ import os
 
 # Safe headless matplotlib setup
 os.environ["MPLBACKEND"] = "Agg"
+_saved_fig_ids = set()
+_sandbox_root = os.path.realpath(os.getcwd())
 try:
     import matplotlib
     matplotlib.use("Agg")
+    # Crop to the drawing, so plots don't arrive with wide white margins
+    # (also for the script's own plt.savefig calls).
+    matplotlib.rcParams["savefig.bbox"] = "tight"
+    matplotlib.rcParams["savefig.pad_inches"] = 0.08
+    from matplotlib.figure import Figure as _MplFigure
     import matplotlib.pyplot as plt
     # Prevent plt.show from discarding figures before auto-export
     plt.show = lambda *args, **kwargs: None
+    _orig_savefig = _MplFigure.savefig
+    def _tracked_savefig(self, *args, **kwargs):
+        res = _orig_savefig(self, *args, **kwargs)
+        fname = args[0] if args else kwargs.get("fname")
+        if isinstance(fname, (str, os.PathLike)):
+            try:
+                saved_path = os.path.realpath(os.fspath(fname))
+                if (
+                    saved_path == _sandbox_root
+                    or saved_path.startswith(_sandbox_root + os.sep)
+                ) and os.path.isfile(saved_path):
+                    _saved_fig_ids.add(id(self))
+            except Exception:
+                pass
+        return res
+    _MplFigure.savefig = _tracked_savefig
 except ImportError:
     plt = None
 
@@ -109,14 +133,17 @@ except Exception:
 finally:
     if plt is not None:
         try:
-            fignums = plt.get_fignums()
-            if fignums:
-                for idx, num in enumerate(fignums):
-                    fig = plt.figure(num)
-                    suffix = f"_{{idx}}" if len(fignums) > 1 else ""
+            unsaved_figs = [
+                plt.figure(num)
+                for num in plt.get_fignums()
+                if id(plt.figure(num)) not in _saved_fig_ids
+            ]
+            if unsaved_figs:
+                for idx, fig in enumerate(unsaved_figs):
+                    suffix = f"_{{idx}}" if len(unsaved_figs) > 1 else ""
                     out_path = os.path.join(r"{plots_dir}", f"{plot_prefix}{{suffix}}.png")
                     fig.savefig(out_path, bbox_inches="tight", dpi=150)
-                plt.close("all")
+            plt.close("all")
         except Exception:
             pass
 
@@ -194,27 +221,46 @@ sys.exit(exit_code)
             elif returncode != 0:
                 error_msg = stderr.strip() or f"Process exited with code {returncode}"
 
-            # Collect and validate all generated images
+            # Collect and validate all generated images (deduplicated by content hash)
             generated_images: List[str] = []
+            seen_hashes: set[str] = set()
+
+            def _file_sha256(path: str) -> str:
+                h = hashlib.sha256()
+                with open(path, "rb") as fp:
+                    for chunk in iter(lambda: fp.read(65536), b""):
+                        h.update(chunk)
+                return h.hexdigest()
 
             # 1. From runner auto-exports in plots_dir
             for f in sorted(os.listdir(plots_dir)):
                 if f.startswith(plot_prefix) and f.endswith(".png"):
                     fp = os.path.join(plots_dir, f)
                     if _validate_image_file(fp, ".png"):
-                        generated_images.append(f"/media/plots/{f}")
+                        digest = _file_sha256(fp)
+                        if digest not in seen_hashes:
+                            seen_hashes.add(digest)
+                            generated_images.append(f"/media/plots/{f}")
 
             # 2. From files saved in sandbox_dir directly by user script (plt.savefig, PIL.save, etc.)
-            new_files = set(os.listdir(sandbox_dir)) - initial_files
-            for nf in sorted(new_files):
-                ext = os.path.splitext(nf)[1].lower()
-                if ext in VALID_IMAGE_EXTENSIONS:
-                    src_path = os.path.join(sandbox_dir, nf)
-                    if _validate_image_file(src_path, ext):
-                        dst_name = f"{plot_prefix}_{nf}"
-                        dst_path = os.path.join(plots_dir, dst_name)
-                        shutil.copy2(src_path, dst_path)
-                        generated_images.append(f"/media/plots/{dst_name}")
+            for root, dirs, files in os.walk(sandbox_dir):
+                dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+                for nf in sorted(files):
+                    if root == sandbox_dir and nf in initial_files:
+                        continue
+                    ext = os.path.splitext(nf)[1].lower()
+                    if ext in VALID_IMAGE_EXTENSIONS:
+                        src_path = os.path.join(root, nf)
+                        if _validate_image_file(src_path, ext):
+                            digest = _file_sha256(src_path)
+                            if digest in seen_hashes:
+                                continue
+                            seen_hashes.add(digest)
+                            rel = os.path.relpath(src_path, sandbox_dir).replace(os.sep, "_")
+                            dst_name = f"{plot_prefix}_{rel}"
+                            dst_path = os.path.join(plots_dir, dst_name)
+                            shutil.copy2(src_path, dst_path)
+                            generated_images.append(f"/media/plots/{dst_name}")
 
             # Prevent memory explosion from huge stdout/stderr output
             MAX_OUTPUT_LEN = 100_000

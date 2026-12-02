@@ -128,7 +128,7 @@ print("Execution success!")
     res = execute_python_code(code)
     assert res["exit_code"] == 0
     assert "Execution success!" in res["stdout"]
-    assert len(res["images"]) >= 1
+    assert len(res["images"]) == 1
 
 def test_audit_security_guardrails():
     """Audits LoopLimiter, ParameterSanitizer, and AuditLogger."""

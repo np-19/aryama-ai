@@ -305,6 +305,19 @@ print("Saved custom chart")
     assert len(res["images"]) >= 1
     assert any("custom_chart.png" in img for img in res["images"])
 
+def test_code_executor_savefig_without_close_no_duplicate():
+    """Regression: plt.savefig() without plt.close() must not export the same plot twice."""
+    script = """
+import matplotlib.pyplot as plt
+plt.plot([4, 8, 18, 35], [0.85, 0.92, 0.97, 0.99])
+plt.title("HNSW Recall vs Latency")
+plt.savefig("recall_latency.png")
+"""
+    res = execute_python_code(script)
+    assert res["exit_code"] == 0
+    assert len(res["images"]) == 1
+    assert any("recall_latency.png" in img for img in res["images"])
+
 def test_code_executor_pil_image_capture():
     """Verify that images generated using Pillow are detected and exported."""
     script = """
