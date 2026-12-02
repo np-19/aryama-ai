@@ -31,6 +31,7 @@ _HEADERS = {
     "timeline": ("title",),
     "choices": ("question", "multi"),
     "form": ("title", "description", "submit"),
+    "ui": ("title", "label"),
 }
 _TITLE_KEY = {"choices": "question"}
 _FORM_FIELD_RE = re.compile(
@@ -43,6 +44,7 @@ _UNIT = {
     "timeline": ("item", "items"),
     "choices": ("option", "options"),
     "form": ("field", "fields"),
+    "ui": ("element", "elements"),
 }
 
 

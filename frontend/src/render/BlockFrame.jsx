@@ -12,6 +12,7 @@ import { Button } from '../components/ui/Button';
 //
 // Props:
 //   kind, title, status, statusTone ('muted' | 'warn')
+//   label     text for the kind label (default: the kind); a ui block shows none without it
 //   actions   [{id, label, onClick, pressed}]  block-specific actions (TABLE/CHART …)
 //   source    the fence text, shown only as the fallback when rendering fails
 //   origin    'model' | 'app'
@@ -63,6 +64,7 @@ export const SourcePanel = ({ source, origin = 'model', note }) => (
 
 const FrameBody = ({
   kind,
+  label,
   title,
   status,
   statusTone,
@@ -85,6 +87,7 @@ const FrameBody = ({
   const [revealed, setRevealed] = useState(false);
   const shownStatus = streaming ? (liveStatus ?? 'streaming') : error ? 'error' : status;
   const tone = error ? 'warn' : statusTone;
+  const kindText = label || (kind === 'ui' ? null : kind);
 
   const allActions = streaming || bare
     ? []
@@ -111,7 +114,9 @@ const FrameBody = ({
       <header onClick={onHeaderClick} className="pt-1 pb-1.5">
         <div className="flex min-h-[28px] items-center justify-between gap-2.5">
           <div className="flex min-w-0 items-baseline gap-2.5 font-mono text-caption">
-            <span className="ledger-kind shrink-0 uppercase tracking-[0.14em]">{kind}</span>
+            {kindText ? (
+              <span className="ledger-kind shrink-0 uppercase tracking-[0.14em]">{kindText}</span>
+            ) : null}
             {origin === 'app' && title ? <span className="truncate text-ink">{title}</span> : null}
             {shownStatus ? (
               <span
@@ -200,7 +205,7 @@ export const BlockFrame = (props) => {
         <Modal
           open={open}
           onClose={() => setOpen(false)}
-          ariaLabel={`${kind}${title ? `: ${title}` : ''}`}
+          ariaLabel={`${props.label || kind}${title ? `: ${title}` : ''}`}
           className="max-w-5xl px-5 pt-3 pb-5"
         >
           <FrameBody {...props} expanded onClose={() => setOpen(false)} />

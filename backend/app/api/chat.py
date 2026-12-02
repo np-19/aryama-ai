@@ -813,7 +813,7 @@ def resolve_is_temporary(requested: Optional[bool], current_user: Optional[User]
     return bool(requested) if current_user is not None else False
 
 REPLY_TO_MAX_BYTES = 1024
-REPLY_TO_KINDS = ("choices", "form")
+REPLY_TO_KINDS = ("choices", "form", "ui")
 REPLY_TO_KEYS = {"message_id", "block_index", "kind"}
 
 def parse_reply_to(raw: Optional[str]) -> Optional[dict]:
@@ -840,7 +840,7 @@ def parse_reply_to(raw: Optional[str]) -> Optional[dict]:
     if isinstance(block_index, bool) or not isinstance(block_index, int) or not 0 <= block_index < 1000:
         raise HTTPException(status_code=400, detail="reply_to.block_index is invalid.")
     if kind not in REPLY_TO_KINDS:
-        raise HTTPException(status_code=400, detail="reply_to.kind must be choices or form.")
+        raise HTTPException(status_code=400, detail="reply_to.kind must be choices, form or ui.")
     return {"message_id": message_id.strip(), "block_index": block_index, "kind": kind}
 
 def enforce_guest_rate_limit(client_ip: str) -> None:

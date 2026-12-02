@@ -118,5 +118,83 @@ Fri 12, 41, 29
 Sat 13, 17, 12
 Sun 14, 13, 9
 ~~~`)
+  },
+  {
+    user: 'Plan 3 days in Kyoto in late March for two people, around 1200 USD without flights.',
+    reply: T(`Late March is cherry blossom season, so book early. Here is a plan that keeps walking reasonable and leaves evenings free.
+
+~~~ui
+label: Itinerary
+title: Kyoto in 3 days, late March
+grid 3
+  metric Budget | 1200 USD | flights excluded
+  metric Hotels | 2 nights + 1 | 140 USD a night
+  metric Walking | 9 km | per day
+tabs
+  tab Day 1
+    list
+      item Fushimi Inari | go before 8am to beat the crowds | done
+      item Nishiki Market | lunch, street food
+      item Gion | evening walk, Hanamikoji street | now
+  tab Day 2
+    text Arashiyama bamboo grove first thing, then the **monkey park** and Tenryu-ji.
+    progress Day 2 bookings | 2 | 3
+  tab Day 3
+    section Morning | 9-12
+      text Kinkaku-ji and Ryoan-ji, 15 minutes apart by bus.
+    section Afternoon
+      text Philosopher's Path while the blossoms are out.
+section Costs | for two
+  table
+    Item | Per day | Total
+    Hotel | 140 | 420
+    Food | 90 | 270
+    Transit | 25 | 75
+  kv
+    Best month: late March to early April
+    Currency: JPY, cards widely taken
+    Transit pass: [ICOCA card](https://www.jr-odekake.net/icoca/)
+callout Hotels near Gion fill up 2 weeks ahead in blossom season. | warn
+details Packing list
+  list
+    - Light rain jacket
+    - Comfortable walking shoes
+    - Cash for small temples
+row
+  button Make it cheaper -> reply: Cut the budget to 800 USD
+  button Add a day -> reply: Add a fourth day with a day trip to Nara
+  button Book hotels | primary
+  link Kyoto guide | https://www.japan.travel/en/destinations/kansai/kyoto/
+~~~
+
+Want me to switch any day around?`)
+  },
+  {
+    user: 'Set up a weekly workout tracker for me.',
+    reply: T(`Here's a starting point. Fill in your details and I'll build the full plan.
+
+~~~ui
+label: Workout plan
+title: Weekly tracker
+grid 4
+  metric Sessions | 3 of 4 | this week
+  metric Minutes | 145 | goal 180
+  metric Streak | 6 weeks
+  metric Rest days | 2
+progress Weekly goal | 145 | 180
+chart bar | Minutes per day | min
+  day, minutes
+  Mon, 40
+  Tue, 0
+  Wed, 55
+  Thu, 0
+  Fri, 50
+section Your details
+  input Goal: select [Strength, Endurance, Mobility] = Strength, required
+  input Days per week: number = 4
+  input Injuries or limits: textarea
+  input Equipment at home: checkbox [Dumbbells, Bands, Pull-up bar]
+  submit Build my plan
+~~~`)
   }
 ];

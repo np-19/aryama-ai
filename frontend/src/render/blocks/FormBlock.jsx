@@ -23,7 +23,8 @@ const Req = () => (
   </span>
 );
 
-function Field({ field, id, value, disabled, invalid, onChange }) {
+// Also used by the ui block's `input` element.
+export function Field({ field, id, value, disabled, invalid, onChange }) {
   const { type, label, options = [], required, name, placeholder } = field;
   const common = { 'data-field': name, disabled, 'aria-invalid': invalid || undefined };
 

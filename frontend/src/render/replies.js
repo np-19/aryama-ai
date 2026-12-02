@@ -4,7 +4,7 @@
 // derived from history: a later user message whose replyTo points at it.
 // block_index counts every fence in the reply (code fences included), in order.
 
-export const INTERACTIVE_KINDS = ['choices', 'form'];
+export const INTERACTIVE_KINDS = ['choices', 'form', 'ui'];
 
 const EMPTY = '—';
 

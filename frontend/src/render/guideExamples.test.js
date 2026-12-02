@@ -18,12 +18,12 @@ describe('backend rendering guide examples', () => {
 
   it('has one closed example per model-written block', () => {
     expect(blocks.map((b) => b.lang).sort()).toEqual(
-      ['chart', 'choices', 'compare', 'form', 'stats', 'timeline'],
+      ['chart', 'choices', 'compare', 'form', 'stats', 'timeline', 'ui'],
     )
     expect(blocks.every((b) => b.closed)).toBe(true)
   })
 
-  it.each(['chart', 'compare', 'stats', 'timeline', 'choices', 'form'])('%s example parses with no warnings', (kind) => {
+  it.each(['chart', 'compare', 'stats', 'timeline', 'choices', 'form', 'ui'])('%s example parses with no warnings', (kind) => {
     const model = parseBlock(blocks.find((b) => b.lang === kind))
     expect(model.warnings).toEqual([])
     expect(model.title || model.question).toBeTruthy()
@@ -38,6 +38,9 @@ describe('backend rendering guide examples', () => {
     expect(byKind.timeline.groups).toHaveLength(3)
     expect(byKind.choices.options).toHaveLength(2)
     expect(byKind.form.fields.map((f) => f.type)).toEqual(['text', 'select', 'checkbox'])
+    expect(byKind.ui.label).toBe('Itinerary')
+    expect(byKind.ui.nodes.map((n) => n.type)).toEqual(['grid', 'tabs', 'callout', 'row'])
+    expect(byKind.ui.interactive).toBe(true)
     expect(byKind.form.submit).toBe('Prepare config')
   })
 })

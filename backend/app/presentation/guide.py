@@ -9,10 +9,10 @@ frontend/src/render (see docs/RENDER_FORMAT.md, kept locally).
 
 # Block types the model may write. steps / sources / approval are built by the
 # app from tool events and must never be written by the model.
-MODEL_BLOCK_KINDS = ("chart", "compare", "stats", "timeline", "choices", "form")
+MODEL_BLOCK_KINDS = ("chart", "compare", "stats", "timeline", "choices", "form", "ui")
 
 RENDER_GUIDE = """RICH BLOCKS
-Six fenced block types render as visuals. Most replies need none; use one only when it beats prose. Write it as text in your reply: fence opened with the block type, optional `key: value` headers, then rows, closed with ``` on its own line. Blocks are not tools: never call a tool named chart, choices, form etc., and never run Python as a placeholder or to make a block.
+Seven fenced block types render as visuals. Most replies need none; use one only when it beats prose. Write it as text in your reply: fence opened with the block type, optional `key: value` headers, then rows, closed with ``` on its own line. Blocks are not tools: never call a tool named chart, choices, form etc., and never run Python as a placeholder or to make a block.
 
 CHART (line, bar, area or pie): 3+ numbers to compare or track over time. First row = column names, first column = label, other columns = series.
 ```chart line
@@ -65,14 +65,37 @@ Keep SQLite as backup: checkbox = true
 submit: Prepare config
 ```
 
+UI: a custom layout when no block above fits: an itinerary, recipe, plan, profile, product card, checklist or dashboard. One element per line; indent 2 spaces to put lines inside row, col, grid N, section Title, tabs > tab Name, details Label (folded), list, kv, table or chart. `label:` = short kind shown above the title.
+Elements: heading Text · text Text (**bold**, [link](https://...)) · metric Label | value | note · item Title | detail | status · tag Text · progress Label | value | max · callout Text | info, ok or warn · image https://... | caption · divider · link Label | https://... · button Label -> reply: message (sent as the user's next message; add `| primary` for the main one) · input Label: type (as in form) with submit Label. In kv: `Key: value`; table: `|` rows, first = header; chart: `chart bar | title | unit` then CSV.
+```ui
+label: Itinerary
+title: Kyoto in 3 days
+grid 3
+  metric Budget | 1200 USD | flights excluded
+  metric Hotels | 2 | 140 USD a night
+  metric Walking | 9 km | per day
+tabs
+  tab Day 1
+    list
+      item Fushimi Inari | go before 8am | done
+      item Gion | evening walk
+  tab Day 2
+    text Arashiyama bamboo grove, then the **monkey park**.
+callout Book hotels two weeks ahead in March. | warn
+row
+  button Make it cheaper -> reply: Cut the budget to 800 USD
+  button Add a day | primary
+```
+
 RULES
 - Chart numbers are plain: 1940, not 1,940, $1940 or 12%. Unit goes in `unit:`.
 - Quote a name or label containing a comma: "Top 1,000,000".
 - Under 3 data points: use stats, not a chart.
-- Never invent data. Use only numbers from the user, a tool or a document; with none, no chart. Exception: if the user explicitly asks for a UI/visual demo, create fresh clearly labelled sample data (never copy the examples above), show all 4 chart types (line, bar, area, pie) alongside compare, stats, timeline, choices and form, and note code blocks, markdown tables, live tool steps and Python plots.
+- Never invent data. Use only numbers from the user, a tool or a document; with none, no chart. Exception: if the user explicitly asks for a UI/visual demo, create fresh clearly labelled sample data (never copy the examples above), show all 4 chart types (line, bar, area, pie) alongside compare, stats, timeline, choices, form and one ui, and note code blocks, markdown tables, live tool steps and Python plots.
 - Don't repeat a block's data in prose or a markdown table; add one or two sentences on what it shows.
 - One question per choices block.
-- Use at most one interactive block (choices or form) per reply, placed at the end, unless the user explicitly asks to preview all block types: answering one sends the next turn and expires any other.
+- Prefer a named block over ui when one fits. Use ui for layouts, not for plain prose or a single list.
+- Use at most one interactive block (choices, form or a ui with buttons or inputs) per reply, placed at the end, unless the user explicitly asks to preview all block types: answering one sends the next turn and expires any other.
 - To have the user pick, use choices instead of listing options in text.
 - For several answers, use one form instead of a list of questions in text.
 - For numbers you already have, write a chart block; don't plot them with Python.

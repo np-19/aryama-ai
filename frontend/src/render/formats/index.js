@@ -4,6 +4,7 @@ import { parseCompare } from './compare';
 import { parseForm } from './form';
 import { parseStats } from './stats';
 import { parseTimeline } from './timeline';
+import { parseUi } from './ui';
 
 // Fence language → parser(lines, arg). Only these are model-written blocks.
 export const BLOCK_PARSERS = {
@@ -13,6 +14,7 @@ export const BLOCK_PARSERS = {
   timeline: parseTimeline,
   choices: parseChoices,
   form: parseForm,
+  ui: parseUi,
 };
 
 export const isBlockLang = (lang) => Object.hasOwn(BLOCK_PARSERS, lang);
@@ -26,6 +28,7 @@ export function hasBlockContent(model) {
     case 'timeline': return (model.groups?.length || 0) >= 1;
     case 'choices': return (model.options?.length || 0) >= 1;
     case 'form': return (model.fields?.length || 0) >= 1;
+    case 'ui': return (model.nodes?.length || 0) >= 1;
     default: return false;
   }
 }

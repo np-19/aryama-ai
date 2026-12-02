@@ -671,7 +671,8 @@
 }
 
 .ledger-block[data-kind="chart"],
-.ledger-block[data-kind="sources"] {
+.ledger-block[data-kind="sources"],
+.ledger-block[data-kind="ui"] {
   --k: var(--c1);
 }
 .ledger-block[data-kind="compare"] {

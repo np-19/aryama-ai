@@ -15,7 +15,7 @@ const REQUIRED_WITH_HINT = /(?:^|,)\s*\(?required\)?\s*\(([^)]+)\)\s*$/i;
 const EXAMPLE_DEF = /^(?:e\.g\.?|ex:|example:)\s+/i;
 
 // `Label: type [opt, opt] = default, required` → field or null.
-function parseField(line) {
+export function parseField(line) {
   const s = stripBullet(line);
   const i = s.indexOf(':');
   if (i <= 0) return null;
