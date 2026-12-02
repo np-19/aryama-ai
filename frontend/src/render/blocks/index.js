@@ -7,10 +7,11 @@ import { StatsBlock } from './StatsBlock';
 import { TimelineBlock } from './TimelineBlock';
 import { UiBlock } from './UiBlock';
 import { MermaidBlock } from './MermaidBlock';
+import { AppBlock } from './AppBlock';
 
 // Block kind → React component({model, source, seg, streaming}). The component
 // renders its own BlockFrame so it can add block-specific actions (TABLE/CHART …).
-// Interactive kinds (choices, form, ui) also get `interaction` (see MessageContent).
+// Interactive kinds (choices, form, ui, app) also get `interaction` (see MessageContent).
 export const BLOCK_RENDERERS = {
   chart: ChartBlock,
   compare: CompareBlock,
@@ -22,4 +23,5 @@ export const BLOCK_RENDERERS = {
   mermaid: MermaidBlock,
   // DOMPurify loads with the first drawing.
   svg: lazy(() => import('./SvgBlock').then((m) => ({ default: m.SvgBlock }))),
+  app: AppBlock,
 };

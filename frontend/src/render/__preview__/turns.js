@@ -242,5 +242,42 @@ $$
 <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
 </svg>
 ~~~`)
+  },
+  {
+    user: 'Make me a small simulation of a bouncing ball I can tweak.',
+    reply: T(`Drag the sliders to change gravity and bounce. Press SEND to tell me the settings you like.
+
+~~~app
+title: Bouncing ball
+<div style="display:flex;gap:16px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
+  <label>Gravity <input id="g" type="range" min="1" max="30" value="12"></label>
+  <label>Bounce <input id="b" type="range" min="10" max="95" value="75"></label>
+  <button id="reset">Reset</button>
+  <button class="primary" id="send">Send</button>
+</div>
+<canvas id="c" width="680" height="220" style="width:100%;border:1px solid var(--line)"></canvas>
+<p id="info" style="font-family:'IBM Plex Mono',monospace;font-size:12px;color:var(--muted)"></p>
+<script>
+localStorage.setItem('runs', String(Number(localStorage.getItem('runs') || 0) + 1));
+let net = 'fetch blocked';
+fetch('https://example.com').then(() => { net = 'fetch ALLOWED'; }).catch(() => {});
+const ctx = c.getContext('2d');
+let y = 20, v = 0;
+const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n);
+function step() {
+  v += g.value / 60; y += v;
+  if (y > c.height - 14) { y = c.height - 14; v = -v * b.value / 100; }
+  ctx.clearRect(0, 0, c.width, c.height);
+  ctx.fillStyle = css('--c1');
+  ctx.beginPath(); ctx.arc(c.width / 2, y, 12, 0, Math.PI * 2); ctx.fill();
+  info.textContent = 'runs ' + localStorage.getItem('runs') + ' · ' + net + ' · chart.js ' + (window.Chart ? 'loaded' : 'not loaded');
+  requestAnimationFrame(step);
+}
+step();
+reset.onclick = () => { y = 20; v = 0; };
+send.onclick = () => aryama.reply('Gravity ' + g.value + ', bounce ' + b.value + '%');
+</script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+~~~`)
   }
 ];

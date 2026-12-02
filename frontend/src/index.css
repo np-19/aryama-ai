@@ -690,15 +690,18 @@
   --k: var(--c5);
 }
 .ledger-block[data-kind="choices"],
-.ledger-block[data-kind="form"] {
+.ledger-block[data-kind="form"],
+.ledger-block[data-kind="app"] {
   --k: var(--accent);
 }
 /* When App accent is Mono but Block colours are Soft/Rich, keep interactive
    block rules in the block palette instead of a stark 2px black bar. */
 :root:not([data-app-palette]) .ledger-block[data-kind="choices"],
 :root:not([data-app-palette]) .ledger-block[data-kind="form"],
+:root:not([data-app-palette]) .ledger-block[data-kind="app"],
 [data-app-palette="mono"] .ledger-block[data-kind="choices"],
-[data-app-palette="mono"] .ledger-block[data-kind="form"] {
+[data-app-palette="mono"] .ledger-block[data-kind="form"],
+[data-app-palette="mono"] .ledger-block[data-kind="app"] {
   --k: var(--c1);
   --pick-tint: var(--hover);
 }

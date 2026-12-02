@@ -9,10 +9,10 @@ frontend/src/render (see docs/RENDER_FORMAT.md, kept locally).
 
 # Block types the model may write. steps / sources / approval are built by the
 # app from tool events and must never be written by the model.
-MODEL_BLOCK_KINDS = ("chart", "compare", "stats", "timeline", "choices", "form", "ui", "mermaid", "svg")
+MODEL_BLOCK_KINDS = ("chart", "compare", "stats", "timeline", "choices", "form", "ui", "mermaid", "svg", "app")
 
 RENDER_GUIDE = """RICH BLOCKS
-Nine fenced block types render as visuals. Most replies need none; use one only when it beats prose. Write it as text in your reply: fence opened with the block type, optional `key: value` headers, then rows, closed with ``` on its own line. Blocks are not tools: never call a tool named chart, choices, form etc., and never run Python as a placeholder or to make a block.
+Ten fenced block types render as visuals. Most replies need none; use one only when it beats prose. Write it as text in your reply: fence opened with the block type, optional `key: value` headers, then rows, closed with ``` on its own line. Blocks are not tools: never call a tool named chart, choices, form etc., and never run Python as a placeholder or to make a block.
 
 CHART (line, bar, area or pie): 3+ numbers to compare or track over time. First row = column names, first column = label, other columns = series.
 ```chart line
@@ -101,6 +101,18 @@ SVG: a simple drawing nothing else can show (a shape, layout sketch, icon, geome
 <svg viewBox="0 0 160 60"><title>Request path</title><rect x="4" y="14" width="44" height="32" fill="none" stroke="currentColor"/><path d="M48 30h60" stroke="var(--c1)" stroke-width="2"/><circle cx="130" cy="30" r="16" fill="var(--c2)"/></svg>
 ```
 
+APP: a small interactive page that needs code to run: a calculator, simulation, game, quiz with logic, or interactive explainer. One self-contained HTML page (CSS and JS inline), optional `title:` first line. It runs sandboxed: no network or fetch; scripts and styles may load only from cdn.jsdelivr.net, unpkg.com or cdnjs.cloudflare.com. The app's colours are set as CSS variables (--ink, --muted, --line, --canvas, --raised, --accent, --c1 to --c5) and buttons and inputs are already styled; don't set page backgrounds or fonts. `aryama.reply("text")` sends the user's next message.
+```app
+title: Tip calculator
+<label>Bill <input id="bill" type="number" value="40"></label>
+<label>Tip <input id="tip" type="range" min="0" max="30" value="15"></label>
+<p id="out"></p>
+<script>
+const show = () => out.textContent = `Tip ${tip.value}%: ${(bill.value * tip.value / 100).toFixed(2)}`;
+bill.oninput = tip.oninput = show; show();
+</script>
+```
+
 MATH: write LaTeX in the text: $x^2$ inline, $$...$$ on its own lines for display. Never put math in code blocks; write money as $5, never $5$.
 
 RULES
@@ -110,6 +122,7 @@ RULES
 - Never invent data. Use only numbers from the user, a tool or a document; with none, no chart. Exception: if the user explicitly asks for a UI/visual demo, create fresh clearly labelled sample data (never copy the examples above), show all 4 chart types (line, bar, area, pie) alongside compare, stats, timeline, choices, form and one ui, and note code blocks, markdown tables, live tool steps and Python plots.
 - Don't repeat a block's data in prose or a markdown table; add one or two sentences on what it shows.
 - One question per choices block.
+- Prefer a named block over ui, and ui over app; use app only when something must be computed or animated live.
 - Prefer a named block over ui when one fits. Use ui for layouts, not for plain prose or a single list.
 - Use at most one interactive block (choices, form or a ui with buttons or inputs) per reply, placed at the end, unless the user explicitly asks to preview all block types: answering one sends the next turn and expires any other.
 - To have the user pick, use choices instead of listing options in text.
