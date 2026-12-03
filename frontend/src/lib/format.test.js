@@ -1,0 +1,25 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { formatAge } from './format';
+
+describe('formatAge', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 11, 3, 12, 0, 0));
+  });
+  afterEach(() => vi.useRealTimers());
+
+  const ago = (ms) => new Date(Date.now() - ms).toISOString();
+
+  it('gives a short age for tight rows', () => {
+    expect(formatAge(ago(20 * 1000))).toBe('now');
+    expect(formatAge(ago(5 * 60 * 1000))).toBe('5m');
+    expect(formatAge(ago(2 * 3600 * 1000))).toBe('2h');
+    expect(formatAge(ago(3 * 86400 * 1000))).toBe('3d');
+  });
+
+  it('falls back to a short date after a week, and to nothing for bad input', () => {
+    expect(formatAge(new Date(2026, 10, 18).toISOString())).toMatch(/18/);
+    expect(formatAge(null)).toBe('');
+    expect(formatAge('not a date')).toBe('');
+  });
+});

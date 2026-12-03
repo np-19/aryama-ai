@@ -97,7 +97,7 @@ export const InspectorDrawer = () => {
             animate={isOverlay && !reducedMotion ? { x: 0 } : { opacity: 1 }}
             exit={isOverlay ? (reducedMotion ? { opacity: 0 } : { x: '100%' }) : { opacity: 0 }}
             transition={MOTION_TRANSITION}
-            className="fixed inset-y-0 right-0 z-50 flex h-full w-full max-w-[420px] flex-col border-l border-line bg-panel lg:static lg:z-auto lg:w-[368px] lg:max-w-none"
+            className="fixed inset-y-0 right-0 z-50 flex h-full w-full max-w-[340px] flex-col border-l border-line bg-panel lg:static lg:z-auto lg:w-[304px] lg:max-w-none"
             aria-label="Inspector"
           >
             <div className="flex h-10 shrink-0 items-center border-b border-line pr-1.5">
@@ -108,9 +108,9 @@ export const InspectorDrawer = () => {
                 idPrefix="inspector-tab"
                 panelId="inspector-panel"
                 ariaLabel="Inspector sections"
-                className="self-stretch"
+                className="self-stretch pl-1"
               />
-              <IconButton label="Close inspector" onClick={closeInspector} className="ml-1.5">
+              <IconButton label="Close inspector" onClick={closeInspector} className="ml-auto">
                 <X />
               </IconButton>
             </div>

@@ -37,6 +37,19 @@ export const formatRelative = (value) => {
   return formatDateShort(value);
 };
 
+// Short age for tight rows (sidebar chat list): now, 5m, 2h, 3d, then "18 Nov".
+export const formatAge = (value) => {
+  if (!value) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  const seconds = Math.max(0, Math.round((Date.now() - date.getTime()) / 1000));
+  if (seconds < 60) return 'now';
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}m`;
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)}h`;
+  if (seconds < 604800) return `${Math.floor(seconds / 86400)}d`;
+  return formatDateShort(value);
+};
+
 export const getSessionGroup = (value) => {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return 'Older';

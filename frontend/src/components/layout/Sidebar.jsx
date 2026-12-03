@@ -26,7 +26,7 @@ import { useUIStore } from '../../store/useUIStore';
 import { useIsMobile } from '../../hooks/useIsMobile';
 import { CreateSpaceModal } from '../spaces/CreateSpaceModal';
 import { Kbd } from '../ui/Kbd';
-import { formatRelative, groupSessions, initialsFor } from '../../lib/format';
+import { formatAge, formatDateTime, groupSessions, initialsFor } from '../../lib/format';
 import { shortcut } from '../../lib/keys';
 import { deleteWithUndo, usePendingDeletes } from '../../lib/deleteWithUndo';
 import { MOTION_TRANSITION, useMotionSafe } from '../../lib/motion';
@@ -39,7 +39,9 @@ const EMPTY_SPACES = [];
 /** One chat in the sidebar, used both at the top level and inside a Space. */
 const SessionRow = ({ session, active, renaming, renameDraft, onRenameDraft, onOpen, onStartRename, onCommitRename, onCancelRename, onDelete }) => {
   const title = session.title || 'Untitled chat';
-  const time = formatRelative(session.updated_at || session.created_at);
+  const stamp = session.updated_at || session.created_at;
+  const age = formatAge(stamp);
+  const time = formatDateTime(stamp);
   return (
     <ListRow as="div" selected={active} density="compact">
       {renaming ? (
@@ -71,7 +73,16 @@ const SessionRow = ({ session, active, renaming, renameDraft, onRenameDraft, onO
           >
             {title}
           </PlainButton>
-          <div className="flex shrink-0 items-center opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100">
+          {/* Age of the last message; on hover (desktop) the row actions take its place. */}
+          {age ? (
+            <time
+              dateTime={stamp}
+              className="hidden shrink-0 pl-1.5 pr-1 font-mono text-caption tabular-nums text-note md:block md:group-hover:hidden md:group-focus-within:hidden"
+            >
+              {age}
+            </time>
+          ) : null}
+          <div className="flex shrink-0 items-center md:hidden md:group-hover:flex md:group-focus-within:flex">
             <IconButton size="sm" label={`Rename ${title}`} title="Rename chat" onClick={onStartRename}>
               <Pencil />
             </IconButton>

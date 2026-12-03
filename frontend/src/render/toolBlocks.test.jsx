@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { normalizeTool } from '../lib/messages';
 import { useUIStore } from '../store/useUIStore';
@@ -175,7 +175,7 @@ describe('SourcesButton', () => {
     expect(link).toHaveAttribute('rel', expect.stringContaining('noopener'));
 
     await user.keyboard('{Escape}');
-    expect(screen.queryByRole('dialog', { name: 'Sources' })).toBeNull();
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Sources' })).toBeNull());
   });
 
   it('renders nothing without web results', () => {

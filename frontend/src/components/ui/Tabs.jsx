@@ -2,7 +2,7 @@ import { cn } from '../../lib/cn';
 import { handleTabKeyDown } from '../../lib/tabs';
 
 // The one tab strip (WAI-ARIA tabs, arrow keys move and select).
-//   variant "bar": equal-width mono tabs with an accent underline (inspector)
+//   variant "bar": compact mono tabs sized to their text, accent underline (inspector)
 //   variant "nav": section list, a row on phones and a column from sm up (settings)
 // items: [{ id, label, count? }]. Tab ids are `${idPrefix}-${id}`.
 
@@ -13,7 +13,7 @@ const tabClass = (variant, active) =>
         active ? 'border-accent bg-accent-tint text-ink' : 'text-muted hover:bg-hover hover:text-ink'
       )
     : cn(
-        'relative flex flex-1 items-center justify-center gap-1.5 font-mono text-caption uppercase tracking-[0.12em] transition-colors',
+        'relative flex items-center gap-1 px-2.5 font-mono text-caption uppercase tracking-[0.08em] transition-colors',
         active ? 'text-ink' : 'text-muted hover:bg-hover hover:text-ink'
       );
 
@@ -48,7 +48,7 @@ export const Tabs = ({ items, value, onChange, idPrefix, panelId, ariaLabel, var
           >
             <span className="truncate">{item.label}</span>
             {item.count > 0 && (
-              <span className="text-caption text-note">{String(item.count).padStart(2, '0')}</span>
+              <span className="text-caption tabular-nums text-note">{item.count}</span>
             )}
             {variant === 'bar' && active && (
               <span className="absolute inset-x-0 bottom-0 h-0.5 bg-accent" />
