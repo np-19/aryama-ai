@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { ArrowUp, FileText, Paperclip, Square, X } from 'lucide-react';
 import { toast } from 'sonner';
@@ -40,6 +40,10 @@ export const ChatComposer = ({
   const fileInputRef = useRef(null);
   const dragDepthRef = useRef(0);
   const [isDragging, setIsDragging] = useState(false);
+  // Once the text wraps past one line, it takes the full width and the tools move
+  // to a row below, instead of leaving a dead column above the model and send
+  // buttons. It stays stacked until the box is emptied, so it never flickers.
+  const [stacked, setStacked] = useState(false);
 
   const prompt = useChatStore((state) => state.prompt);
   const setPrompt = useChatStore((state) => state.setPrompt);
@@ -73,11 +77,15 @@ export const ChatComposer = ({
     if (!textarea) return;
     textarea.style.height = 'auto';
     textarea.style.height = `${Math.min(textarea.scrollHeight, 200)}px`;
+    // One line is 36px (24px line + 12px padding).
+    if (!prompt) setStacked(false);
+    else if (textarea.scrollHeight > 44) setStacked(true);
   };
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     resizeTextarea();
-  }, [prompt]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- re-measure when the text or the layout changes
+  }, [prompt, stacked]);
 
   useEffect(() => {
     if (!focusRequested) return undefined;
@@ -320,7 +328,13 @@ export const ChatComposer = ({
           </div>
         )}
 
-        <div className="flex flex-wrap items-end gap-x-2 gap-y-1 px-2.5 py-2 sm:flex-nowrap">
+        <div
+          data-stacked={stacked ? 'true' : undefined}
+          className={cn(
+            'flex flex-wrap items-end gap-x-2 gap-y-1 px-2.5 py-2',
+            !stacked && 'sm:flex-nowrap'
+          )}
+        >
           <input
             ref={fileInputRef}
             type="file"
@@ -367,10 +381,13 @@ export const ChatComposer = ({
             }}
             placeholder={placeholder || 'Ask anything or describe a task…'}
             aria-label="Message"
-            className="order-first max-h-[200px] min-h-[36px] w-full resize-none sm:order-none sm:w-auto sm:flex-1 bg-transparent py-1.5 text-body leading-6 text-ink outline-none placeholder:text-note"
+            className={cn(
+              'order-first max-h-[200px] min-h-[36px] w-full resize-none bg-transparent py-1.5 text-body leading-6 text-ink outline-none placeholder:text-note',
+              stacked ? 'px-1.5' : 'sm:order-none sm:w-auto sm:flex-1'
+            )}
           />
 
-          <div className="ml-auto sm:ml-0">
+          <div className={cn('ml-auto', !stacked && 'sm:ml-0')}>
             <ModelSelector />
           </div>
 
