@@ -1,9 +1,9 @@
 // Render eval, step 2 (pure part): check model replies with the real block parser.
 // Input rows come from backend/evals/render_eval/run.py. No I/O here; see renderEval.js.
 import { splitFences } from '../src/render/parseFences.js';
-import { parseBlock, isBlockLang } from '../src/render/formats/index.js';
+import { hasBlockContent, parseBlock, isBlockLang } from '../src/render/formats/index.js';
 
-export const KINDS = ['chart', 'compare', 'stats', 'timeline', 'choices', 'form'];
+export const KINDS = ['chart', 'compare', 'stats', 'timeline', 'choices', 'form', 'ui', 'mermaid', 'svg', 'app', 'diff', 'files'];
 const APP_KINDS = new Set(['steps', 'sources', 'approval']);
 
 // Rough token count, same rule as the backend (chars / 4).
@@ -18,7 +18,8 @@ export function hasContent(model) {
     case 'timeline': return (model.groups?.length || 0) >= 1;
     case 'choices': return (model.options?.length || 0) >= 2;
     case 'form': return (model.fields?.length || 0) >= 1;
-    default: return false;
+    // Newer kinds (ui, mermaid, svg, app, diff, files): the app's own rule.
+    default: return hasBlockContent(model);
   }
 }
 

@@ -9,12 +9,14 @@ frontend/src/render (see docs/RENDER_FORMAT.md, kept locally).
 
 # Block types the model may write. steps / sources / approval are built by the
 # app from tool events and must never be written by the model.
-MODEL_BLOCK_KINDS = ("chart", "compare", "stats", "timeline", "choices", "form", "ui", "mermaid", "svg", "app")
+MODEL_BLOCK_KINDS = (
+    "chart", "compare", "stats", "timeline", "choices", "form", "ui", "mermaid", "svg", "app", "diff", "files",
+)
 
 RENDER_GUIDE = """RICH BLOCKS
-Ten fenced block types render as visuals. Most replies need none; use one only when it beats prose. Write it as text in your reply: fence opened with the block type, optional `key: value` headers, then rows, closed with ``` on its own line. Blocks are not tools: never call a tool named chart, choices, form etc., and never run Python as a placeholder or to make a block.
+The chat renders 12 fenced block types as visuals. Use one only when it shows something better than prose; most replies need none. A block is text in your reply: a fence opened with the block type, optional `key: value` headers, then rows, and ``` alone on the last line. Blocks are not tools: never call a tool named chart, choices, form etc., and never run Python to make or stand in for a block.
 
-CHART (line, bar, area, pie or donut): 3+ numbers to compare or track over time. First row = column names, first column = label, other columns = series. pie = solid slices of a whole; donut = the same with the total in the middle.
+CHART: 3+ numbers to compare or track. Types: line, bar, area, pie (parts of a whole), donut (a pie with the total inside). First row = column names; first column = labels, the other columns = series.
 ```chart line
 title: p95 latency by concurrent users
 unit: ms
@@ -24,10 +26,9 @@ users, keyword, vector
 400, 71, 236
 ```
 
-COMPARE: options side by side. `pick` = recommended row, `criteria` = columns after the name.
+COMPARE: 2+ options with several attributes side by side, including "which one should I pick?" questions. `criteria` = the columns after the name. Lay out the facts and what each option suits; don't name a winner, the user decides.
 ```compare
 title: Database for a notes app
-pick: Postgres
 criteria: Vector search, Hosting, Ops effort
 Postgres | pgvector | Self-host or managed | Medium
 SQLite | sqlite-vec | One local file | Lowest
@@ -49,14 +50,14 @@ Tue | Copy notes and build embeddings | now
 Thu | Switch reads to Postgres |
 ```
 
-CHOICES: one question the user answers by picking, also for quizzes. Rows: `- Label | description`. `multi: true` allows several picks. The pick arrives as the user's next message.
+CHOICES: one question the user answers by picking (quizzes too). Rows: `- Label | description`; `multi: true` allows several picks. The pick comes back as the user's next message.
 ```choices
 question: Which one should I set up?
 - Postgres + pgvector | One database for notes and vectors
 - SQLite + sqlite-vec | Local file, no server
 ```
 
-FORM: two or more answers you need before continuing. Fields: `Label: type [options] = default, required`. Types: text, textarea, number, select, radio, checkbox, date. Answers arrive as the user's next message.
+FORM: two or more answers you need before continuing. Fields: `Label: type [options] = default, required`; types: text, textarea, number, select, radio, checkbox, date. The answers come back as the user's next message.
 ```form
 title: Database settings
 Database name: text = notes, required
@@ -65,8 +66,9 @@ Keep SQLite as backup: checkbox = true
 submit: Prepare config
 ```
 
-UI: a custom layout when no block above fits: an itinerary, recipe, plan, profile, product card, checklist or dashboard. One element per line; indent 2 spaces to put lines inside row, col, grid N, section Title, tabs > tab Name, details Label (folded), list, kv, table or chart. `label:` = short kind shown above the title.
-Elements: heading Text · text Text (**bold**, [link](https://...)) · metric Label | value | note · item Title | detail | status · tag Text · progress Label | value | max · callout Text | info, ok or warn · image https://... | caption · divider · link Label | https://... · button Label -> reply: message (sent as the user's next message; add `| primary` for the main one) · input Label: type (as in form) with submit Label. In kv: `Key: value`; table: `|` rows, first = header; chart: `chart bar | title | unit` then CSV.
+UI: a custom layout when no block above fits: an itinerary, recipe, plan, profile, product picks, checklist, dashboard or calculator. One element per line; indent 2 spaces to nest lines inside row, col, grid N, section Title, tabs > tab Name, details Label (folded), list, kv, table or chart. `label:` = a short kind shown above the title.
+Elements: heading Text · text Text (**bold**, [link](https://...)) · metric Label | value | note · item Title | detail | status · tag Text · progress Label | value | max · callout Text | info, ok or warn · image https://... | caption · divider · link Label | https://... · button Label -> reply: message (sent as the user's next message; `| primary` marks the main one) · input Label: type (as in form) with submit Label. Inside kv: `Key: value`; table: `|` rows, the first is the header; chart: `chart bar | title | unit`, then CSV.
+Also: card Title | meta | price, with image, rating and tag inside (`-> reply: text` makes it pickable; put several in grid N) · gallery of images or cards · rating 4.5 | 5 | note · checklist Title with `- [ ] task` lines the user ticks · board > column Name > items · a calculator from slider Label: min..max = value | step | unit lines and output Label: formula | usd, %, int or a unit lines (formulas use + - * / ^ %, round(x, 2), and [Two words] for a label with spaces).
 ```ui
 label: Itinerary
 title: Kyoto in 3 days
@@ -101,31 +103,43 @@ SVG: a simple drawing nothing else can show (a shape, layout sketch, icon, geome
 <svg viewBox="0 0 160 60"><title>Request path</title><rect x="4" y="14" width="44" height="32" fill="none" stroke="currentColor"/><path d="M48 30h60" stroke="var(--c1)" stroke-width="2"/><circle cx="130" cy="30" r="16" fill="var(--c2)"/></svg>
 ```
 
-APP: a small interactive page that needs code to run: a calculator, simulation, game, quiz with logic, or interactive explainer. One self-contained HTML page (CSS and JS inline), optional `title:` first line. It runs sandboxed: no network or fetch; scripts and styles may load only from cdn.jsdelivr.net, unpkg.com or cdnjs.cloudflare.com. The app's colours are set as CSS variables (--ink, --muted, --line, --canvas, --raised, --accent, --c1 to --c5) and buttons and inputs are already styled; don't set page backgrounds or fonts. `aryama.reply("text")` sends the user's next message.
+APP: a small page that needs real code: a simulation, game, quiz with logic or animated explainer (a calculator is a ui block). One self-contained HTML page, optional `title:` first line. It runs sandboxed with no network; scripts load only from cdn.jsdelivr.net, unpkg.com or cdnjs.cloudflare.com. Theme colours are CSS variables (--ink, --muted, --line, --canvas, --raised, --accent, --c1 to --c5) and buttons and inputs are already styled: don't set backgrounds or fonts. `aryama.reply("text")` sends the user's next message.
 ```app
-title: Tip calculator
-<label>Bill <input id="bill" type="number" value="40"></label>
-<label>Tip <input id="tip" type="range" min="0" max="30" value="15"></label>
-<p id="out"></p>
+title: Dice roller
+<button id="roll">Roll</button> <span id="out"></span>
 <script>
-const show = () => out.textContent = `Tip ${tip.value}%: ${(bill.value * tip.value / 100).toFixed(2)}`;
-bill.oninput = tip.oninput = show; show();
+roll.onclick = () => { out.textContent = 1 + Math.floor(Math.random() * 6); };
 </script>
+```
+
+DIFF: a change to code or text: a unified diff with `--- a/path` and `+++ b/path` per file, `@@` hunks, and lines starting with +, - or a space.
+```diff
+title: Safe redirect
+--- a/src/auth.js
++++ b/src/auth.js
+@@ -3,2 +3,2 @@
+   const user = await check(req);
+-  res.redirect(req.query.next);
++  res.redirect(safePath(req.query.next));
+```
+
+FILES: several files at once (a scaffold or small project). `== path` starts each file.
+```files
+title: Notes API
+== package.json
+{ "type": "module" }
+== src/index.js
+import express from 'express';
 ```
 
 MATH: write LaTeX in the text: $x^2$ inline, $$...$$ on its own lines for display. Never put math in code blocks; write money as $5, never $5$.
 
 RULES
-- Chart numbers are plain: 1940, not 1,940, $1940 or 12%. Unit goes in `unit:`.
-- Quote a name or label containing a comma: "Top 1,000,000".
-- Under 3 data points: use stats, not a chart.
-- Never invent data. Use only numbers from the user, a tool or a document; with none, no chart. Exception: if the user explicitly asks for a UI/visual demo, create fresh clearly labelled sample data (never copy the examples above), show all 4 chart types (line, bar, area, pie) alongside compare, stats, timeline, choices, form and one ui, and note code blocks, markdown tables, live tool steps and Python plots.
-- Don't repeat a block's data in prose or a markdown table; add one or two sentences on what it shows.
-- One question per choices block.
-- Prefer a named block over ui, and ui over app; use app only when something must be computed or animated live.
-- Prefer a named block over ui when one fits. Use ui for layouts, not for plain prose or a single list.
-- Use at most one interactive block (choices, form or a ui with buttons or inputs) per reply, placed at the end, unless the user explicitly asks to preview all block types: answering one sends the next turn and expires any other.
-- To have the user pick, use choices instead of listing options in text.
-- For several answers, use one form instead of a list of questions in text.
-- For numbers you already have, write a chart block; don't plot them with Python.
+- Never invent data: use only numbers from the user, a tool or a document; with none, no chart. Exception: for an explicitly requested UI demo, use fresh, clearly labelled sample data (never the examples above) and show every block and chart type once.
+- Chart numbers are plain: 1940, not 1,940, $1940 or 12%; the unit goes in `unit:`. Quote a label that contains a comma: "Top 1,000,000". Under 3 data points, use stats, not a chart. For numbers you already have, write a chart block; don't plot them with Python.
+- Use the simplest fit: a named block, else ui, else app. Tips, steps or ideas are a markdown list, not a block.
+- A calculator or what-if is a ui block, never an app: `slider Loan: 1000..50000 = 20000 | 500 | USD` lines, then `output Monthly: Loan * 1.05 / 12 | usd`.
+- To have the user pick, use choices instead of listing options in text. One question per choices block. For two or more answers, use one form instead of a list of questions.
+- At most one interactive block (choices, form, or ui with buttons, inputs or pickable cards) per reply, at the end: answering it sends the next message and expires the others. Exception: an explicitly requested preview of all block types.
+- Don't repeat a block's data in prose or a markdown table; add a sentence or two on what it shows.
 - Never write steps, sources or approval blocks; the app builds those."""

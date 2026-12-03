@@ -51,6 +51,8 @@ _UNIT = {
     "mermaid": ("line", "lines"),
     "svg": ("line", "lines"),
     "app": ("line", "lines"),
+    "diff": ("changed line", "changed lines"),
+    "files": ("file", "files"),
 }
 
 
@@ -88,7 +90,17 @@ def summarise_block(kind: str, lines: List[str]) -> str:
     title, count = "", 0
     body = "\n".join(lines).strip()
     parsed = _summarise_json(kind, body) if body[:1] in ("{", "[") else None
-    if kind in ("svg", "app"):
+    if kind in ("diff", "files"):
+        head = re.match(r"\s*title\s*:\s*(.+)", lines[0]) if lines else None
+        title = head.group(1).strip() if head else ""
+        if kind == "diff":
+            count = sum(1 for line in lines if re.match(r"^[+-](?![+-]{2}\s)", line))
+            if not title:
+                path = next((line[6:].strip() for line in lines if line.startswith("+++ b/")), "")
+                title = path
+        else:
+            count = sum(1 for line in lines if re.match(r"^\s*(={2,}\s*\S|###\s+\S+[./])", line))
+    elif kind in ("svg", "app"):
         head = re.match(r"\s*title\s*:\s*(.+)", lines[0]) if kind == "app" and lines else None
         m = head or re.search(r"<title[^>]*>([^<]*)</title>", body, re.I)
         title = m.group(1).strip() if m else ""

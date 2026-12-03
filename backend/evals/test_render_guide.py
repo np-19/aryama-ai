@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 import pytest
 
-from app.orchestrator.agent import AgentOrchestrator, build_system_instruction
+from app.orchestrator.agent import AgentOrchestrator, build_system_instruction, build_turn_context
 from app.presentation.compact import compact_blocks, compact_history, summarise_block
 from app.presentation.guide import MODEL_BLOCK_KINDS, RENDER_GUIDE
 
@@ -44,22 +44,34 @@ def test_guide_states_the_rules():
         assert phrase in RENDER_GUIDE
 
 
-@pytest.mark.parametrize("mode", MODES)
+ALL_MODES = MODES + ("temporary_personalized",)
+
+
+@pytest.mark.parametrize("mode", ALL_MODES)
 def test_guide_in_every_prompt_variant(mode):
-    prompt = build_system_instruction(mode, "\n<TemporalContext>t</TemporalContext>\n", "<S/>", "<M/>")
+    prompt = build_system_instruction(mode, "<SpaceContext/>")
     assert prompt.startswith("You are Aryama,")
     assert "Bench" not in prompt
     assert RENDER_GUIDE in prompt
-    # The guide comes before the per-turn context, so the cacheable prefix is stable.
-    assert prompt.index(RENDER_GUIDE) < prompt.index("<TemporalContext>")
+    # Every mode shares the skeleton, including the safety and trust rules.
+    for section in ("HOW TO ANSWER", "TOOLS", "TRUST", "Refuse to write malware"):
+        assert section in prompt
+    # The Space block (fixed for the chat) follows the guide; guests have none.
+    assert ("<SpaceContext/>" in prompt) == (mode != "guest")
+    # Time and memories never enter the system prompt.
+    # (The MEMORY section names the tags; the blocks themselves start with a newline.)
+    assert "<TemporalContext>\n" not in prompt and "<CoreProfile>\n" not in prompt
 
 
-@pytest.mark.parametrize("mode", MODES)
-def test_prompt_prefix_identical_across_turns(mode):
-    a = build_system_instruction(mode, "\n<TemporalContext>10:00:01</TemporalContext>\n")
-    b = build_system_instruction(mode, "\n<TemporalContext>10:05:42</TemporalContext>\n")
-    cut = a.index(RENDER_GUIDE) + len(RENDER_GUIDE)
-    assert a[:cut] == b[:cut]
+def test_turn_context_carries_time_memory_and_passages():
+    ctx = build_turn_context("<T/>", "<CoreProfile>x</CoreProfile>", "<P/>")
+    assert ctx == "<T/><CoreProfile>x</CoreProfile><P/>"
+
+
+def test_temporary_chat_gets_tool_guidance():
+    # Plain temporary chats have web search and Python too, so they get the tool lines.
+    assert "search_web" in build_system_instruction("temporary")
+    assert "search_web" not in build_system_instruction("guest")
 
 
 # --- compaction ----------------------------------------------------------
@@ -107,6 +119,9 @@ def test_compact_chart():
         ("app", ["title: Calc", "<input id=a>", "<script>a.oninput=()=>{}</script>"], "[app: Calc, 2 lines]"),
         ("app", ["<title>Game</title>", "<canvas></canvas>"], "[app: Game, 2 lines]"),
         ("ui", ["label: Plan", "title: Kyoto", "grid 2", "  metric A | 1", "  metric B | 2"], "[ui: Kyoto, 3 elements]"),
+        ("diff", ["title: Fix", "--- a/x.js", "+++ b/x.js", "@@ -1 +1 @@", "-a", "+b", " c"], "[diff: Fix, 2 changed lines]"),
+        ("diff", ["--- a/x.js", "+++ b/x.js", "+b"], "[diff: x.js, 1 changed line]"),
+        ("files", ["title: API", "== package.json", "{}", "== src/index.js", "x"], "[files: API, 2 files]"),
     ],
 )
 def test_summarise_block(kind, lines, expected):
@@ -293,8 +308,55 @@ def test_tool_schemas_carry_enums_and_types():
 def test_personalized_temporary_prompt_reads_memory_but_forbids_saving():
     from app.orchestrator.agent import build_system_instruction
 
-    prompt = build_system_instruction("temporary_personalized", "", "", "\n<CoreProfile>\nLikes Go\n</CoreProfile>\n")
-    assert "Likes Go" in prompt
+    prompt = build_system_instruction("temporary_personalized")
+    assert "saved memories on the latest message" in prompt
     assert "cannot save or forget memories" in prompt
-    plain = build_system_instruction("temporary", "", "", "\n<CoreProfile>\nLikes Go\n</CoreProfile>\n")
-    assert "Likes Go" not in plain
+    plain = build_system_instruction("temporary")
+    assert "no memories or earlier chats are available" in plain
+
+
+@pytest.mark.asyncio
+async def test_memory_saved_mid_chat_keeps_the_system_prompt_cacheable():
+    """A memory saved between turns shows up on the newest message only: the
+    system prompt (and so the cached prefix with all history) is unchanged."""
+    import uuid
+    from unittest.mock import AsyncMock
+    from app.providers.base import BaseLLMProvider
+    from app.providers.models import LLMChunk, LLMChunkType
+
+    calls = []
+
+    class CaptureProvider(BaseLLMProvider):
+        def __init__(self):
+            super().__init__(model_id="gemini-3.5-flash-lite", model_name="gemini-3.5-flash-lite")
+
+        async def stream_chat(self, messages, system_instruction, tools=None, temperature=0.2):
+            calls.append({"system": system_instruction, "messages": [m.content for m in messages]})
+            yield LLMChunk(type=LLMChunkType.TOKEN, text="ok")
+            yield LLMChunk(type=LLMChunkType.DONE)
+
+    scope = {"space_name": None, "space_instruction": "", "space_files": [], "session_files": [],
+             "always_search_kb": True, "strict_kb_only": False}
+    memories = [["- Uses Fedora"], ["- Uses Fedora", "- Prefers Go"]]
+    history = [{"role": "user", "content": "q1"}, {"role": "model", "content": "a1"}]
+    agent = "app.orchestrator.agent.AgentOrchestrator"
+    for lines in memories:
+        mem = {"memory_enabled": True, "core_profile": "\n".join(lines), "space_profile": "",
+               "recent_digest": "", "references": []}
+        with patch("app.orchestrator.agent.LLMProviderRegistry.get_provider", return_value=CaptureProvider()), \
+             patch(f"{agent}._build_memory_context", AsyncMock(return_value=mem)), \
+             patch(f"{agent}._fetch_space_and_session_context", AsyncMock(return_value=dict(scope))), \
+             patch(f"{agent}._load_context_summary", AsyncMock(return_value=("", None))), \
+             patch(f"{agent}._persist_turn", AsyncMock(return_value=None)), \
+             patch("app.orchestrator.agent.AuditLogger.log_call", AsyncMock(return_value=None)):
+            orch = AgentOrchestrator(db=None, session_id=str(uuid.uuid4()), user_id=str(uuid.uuid4()),
+                                     model_id="gemini-3.5-flash-lite")
+            async for _ in orch.run_stream("q2", chat_history=list(history)):
+                pass
+
+    first, second = calls
+    assert first["system"] == second["system"]
+    assert "<CoreProfile>\n" not in first["system"] and "Uses Fedora" not in first["system"]
+    assert first["messages"][:-1] == second["messages"][:-1] == ["q1", "a1"]
+    assert "Prefers Go" not in first["messages"][-1]
+    assert "Prefers Go" in second["messages"][-1] and second["messages"][-1].endswith("q2")

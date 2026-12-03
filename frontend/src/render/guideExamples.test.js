@@ -18,12 +18,12 @@ describe('backend rendering guide examples', () => {
 
   it('has one closed example per model-written block', () => {
     expect(blocks.map((b) => b.lang).sort()).toEqual(
-      ['app', 'chart', 'choices', 'compare', 'form', 'mermaid', 'stats', 'svg', 'timeline', 'ui'],
+      ['app', 'chart', 'choices', 'compare', 'diff', 'files', 'form', 'mermaid', 'stats', 'svg', 'timeline', 'ui'],
     )
     expect(blocks.every((b) => b.closed)).toBe(true)
   })
 
-  it.each(['chart', 'compare', 'stats', 'timeline', 'choices', 'form', 'ui', 'mermaid', 'svg', 'app'])('%s example parses with no warnings', (kind) => {
+  it.each(['chart', 'compare', 'stats', 'timeline', 'choices', 'form', 'ui', 'mermaid', 'svg', 'app', 'diff', 'files'])('%s example parses with no warnings', (kind) => {
     const model = parseBlock(blocks.find((b) => b.lang === kind))
     expect(model.warnings).toEqual([])
     expect(model.title || model.question).toBeTruthy()
@@ -33,7 +33,7 @@ describe('backend rendering guide examples', () => {
     const byKind = Object.fromEntries(blocks.map((b) => [b.lang, parseBlock(b)]))
     expect(byKind.chart.rows).toHaveLength(3)
     expect(byKind.chart.columns).toEqual(['users', 'keyword', 'vector'])
-    expect(byKind.compare.pickIndex).toBe(0)
+    expect(byKind.compare.rows).toHaveLength(2)
     expect(byKind.stats.items).toHaveLength(2)
     expect(byKind.timeline.groups).toHaveLength(3)
     expect(byKind.choices.options).toHaveLength(2)
@@ -45,5 +45,7 @@ describe('backend rendering guide examples', () => {
     expect(byKind.svg.title).toBe('Request path')
     expect(byKind.app.code).toContain('<script>')
     expect(byKind.form.submit).toBe('Prepare config')
+    expect([byKind.diff.added, byKind.diff.removed]).toEqual([1, 1])
+    expect(byKind.files.files.map((f) => f.path)).toEqual(['package.json', 'src/index.js'])
   })
 })
