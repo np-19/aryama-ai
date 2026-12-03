@@ -59,7 +59,10 @@ describe('happy paths', () => {
 
   it('compare', () => {
     const m = parse(COMPARE);
-    expect(m).toMatchObject({ kind: 'compare', title: 'Database for a notes app with semantic search', pick: 'Postgres', pickIndex: 0, note: 'SQLite is fine for a single user.' });
+    expect(m).toMatchObject({ kind: 'compare', title: 'Database for a notes app with semantic search', note: 'SQLite is fine for a single user.' });
+    // A `pick:` line is read as a header and ignored: no row, no recommendation.
+    expect(m).not.toHaveProperty('pickIndex');
+    expect(m.rows.map((r) => r[0])).not.toContain('pick: Postgres');
     expect(m.criteria).toEqual(['Vector search', 'Hosting', 'Ops effort', 'Best for']);
     expect(m.rows).toHaveLength(3);
     expect(m.rows[2]).toEqual(['SQLite', 'sqlite-vec extension', 'One local file', 'Lowest', 'Single-user or offline apps']);

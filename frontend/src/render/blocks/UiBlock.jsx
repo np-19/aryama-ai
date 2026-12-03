@@ -1,5 +1,6 @@
 import { createContext, useContext, useId, useState } from 'react';
 import { ArrowRight, ArrowUpRight, Check, ChevronDown } from 'lucide-react';
+import { evalExpr } from '../formats/expr';
 import { BlockFrame } from '../BlockFrame';
 import { hasBlockContent } from '../formats';
 import { num } from '../formats/common';
@@ -20,6 +21,7 @@ import { ChartView } from './ChartBlock';
 import { DataTable } from './DataTable';
 import { Field } from './FormBlock';
 import { InlineText } from './InlineText';
+import { fmt, formatCalc } from './format';
 
 // ```ui — a layout the model builds from small elements (render/formats/ui.js).
 // Every element is drawn here in the Ledger style, so any combination looks like
@@ -55,13 +57,14 @@ const GRID = {
 };
 
 // Elements that keep their own width inside a row.
-const INLINE = ['button', 'link', 'tag', 'submit'];
+const INLINE = ['button', 'link', 'tag', 'tags', 'submit'];
 
-// Consecutive loose items become a list, pairs a kv list, inputs a field grid.
+// Consecutive loose items become a list, pairs a kv list, inputs a field grid,
+// tags one wrapping row, task lines a checklist.
 function group(nodes = []) {
   const out = [];
   for (const node of nodes) {
-    const wrap = { item: 'list', pair: 'kv', input: 'fields' }[node.type];
+    const wrap = { item: 'list', pair: 'kv', input: 'fields', tag: 'tags', check: 'checklist' }[node.type];
     const last = out.at(-1);
     if (wrap && last?.synthetic === wrap) {
       if (wrap === 'kv') last.pairs.push(node.args);
@@ -380,6 +383,366 @@ function EmbeddedChartNode({ node, path }) {
   );
 }
 
+// Ticks, board moves and slider positions are the user's own state, not an
+// answer: they stay in localStorage (per message and block) and work in older
+// replies too.
+const localKey = (storageKey) => (storageKey ? storageKey.replace(/^bench\.draft\./, 'bench.ui.') : null);
+function readLocal(key) {
+  if (!key || typeof localStorage === 'undefined') return {};
+  try {
+    return JSON.parse(localStorage.getItem(key) || '{}') || {};
+  } catch {
+    return {};
+  }
+}
+function writeLocal(key, value) {
+  if (!key || typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    /* storage full or blocked: state lives for this view only */
+  }
+}
+
+// "12%" and "12°" sit on the number; other units follow a space ("200 USD").
+const withUnit = (v, unit) => (unit ? (/^[%°′″]/.test(unit) ? `${fmt(v)}${unit}` : `${fmt(v)} ${unit}`) : fmt(v));
+
+const PickedLabel = () => (
+  <span className="font-mono text-caption tracking-[0.1em] text-accent uppercase">Picked</span>
+);
+
+function CardNode({ node, path }) {
+  const ctx = useContext(Ctx);
+  const [failed, setFailed] = useState(false);
+  const [title, meta, value] = node.args;
+  const cover = node.children.find((c) => c.type === 'image');
+  const rest = node.children.filter((c) => c !== cover);
+  const clickable = Boolean(node.reply);
+  const picked = clickable && ctx.answered && ctx.reply.trim() === node.reply.trim();
+  return (
+    <article
+      data-card=""
+      data-pick={picked ? 'true' : undefined}
+      className={cn(
+        'flex h-full min-w-0 flex-col overflow-hidden rounded-bench border bg-raised transition-colors',
+        picked ? 'border-accent bg-pick-tint' : 'border-line',
+        clickable && ctx.enabled && 'hover:border-line-strong'
+      )}
+    >
+      {cover && !failed ? (
+        <img
+          src={cover.args[0]}
+          alt={cover.args[1] || title || ''}
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          onError={() => setFailed(true)}
+          className="block aspect-[16/10] w-full border-b border-line bg-hover object-cover"
+        />
+      ) : null}
+      <div className="flex min-w-0 flex-1 flex-col gap-2 p-3">
+        <div className="flex min-w-0 items-baseline justify-between gap-3">
+          <h5 className="m-0 min-w-0 text-body leading-snug font-medium break-words text-ink">
+            <InlineText text={title || ''} />
+          </h5>
+          {value ? (
+            <span className="shrink-0 font-mono text-aside text-ink tabular-nums">{value}</span>
+          ) : null}
+        </div>
+        {meta ? (
+          <p className="m-0 -mt-1 text-block leading-snug text-muted">
+            <InlineText text={meta} />
+          </p>
+        ) : null}
+        {rest.length ? <Nodes nodes={rest} path={`${path}.c`} className="flex min-w-0 flex-col gap-2" /> : null}
+        {clickable ? (
+          <div className="mt-auto flex items-center justify-between gap-2 pt-1">
+            {picked ? (
+              <PickedLabel />
+            ) : (
+              <ActionButtonView
+                label={node.args[3] || 'Choose'}
+                disabled={!ctx.enabled}
+                onClick={() => ctx.press(node.reply)}
+              />
+            )}
+          </div>
+        ) : null}
+      </div>
+    </article>
+  );
+}
+
+function GalleryNode({ node, path }) {
+  const setLightboxUrl = useUIStore((state) => state.setLightboxUrl);
+  return (
+    <div className="min-w-0">
+      <Caption title={node.args[0]} note={node.args[1]} />
+      <div className="-mb-1 flex snap-x snap-mandatory gap-3 overflow-x-auto pb-2">
+        {node.children.map((child, i) =>
+          child.type === 'image' ? (
+            <figure key={i} className="m-0 shrink-0 snap-start">
+              <img
+                src={child.args[0]}
+                alt={child.args[1] || ''}
+                loading="lazy"
+                referrerPolicy="no-referrer"
+                onClick={() => setLightboxUrl(child.args[0])}
+                className="block h-40 w-60 cursor-zoom-in rounded-bench border border-line bg-hover object-cover"
+              />
+              {child.args[1] ? (
+                <figcaption className="mt-1 w-60 truncate text-block text-muted">{child.args[1]}</figcaption>
+              ) : null}
+            </figure>
+          ) : (
+            <div key={i} className="w-[232px] shrink-0 snap-start">
+              <Node node={child} path={`${path}.${i}`} />
+            </div>
+          )
+        )}
+      </div>
+    </div>
+  );
+}
+
+function RatingNode({ node }) {
+  const numbers = node.args.map((a) => num(a));
+  const vi = numbers.findIndex((n) => n !== null);
+  const value = vi >= 0 ? numbers[vi] : null;
+  const maxArg = numbers.slice(vi + 1).find((n) => n !== null && n >= (value ?? 0));
+  const max = maxArg && maxArg <= 100 ? maxArg : 5;
+  const note = node.args.find((a, i) => i !== vi && num(a) === null) ?? (maxArg ? null : node.args[vi + 1]);
+  const share = value === null ? 0 : Math.max(0, Math.min(1, value / max));
+  return (
+    <div
+      className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5"
+      aria-label={value === null ? undefined : `${value} out of ${max}`}
+    >
+      <span className="shrink-0 font-mono whitespace-nowrap tabular-nums">
+        <span className="text-aside font-medium text-ink">{value ?? '—'}</span>
+        <span className="text-caption text-muted"> / {max}</span>
+      </span>
+      <span aria-hidden="true" className="flex shrink-0 gap-0.5">
+        {Array.from({ length: 5 }, (_, i) => {
+          const fill = Math.max(0, Math.min(1, share * 5 - i));
+          return (
+            <span key={i} className="block h-1.5 w-3 bg-line">
+              <span className="block h-full bg-c4" style={{ width: `${fill * 100}%` }} />
+            </span>
+          );
+        })}
+      </span>
+      {note ? (
+        <span className="min-w-0 text-block text-muted">
+          <InlineText text={note} />
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+const CheckBox = ({ checked, disabled, onChange, label }) => (
+  <span className="relative mt-[3px] inline-flex size-4 shrink-0 items-center justify-center">
+    <input
+      type="checkbox"
+      aria-label={label}
+      className="peer size-4 appearance-none rounded-bench border border-line-strong bg-raised transition-colors checked:border-ok checked:bg-ok focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed"
+      checked={checked}
+      disabled={disabled}
+      onChange={onChange}
+    />
+    <Check
+      aria-hidden="true"
+      className="pointer-events-none absolute size-3 stroke-[2.5] text-canvas opacity-0 peer-checked:opacity-100"
+    />
+  </span>
+);
+
+function ChecklistNode({ node, path }) {
+  const ctx = useContext(Ctx);
+  const checks = node.children.filter((c) => c.type === 'check');
+  const rest = node.children.filter((c) => c.type !== 'check');
+  const done = checks.filter((c) => ctx.isChecked(c)).length;
+  return (
+    <div className="min-w-0" data-checklist="">
+      <div className="mb-1.5 flex items-baseline justify-between gap-3 border-b border-line pb-1">
+        {node.args[0] ? <span className={LABEL}>{node.args[0]}</span> : <span />}
+        <span data-testid="checklist-count" className="font-mono text-caption text-note tabular-nums">
+          {done} of {checks.length} done
+        </span>
+      </div>
+      <div aria-hidden="true" className="mb-1 h-0.5 w-full bg-line">
+        <div
+          className="h-full bg-ok transition-[width] duration-300"
+          style={{ width: `${checks.length ? (done / checks.length) * 100 : 0}%` }}
+        />
+      </div>
+      <ul className="m-0 list-none divide-y divide-line p-0">
+        {checks.map((c) => {
+          const checked = ctx.isChecked(c);
+          return (
+            <li key={c.id}>
+              <label className={cn('flex min-w-0 items-start gap-2.5 py-2', !ctx.streaming && 'cursor-pointer')}>
+                <CheckBox
+                  checked={checked}
+                  disabled={ctx.streaming}
+                  label={c.args[0]}
+                  onChange={() => ctx.toggleCheck(c)}
+                />
+                <span className="flex min-w-0 flex-col gap-0.5">
+                  <span
+                    className={cn(
+                      'text-body leading-snug break-words transition-colors',
+                      checked ? 'text-muted line-through decoration-line-strong' : 'text-ink'
+                    )}
+                  >
+                    <InlineText text={c.args[0] || ''} />
+                  </span>
+                  {c.args[1] && !/^(done|ok|yes|x)$/i.test(c.args[1]) ? (
+                    <span className="text-aside leading-snug text-muted">
+                      <InlineText text={c.args[1]} />
+                    </span>
+                  ) : null}
+                </span>
+              </label>
+            </li>
+          );
+        })}
+      </ul>
+      {rest.length ? <Nodes nodes={rest} path={`${path}.x`} className="mt-2 flex min-w-0 flex-col gap-2" /> : null}
+    </div>
+  );
+}
+
+function BoardNode({ node }) {
+  const ctx = useContext(Ctx);
+  const columns = node.children;
+  const placed = columns.map(() => []);
+  columns.forEach((col, ci) =>
+    col.children.forEach((item) => {
+      const to = ctx.columnOf(item, ci, columns.length);
+      placed[to].push(item);
+    })
+  );
+  return (
+    <div className="min-w-0">
+      <Caption title={node.args[0]} note={node.args[1]} />
+      <div
+        className="grid auto-cols-[minmax(190px,1fr)] grid-flow-col gap-3 overflow-x-auto pb-1"
+        data-board=""
+      >
+        {columns.map((col, ci) => (
+          <section key={ci} className="flex min-w-0 flex-col" aria-label={col.args[0] || `Column ${ci + 1}`}>
+            <div className="mb-2 flex items-baseline justify-between gap-2 border-b border-line-strong pb-1">
+              <span className={LABEL}>{col.args[0] || `Column ${ci + 1}`}</span>
+              <span className="font-mono text-caption text-note tabular-nums">{placed[ci].length}</span>
+            </div>
+            <ul className="m-0 flex list-none flex-col gap-2 p-0">
+              {placed[ci].map((item) => {
+                const [title, detail, tag] = item.args;
+                return (
+                  <li
+                    key={item.id || title}
+                    data-board-item=""
+                    className="group/bi min-w-0 rounded-bench border border-line bg-raised px-2.5 py-2"
+                  >
+                    <div className="flex min-w-0 items-start justify-between gap-2">
+                      <span className="min-w-0 text-aside leading-snug font-medium break-words text-ink">
+                        <InlineText text={title || ''} />
+                      </span>
+                      {tag ? <TagChip text={tag} /> : null}
+                    </div>
+                    {detail ? (
+                      <p className="m-0 mt-0.5 text-block leading-snug text-muted">
+                        <InlineText text={detail} />
+                      </p>
+                    ) : null}
+                    {item.type === 'item' && columns.length > 1 && !ctx.streaming ? (
+                      <div className="mt-1.5 flex justify-end gap-0.5 opacity-0 transition-opacity group-hover/bi:opacity-100 group-focus-within/bi:opacity-100 [@media(hover:none)]:opacity-100">
+                        {ci > 0 ? (
+                          <Button
+                            variant="ghost"
+                            size="mini"
+                            mono
+                            aria-label={`Move to ${columns[ci - 1].args[0] || `column ${ci}`}`}
+                            onClick={() => ctx.moveItem(item, ci - 1)}
+                          >
+                            ←
+                          </Button>
+                        ) : null}
+                        {ci < columns.length - 1 ? (
+                          <Button
+                            variant="ghost"
+                            size="mini"
+                            mono
+                            aria-label={`Move to ${columns[ci + 1].args[0] || `column ${ci + 2}`}`}
+                            onClick={() => ctx.moveItem(item, ci + 1)}
+                          >
+                            →
+                          </Button>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function SliderNode({ node }) {
+  const ctx = useContext(Ctx);
+  const id = useId();
+  const sl = node.slider;
+  const value = ctx.sliderValue(sl);
+  return (
+    <div className="min-w-0">
+      <div className="mb-1 flex items-baseline justify-between gap-3">
+        <label htmlFor={id} className={LABEL}>
+          {sl.label}
+        </label>
+        <span className="font-mono text-aside text-ink tabular-nums">
+          {withUnit(value, sl.unit)}
+        </span>
+      </div>
+      <input
+        id={id}
+        type="range"
+        min={sl.min}
+        max={sl.max}
+        step={sl.step}
+        value={value}
+        disabled={ctx.streaming}
+        onChange={(e) => ctx.setSlider(sl, Number(e.target.value))}
+        className="calc-range block w-full"
+      />
+      <div className="mt-0.5 flex justify-between font-mono text-tiny text-note tabular-nums">
+        <span>{fmt(sl.min)}</span>
+        <span>{fmt(sl.max)}</span>
+      </div>
+    </div>
+  );
+}
+
+function OutputNode({ node }) {
+  const ctx = useContext(Ctx);
+  const o = node.output;
+  return (
+    <div className="min-w-0" data-output={o.name}>
+      <div className={cn(LABEL, 'break-words')}>{o.label}</div>
+      <output
+        aria-live="polite"
+        className="mt-1 block text-figure leading-[1.3] font-medium break-words text-ink tabular-nums"
+      >
+        {formatCalc(ctx.outputs[o.name], o.format)}
+      </output>
+    </div>
+  );
+}
+
 function Node({ node, path = 'r' }) {
   const [a0, a1, a2] = node.args;
   switch (node.type) {
@@ -421,6 +784,32 @@ function Node({ node, path = 'r' }) {
       );
     case 'tabs':
       return <TabsNode node={node} path={path} />;
+    case 'card':
+      return <CardNode node={node} path={path} />;
+    case 'gallery':
+      return <GalleryNode node={node} path={path} />;
+    case 'rating':
+      return <RatingNode node={node} />;
+    case 'checklist':
+      return <ChecklistNode node={node} path={path} />;
+    case 'check':
+      return <ChecklistNode node={{ type: 'checklist', args: [], children: [node] }} path={path} />;
+    case 'board':
+      return <BoardNode node={node} />;
+    case 'column':
+      return <BoardNode node={{ type: 'board', args: [], children: [node] }} />;
+    case 'slider':
+      return <SliderNode node={node} />;
+    case 'output':
+      return <OutputNode node={node} />;
+    case 'tags':
+      return (
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+          {node.children.map((child, i) => (
+            <TagChip key={i} text={child.args[0] || ''} tone={toneOf(child.args[1])} />
+          ))}
+        </div>
+      );
     case 'details':
       return <DetailsNode node={node} path={path} />;
     case 'list':
@@ -547,6 +936,76 @@ function Node({ node, path = 'r' }) {
 
 const FORM_REPLY = /^Form(?: "[^\n]*")?:/;
 
+// Slider values, numeric fields and outputs → {outputs, scope}. Outputs may use
+// earlier or later outputs; a name nothing defines leaves the output empty (—).
+function computeCalc(calc, sliderValues, fields, values) {
+  const scope = {};
+  for (const f of fields) {
+    const n = num(values?.[f.name]);
+    if (n !== null) scope[f.name] = n;
+  }
+  Object.assign(scope, sliderValues);
+  const outputs = {};
+  let pending = [...(calc?.outputs || [])];
+  for (let pass = 0; pending.length && pass <= (calc?.outputs || []).length; pass++) {
+    const still = [];
+    for (const o of pending) {
+      const v = evalExpr(o.ast, scope);
+      if (v === null && o.names.some((n) => !(n in scope))) still.push(o);
+      else {
+        outputs[o.name] = v;
+        if (v !== null) scope[o.name] = v;
+      }
+    }
+    if (still.length === pending.length) break;
+    pending = still;
+  }
+  return outputs;
+}
+
+// The user's own state, added to a submit so the model sees it: calculator
+// values, checklist ticks and board columns.
+function stateLines(nodes, { isChecked, columnOf, sliderValue, outputs }) {
+  const lines = [];
+  const loose = [];
+  const walk = (list) => {
+    for (const node of list) {
+      if (node.type === 'slider') {
+        const sl = node.slider;
+        lines.push(`${sl.label}: ${withUnit(sliderValue(sl), sl.unit)}`);
+      } else if (node.type === 'output') {
+        lines.push(`${node.output.label}: ${formatCalc(outputs[node.output.name], node.output.format)}`);
+      } else if (node.type === 'checklist') {
+        const checks = node.children.filter((c) => c.type === 'check');
+        const done = checks.filter(isChecked).map((c) => c.args[0]);
+        const open = checks.filter((c) => !isChecked(c)).map((c) => c.args[0]);
+        lines.push(
+          `${node.args[0] || 'Checklist'}: ${done.length} of ${checks.length} done` +
+            (done.length ? `; done: ${done.join(', ')}` : '') +
+            (open.length ? `; open: ${open.join(', ')}` : '')
+        );
+        continue;
+      } else if (node.type === 'check') {
+        loose.push(node);
+      } else if (node.type === 'board') {
+        const cols = node.children.map((col) => ({ name: col.args[0] || 'Column', items: [] }));
+        node.children.forEach((col, ci) =>
+          col.children.forEach((it) => cols[columnOf(it, ci, cols.length)].items.push(it.args[0]))
+        );
+        for (const c of cols) lines.push(`${c.name}: ${c.items.join(', ') || '—'}`);
+        continue;
+      }
+      if (node.children?.length) walk(node.children);
+    }
+  };
+  walk(nodes);
+  if (loose.length) {
+    const done = loose.filter(isChecked).map((c) => c.args[0]);
+    lines.push(`Checklist: ${done.length} of ${loose.length} done${done.length ? `; done: ${done.join(', ')}` : ''}`);
+  }
+  return lines;
+}
+
 export const UiBlock = ({ model, source, streaming, interaction }) => {
   const nodes = model.nodes || [];
   const fields = model.fields || [];
@@ -561,7 +1020,28 @@ export const UiBlock = ({ model, source, streaming, interaction }) => {
   const [tabsState, setTabsState] = useState({});
   const [detailsState, setDetailsState] = useState({});
   const [chartTableState, setChartTableState] = useState({});
+  const keepKey = localKey(storageKey);
+  const [kept, setKept] = useState(() => readLocal(keepKey));
   const values = sentForm ? parseFormReply(reply, fields) : draft || initialFormValues(fields);
+
+  const updateKept = (part, key, value) => {
+    setKept((prev) => {
+      const next = { ...prev, [part]: { ...(prev[part] || {}), [key]: value } };
+      writeLocal(keepKey, next);
+      return next;
+    });
+  };
+  const isChecked = (c) => kept.checks?.[c.id] ?? Boolean(c.checked);
+  const columnOf = (item, home, count) => {
+    const to = kept.moves?.[item.id];
+    return Number.isInteger(to) && to >= 0 && to < count ? to : home;
+  };
+  const sliderValue = (sl) => {
+    const v = kept.sliders?.[sl.name];
+    return typeof v === 'number' && v >= sl.min && v <= sl.max ? v : sl.value;
+  };
+  const sliderValues = Object.fromEntries((model.calc?.sliders || []).map((sl) => [sl.name, sliderValue(sl)]));
+  const outputs = model.calc ? computeCalc(model.calc, sliderValues, fields, values) : {};
 
   const ctx = {
     mode,
@@ -575,6 +1055,14 @@ export const UiBlock = ({ model, source, streaming, interaction }) => {
     tabsState,
     detailsState,
     chartTableState,
+    streaming: Boolean(streaming),
+    outputs,
+    isChecked,
+    columnOf,
+    sliderValue,
+    toggleCheck: (c) => updateKept('checks', c.id, !isChecked(c)),
+    moveItem: (item, to) => updateKept('moves', item.id, to),
+    setSlider: (sl, v) => updateKept('sliders', sl.name, v),
     setTab: (p, idx) => setTabsState((prev) => ({ ...prev, [p]: idx })),
     toggleDetails: (p) => setDetailsState((prev) => ({ ...prev, [p]: !prev[p] })),
     toggleChartTable: (p) => setChartTableState((prev) => ({ ...prev, [p]: !prev[p] })),
@@ -609,7 +1097,11 @@ export const UiBlock = ({ model, source, streaming, interaction }) => {
       setMissing([]);
       setErrorText('');
       writeDraft(storageKey, null);
-      onReply?.(formReplyText({ title: model.title, fields }, values));
+      const extra = stateLines(nodes, { isChecked, columnOf, sliderValue, outputs });
+      const text = fields.length || !extra.length
+        ? formReplyText({ title: model.title, fields }, values)
+        : model.title ? `"${model.title}":` : 'My choices:';
+      onReply?.([text, ...extra].join('\n'));
     },
   };
 

@@ -1,6 +1,7 @@
-import { cells, looksLikeJSON, pipeCells, slug, str, tryJSON, truthy } from './common';
+import { cells, looksLikeJSON, num, pipeCells, slug, str, tryJSON, truthy } from './common';
 import { parseChart } from './chart';
 import { parseField } from './form';
+import { compileExpr } from './expr';
 
 // ```ui — a layout built from small elements, one per line. Indenting a line by
 // 2 spaces (or a tab) more than the line above puts it inside that element.
@@ -19,25 +20,46 @@ import { parseField } from './form';
 //
 // → {title, label, nodes:[node], fields:[form field], interactive, warnings}
 //   node = {type, args:[string], reply?, url?, children:[node], ...type extras}
-//   extras: table {columns, rows}, kv {pairs:[[k, v]]}, chart {chart}, input {field}
+//   extras: table {columns, rows}, kv {pairs:[[k, v]]}, chart {chart}, input {field},
+//   check {checked}, slider {slider}, output {output}
+//
+// Richer elements (2026-12-03):
+//   card Title | meta | value [-> reply: …]   image / text / tag / rating / button inside
+//   gallery [Title]                           a scrolling row of cards or images
+//   rating 4.5 | 5 | 1,203 reviews
+//   checklist Title, then `- [ ] task` / `- [x] task` lines (ticked locally, kept)
+//   board, then `column Name` holding `item Title | detail | tag` cards
+//   slider Label: min..max = value | step | unit
+//   output Label: expression | format         (render/formats/expr.js; usd, %, int, 0.00 or a unit)
 
 // Elements that hold other elements.
-export const UI_CONTAINERS = ['row', 'col', 'grid', 'section', 'tabs', 'tab', 'details', 'list', 'item'];
+export const UI_CONTAINERS = [
+  'row', 'col', 'grid', 'section', 'tabs', 'tab', 'details', 'list', 'item',
+  'card', 'gallery', 'checklist', 'board', 'column',
+];
 // Elements whose indented lines are rows, not elements.
 const RAW = ['table', 'kv', 'chart'];
 export const UI_ELEMENTS = [
   ...UI_CONTAINERS,
   ...RAW,
   'heading', 'text', 'metric', 'tag', 'progress', 'callout', 'image', 'divider',
-  'button', 'link', 'input', 'submit', 'pair',
+  'button', 'link', 'input', 'submit', 'pair', 'rating', 'check', 'slider', 'output',
 ];
 
 // Names small models reach for, mapped to the elements above.
 const ALIASES = {
   column: 'col', stack: 'col', vstack: 'col', hstack: 'row', columns: 'grid',
-  group: 'section', card: 'section', panel: 'section', box: 'section',
+  group: 'section', panel: 'section', box: 'section', calc: 'section', calculator: 'section',
+  // Only names that can't be the key of a `Key: value` pair ("Total: 3" stays a pair).
+  product: 'card', tile: 'card',
+  carousel: 'gallery',
+  stars: 'rating',
+  todos: 'checklist', checkboxes: 'checklist',
+  kanban: 'board', lane: 'column',
+  compute: 'output',
   tabset: 'tabs', collapse: 'details', more: 'details', toggle: 'details', accordion: 'details',
   ul: 'list', ol: 'list', li: 'item', step: 'item', task: 'item', todo: 'item',
+  checkbox: 'check',
   title: 'heading', h: 'heading', h1: 'heading', h2: 'heading', h3: 'heading', h4: 'heading', subheading: 'heading',
   p: 'text', para: 'text', paragraph: 'text', label: 'text', caption: 'text',
   stat: 'metric', kpi: 'metric', figure: 'metric',
@@ -60,6 +82,8 @@ const MAX_DEPTH = 10;
 const SUFFIX = /\s*(?:->|→|=>)\s*(reply|send|say|url|link|open|href)\s*:\s*(.*)$/i;
 const NAME = /^([a-z][a-z0-9_]*)(?::(?=\s|$))?(?:\s+([\s\S]*))?$/i;
 const BULLET = /^(?:[-*•]|\d+[.)])\s+/;
+// A GFM task line: `- [ ] text`, `- [x] text` or `[x] text`.
+const TASK = /^(?:[-*•]\s+)?\[( |x|X)\]\s*(.*)$/;
 
 export const isHttpsUrl = (u) => /^https:\/\/[^\s/$.?#][^\s]*$/i.test(String(u || '').trim());
 
@@ -89,6 +113,19 @@ function readLine(text, parentType) {
     else node.reply = value;
   }
 
+  const task = s.match(TASK);
+  if (task) {
+    node.type = 'check';
+    node.args = pipeCells(task[2]);
+    node.checked = task[1].toLowerCase() === 'x';
+    return node;
+  }
+  if (parentType === 'checklist' && !/^(check|checkbox|done|submit|button|text|divider|heading)\b/i.test(s)) {
+    node.type = 'check';
+    node.args = pipeCells(s.replace(BULLET, '').replace(/^(?:item|task|todo|li)\s+/i, ''));
+    node.checked = /^(done|ok|yes|complete|completed|x)$/i.test(node.args[2] || node.args[1] || '');
+    return node;
+  }
   if (parentType === 'list' && BULLET.test(s)) {
     node.type = 'item';
     node.args = pipeCells(s.replace(BULLET, ''));
@@ -104,13 +141,22 @@ function readLine(text, parentType) {
     return node;
   }
 
-  const m = s.match(NAME);
+  let m = s.match(NAME);
+  // `calculator: slider Amount: …` (a model copying "a calculator from slider lines"):
+  // the element after the calc word is the real one.
+  if (m && /^calc(ulator)?$/i.test(m[1]) && m[2]) {
+    const inner = m[2].trim().match(NAME);
+    if (inner && ['slider', 'output'].includes(resolveName(inner[1]))) m = inner;
+  }
   const name = m ? resolveName(m[1]) : null;
   if (name) {
     node.type = name;
     const rest = (m[2] || '').trim();
-    if (name === 'input') {
+    if (name === 'input' || name === 'slider' || name === 'output') {
       node.raw = rest;
+    } else if (name === 'check') {
+      node.args = rest ? pipeCells(rest) : [];
+      node.checked = false;
     } else if (name === 'text' || name === 'heading' || name === 'callout') {
       // Prose keeps its pipes unless a tone follows the last one.
       const parts = pipeCells(rest);
@@ -167,6 +213,64 @@ function finishRaw(node, warnings) {
   }
 }
 
+const NUMBER = /-?\d[\d,]*(?:\.\d+)?|-?\.\d+/;
+const toNum = (s) => Number(String(s).replace(/,/g, ''));
+const uniqueName = (label, names) => {
+  let name = slug(label);
+  for (let n = 2; names.has(name); n++) name = `${slug(label)}_${n}`;
+  names.add(name);
+  return name;
+};
+
+// slider Label: min..max = value | step | unit
+function readSlider(node, ctx) {
+  const [head = '', stepText, unit] = pipeCells(node.raw || '');
+  const ci = head.indexOf(':');
+  const label = (ci >= 0 ? head.slice(0, ci) : head.replace(/[\d\s.,=–-].*$/, '')).trim() || 'Value';
+  const spec = ci >= 0 ? head.slice(ci + 1) : head.slice(label.length);
+  const range = spec.match(new RegExp(`(${NUMBER.source})\\s*(?:\\.\\.|to|–|—|-(?=\\s*\\d))\\s*(${NUMBER.source})`));
+  const def = spec.match(new RegExp(`=\\s*(${NUMBER.source})`));
+  let min = range ? toNum(range[1]) : 0;
+  let max = range ? toNum(range[2]) : 100;
+  if (min > max) [min, max] = [max, min];
+  if (min === max) max = min + 1;
+  const step = num(stepText) > 0 ? num(stepText) : niceStep((max - min) / 100);
+  let value = def ? toNum(def[1]) : min + (max - min) / 2;
+  value = Math.min(max, Math.max(min, value));
+  node.slider = { label, name: uniqueName(label, ctx.vars), min, max, step, value, unit: unit || '' };
+  ctx.calc.sliders.push(node.slider);
+  delete node.raw;
+}
+
+function niceStep(raw) {
+  if (!(raw > 0)) return 1;
+  const p = 10 ** Math.floor(Math.log10(raw));
+  const f = raw / p;
+  return (f < 1.5 ? 1 : f < 3.5 ? 2 : f < 7.5 ? 5 : 10) * p;
+}
+
+// output Label: expression | format
+function readOutput(node, ctx) {
+  const raw = node.raw || '';
+  const ci = raw.indexOf(':');
+  const eq = raw.indexOf('=');
+  const cut = ci >= 0 && (eq < 0 || ci < eq) ? ci : eq;
+  const label = (cut >= 0 ? raw.slice(0, cut) : 'Result').trim() || 'Result';
+  const [exprText = '', format = ''] = pipeCells(cut >= 0 ? raw.slice(cut + 1) : raw);
+  const compiled = compileExpr(exprText);
+  if (compiled.error) ctx.warnings.push(`output "${label}": ${compiled.error}`);
+  node.output = {
+    label,
+    name: uniqueName(label, ctx.vars),
+    expr: exprText,
+    ast: compiled.ast,
+    names: compiled.names,
+    format: format.trim()
+  };
+  ctx.calc.outputs.push(node.output);
+  delete node.raw;
+}
+
 // Walks the finished tree: checks args, names inputs, collects form fields.
 function finish(nodes, ctx) {
   for (const node of nodes) {
@@ -196,6 +300,21 @@ function finish(nodes, ctx) {
       if (node.reply) ctx.interactive = true;
     }
     if (node.type === 'item' && node.reply) ctx.interactive = true;
+    if (node.type === 'card' && node.reply) ctx.interactive = true;
+    if (node.type === 'board') {
+      // Sections or lists under a board are its columns; loose items go to a first column.
+      const cols = [];
+      for (const child of node.children) {
+        if (['column', 'section', 'list', 'col'].includes(child.type)) cols.push({ ...child, type: 'column' });
+        else if (cols.length) cols.at(-1).children.push(child);
+        else cols.push({ type: 'column', args: [''], children: [child] });
+      }
+      node.children = cols;
+    }
+    if (node.type === 'check') node.id = `c${ctx.ids++}`;
+    if (node.type === 'column') node.children.forEach((c) => c.type === 'item' && (c.id = `b${ctx.ids++}`));
+    if (node.type === 'slider') readSlider(node, ctx);
+    if (node.type === 'output') readOutput(node, ctx);
     if (node.type === 'submit') ctx.interactive = true;
     if (node.type === 'input') {
       const f = parseField(node.raw || '');
@@ -305,9 +424,19 @@ export function parseUi(lines) {
     nodes = root.children;
   }
 
-  const ctx = { warnings, fields: [], names: new Set(), interactive: false };
+  const ctx = {
+    warnings, fields: [], names: new Set(), vars: new Set(), interactive: false, ids: 0,
+    calc: { sliders: [], outputs: [] },
+  };
   finish(nodes, ctx);
-  return { title, label, nodes, fields: ctx.fields, interactive: ctx.interactive, warnings };
+  for (const o of ctx.calc.outputs) {
+    for (const n of o.names) {
+      const known = ctx.vars.has(n) || ctx.names.has(n);
+      if (!known) ctx.warnings.push(`output "${o.label}": unknown name "${n}"`);
+    }
+  }
+  const calc = ctx.calc.sliders.length || ctx.calc.outputs.length ? ctx.calc : undefined;
+  return { title, label, nodes, fields: ctx.fields, interactive: ctx.interactive, calc, warnings };
 }
 
 // Number of elements in a parsed tree (for the block status and tests).

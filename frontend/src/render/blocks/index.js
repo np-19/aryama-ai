@@ -8,6 +8,7 @@ import { TimelineBlock } from './TimelineBlock';
 import { UiBlock } from './UiBlock';
 import { MermaidBlock } from './MermaidBlock';
 import { AppBlock } from './AppBlock';
+import { DiffBlock } from './DiffBlock';
 
 // Block kind → React component({model, source, seg, streaming}). The component
 // renders its own BlockFrame so it can add block-specific actions (TABLE/CHART …).
@@ -24,4 +25,7 @@ export const BLOCK_RENDERERS = {
   // DOMPurify loads with the first drawing.
   svg: lazy(() => import('./SvgBlock').then((m) => ({ default: m.SvgBlock }))),
   app: AppBlock,
+  diff: DiffBlock,
+  // The syntax highlighter loads with the first files block.
+  files: lazy(() => import('./FilesBlock').then((m) => ({ default: m.FilesBlock }))),
 };

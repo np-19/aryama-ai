@@ -68,7 +68,9 @@ describe('ChartBlock', () => {
     // Second series is dashed so it doesn't depend on colour.
     expect(lines[0].style.strokeDasharray).toBe('none');
     expect(lines[1].style.strokeDasharray).toBe('6 4');
-    expect(sec).toHaveTextContent('unit: ms');
+    // The unit is an axis caption above the y ticks, not a legend entry.
+    expect(sec.querySelector('[data-unit]')).toHaveTextContent('ms');
+    expect(sec).not.toHaveTextContent('unit:');
     expect(within(sec).getByRole('img', { name: 'p95 latency by concurrent users' })).toBeInTheDocument();
   });
 
@@ -204,14 +206,12 @@ describe('ChartBlock', () => {
 });
 
 describe('CompareBlock', () => {
-  it('marks the pick row and shows the note', () => {
+  it('shows every option equally, with no recommended row, and the note', () => {
     const { sec } = renderBlock(COMPARE);
     expect(within(sec).getByTestId('block-status')).toHaveTextContent('3 options');
-    const picked = sec.querySelectorAll('tr[data-pick="true"]');
-    expect(picked).toHaveLength(1);
-    expect(picked[0]).toHaveTextContent('Postgres');
-    expect(picked[0]).toHaveTextContent('Pick');
-    expect(picked[0].className).toContain('bg-pick-tint');
+    // The fixture has `pick: Postgres`; the block ignores it.
+    expect(sec.querySelector('[data-pick]')).toBeNull();
+    expect(sec.querySelector('.bg-pick-tint')).toBeNull();
     expect(sec).toHaveTextContent('SQLite is fine for a single user.');
     expect(within(sec).getAllByRole('columnheader').map((th) => th.textContent)).toEqual([
       'Option',
@@ -239,7 +239,9 @@ describe('CompareBlock', () => {
     expect(names()).toEqual(['SQLite', 'Postgres', 'MongoDB']);
     await user.click(within(sec).getByRole('button', { name: /Option/ }));
     expect(names()).toEqual(['Postgres', 'MongoDB', 'SQLite']);
-    expect(sec.querySelector('tr[data-pick="true"]')).toHaveTextContent('Postgres');
+    // A `pick:` line (the fixture still has one) marks no row: the user decides.
+    expect(sec.querySelector('[data-pick]')).toBeNull();
+    expect(sec).not.toHaveTextContent(/\bPick\b/);
   });
 
   it('sorts numeric columns numerically and right-aligns them', async () => {
@@ -311,5 +313,49 @@ describe('TimelineBlock', () => {
     expect(within(sec).getByTestId('block-status')).toHaveTextContent('2 events');
     expect(sec.querySelectorAll('[data-marker="event"]')).toHaveLength(2);
     expect(sec.querySelectorAll('[data-marker="pending"]')).toHaveLength(0);
+  });
+});
+
+describe('chart polish', () => {
+  it('groups the smallest pie slices into Other past six', () => {
+    const rows = ['a, 50', 'b, 40', 'c, 30', 'd, 20', 'e, 10', 'f, 3', 'g, 2', 'h, 1'].join('\n');
+    const { sec } = renderBlock(`${F}chart pie\ntitle: Many\nk, v\n${rows}\n${F}`);
+    expect(sec.querySelectorAll('[data-mark="slice"]')).toHaveLength(6);
+    expect(sec).toHaveTextContent('Other (3)');
+    expect(within(sec).getByTestId('block-status')).toHaveTextContent('6 slices');
+  });
+
+  it('keeps tiny bars visible and labels few bars with their values', () => {
+    const { sec } = renderBlock(`${F}chart bar\ntitle: T\nk, a, b\nx, 2000, 1\ny, 1800, 1500\n${F}`);
+    const heights = [...sec.querySelectorAll('[data-mark="bar"]')].map((r) => Number(r.getAttribute('height')));
+    expect(Math.min(...heights)).toBeGreaterThanOrEqual(2);
+    expect(sec.querySelectorAll('[data-value]')).toHaveLength(4);
+  });
+});
+
+describe('diff and files blocks', () => {
+  it('draws a framed diff with signed rows, and leaves a non-diff fence as code', async () => {
+    const { container } = render(
+      <MessageContent content={`${F}diff\n--- a/x.js\n+++ b/x.js\n@@ -1,2 +1,2 @@\n keep\n-old\n+new\n${F}\n\n${F}diff\nnot a diff at all\n${F}`} />
+    );
+    const sec = container.querySelector('.ledger-block[data-kind="diff"]');
+    expect(sec.dataset.surface).toBe('framed');
+    expect(within(sec).getByTestId('block-status')).toHaveTextContent('+1 −1');
+    expect(sec.querySelectorAll('[data-line="add"]')).toHaveLength(1);
+    expect(sec.querySelectorAll('[data-line="del"]')).toHaveLength(1);
+    expect(container.querySelectorAll('.ledger-block[data-kind="diff"]')).toHaveLength(1);
+    expect(await within(container).findByText('not a diff at all', {}, { timeout: 5000 })).toBeInTheDocument();
+  });
+
+  it('shows files with a switcher and opens another file', async () => {
+    const { container } = render(
+      <MessageContent content={`${F}files\ntitle: API\n== package.json\n{}\n== src/index.js\nconsole.log(1)\n${F}`} />
+    );
+    const sec = await within(container).findByText('API', {}, { timeout: 5000 });
+    const block = sec.closest('.ledger-block');
+    expect(within(block).getByTestId('block-status')).toHaveTextContent('2 files · 2 lines');
+    // 640px in jsdom: the tree is shown.
+    await userEvent.click(within(block).getByRole('button', { name: 'index.js' }));
+    expect(await within(block).findByText('src/index.js')).toBeInTheDocument();
   });
 });

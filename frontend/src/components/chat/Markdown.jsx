@@ -88,13 +88,13 @@ export const Markdown = ({
       const code = extractText(child?.props?.children).replace(/\n$/, '');
 
       if (!child?.props) {
-        return <pre className="my-4 overflow-x-auto border border-line bg-code-bg p-3 text-code-ink">{children}</pre>;
+        return <pre className="my-(--flow-block) overflow-x-auto border border-line bg-code-bg p-3 text-code-ink">{children}</pre>;
       }
 
       return (
         <Suspense
           fallback={
-            <pre className="my-4 overflow-x-auto border border-code-line bg-code-bg p-3 font-mono text-small leading-6 text-code-ink">
+            <pre className="my-(--flow-block) overflow-x-auto border border-code-line bg-code-bg p-3 font-mono text-small leading-6 text-code-ink">
               {code}
             </pre>
           }
@@ -187,13 +187,13 @@ export const Markdown = ({
           alt={alt}
           loading="lazy"
           onClick={() => setLightboxUrl(url)}
-          className="my-3 block h-auto max-h-[28rem] w-auto max-w-full cursor-zoom-in border border-line bg-raised"
+          className="my-(--flow-block) block h-auto max-h-[28rem] w-auto max-w-full cursor-zoom-in border border-line bg-raised"
         />
       );
     },
     table({ children }) {
       return (
-        <div className="my-4 overflow-x-auto border border-line">
+        <div className="my-(--flow-block) overflow-x-auto border border-line">
           <table>{children}</table>
         </div>
       );

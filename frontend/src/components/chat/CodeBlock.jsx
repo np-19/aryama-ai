@@ -75,6 +75,27 @@ const benchPrism = {
   italic: { fontStyle: 'italic' }
 };
 
+// The highlighted code alone, with no frame or header (the files block frames it).
+export const CodeView = ({ language, children }) => (
+  <div className="overflow-x-auto">
+    <SyntaxHighlighter
+      language={language || 'text'}
+      style={benchPrism}
+      customStyle={{
+        margin: 0,
+        padding: '12px 14px',
+        background: 'transparent',
+        fontSize: 'calc(12.5px * var(--fs))',
+        lineHeight: '1.7'
+      }}
+      codeTagProps={{ style: { fontFamily: 'var(--font-mono)' } }}
+      wrapLongLines={false}
+    >
+      {children}
+    </SyntaxHighlighter>
+  </div>
+);
+
 export const CodeBlock = ({ language, children }) => {
   const [copied, setCopied] = useState(false);
 
@@ -89,7 +110,7 @@ export const CodeBlock = ({ language, children }) => {
   };
 
   return (
-    <div className="my-4 overflow-hidden border border-code-line bg-code-bg">
+    <div className="my-(--flow-block) overflow-hidden border border-code-line bg-code-bg">
       <div className="flex h-8 items-center justify-between border-b border-code-line bg-code-panel px-3">
         <span className="font-mono text-caption uppercase tracking-[0.14em] text-code-muted">
           {language || 'text'}
@@ -99,23 +120,7 @@ export const CodeBlock = ({ language, children }) => {
           {copied ? 'Copied' : 'Copy'}
         </Button>
       </div>
-      <div className="overflow-x-auto">
-        <SyntaxHighlighter
-          language={language || 'text'}
-          style={benchPrism}
-          customStyle={{
-            margin: 0,
-            padding: '12px 14px',
-            background: 'transparent',
-            fontSize: 'calc(12.5px * var(--fs))',
-            lineHeight: '1.7'
-          }}
-          codeTagProps={{ style: { fontFamily: 'var(--font-mono)' } }}
-          wrapLongLines={false}
-        >
-          {children}
-        </SyntaxHighlighter>
-      </div>
+      <CodeView language={language}>{children}</CodeView>
     </div>
   );
 };

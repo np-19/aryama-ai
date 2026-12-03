@@ -13,7 +13,7 @@ import { BlockExpandedContext } from './blockContext';
 // steps c5, choices/form accent).
 //
 // Props:
-//   kind, title, status, statusTone ('muted' | 'warn')
+//   kind, title (text or an inline node), status, statusTone ('muted' | 'warn')
 //   label     shown as the heading only when there is no title
 //   actions   [{id, label, onClick, pressed}]  block-specific actions (TABLE/CHART …)
 //   source    the fence text, shown only as the fallback when rendering fails
@@ -30,6 +30,21 @@ import { BlockExpandedContext } from './blockContext';
 //   children  the block body (rendered again inside the EXPAND modal)
 // Blocks have no COPY or SOURCE action: the raw text is just code to the user.
 
+// Heavy kinds (layouts, tools, tables, charts, drawings, code) sit on a framed
+// panel so they read as a block, not as part of the prose. Light kinds (stats,
+// timeline, choices, steps, sources) keep the rail. `surface` overrides it.
+const FRAMED_KINDS = [
+  'ui',
+  'app',
+  'form',
+  'compare',
+  'chart',
+  'diagram',
+  'drawing',
+  'diff',
+  'files'
+];
+
 const ORIGIN_LABEL = {
   model: 'Written by the model',
   app: 'Built by the app from a tool event. The model never writes this.'
@@ -40,6 +55,7 @@ const canHover = () =>
     ? true
     : !window.matchMedia('(hover: none)').matches;
 
+// A pressed action reads as ink text, not a filled chip, like every other block action.
 export const ActionButton = ({ label, onClick, pressed }) => (
   <Button
     variant="ghost"
@@ -47,6 +63,7 @@ export const ActionButton = ({ label, onClick, pressed }) => (
     mono
     onClick={onClick}
     aria-pressed={pressed === undefined ? undefined : Boolean(pressed)}
+    className="aria-pressed:bg-transparent! aria-pressed:hover:bg-hover!"
   >
     {label}
   </Button>
@@ -109,6 +126,7 @@ const FrameBody = ({
   suspended,
   onExpand,
   onClose,
+  surface,
   children
 }) => {
   const [revealed, setRevealed] = useState(false);
@@ -118,14 +136,15 @@ const FrameBody = ({
   // A model-picked label stands in only when there is no title.
   const heading = title || label || null;
 
-  const allActions = streaming || bare
-    ? []
-    : [
-        ...(error ? [] : actions || []),
-        ...(expanded || error || !expandable || !onExpand
-          ? []
-          : [{ id: 'expand', label: 'Expand', onClick: onExpand }])
-      ];
+  const allActions =
+    streaming || bare
+      ? []
+      : [
+          ...(error ? [] : actions || []),
+          ...(expanded || error || !expandable || !onExpand
+            ? []
+            : [{ id: 'expand', label: 'Expand', onClick: onExpand }])
+        ];
 
   // Touch devices have no hover: tapping the header reveals the actions.
   const onHeaderClick = (event) => {
@@ -138,11 +157,12 @@ const FrameBody = ({
       data-kind={kind}
       data-origin={origin}
       data-streaming={streaming ? 'true' : undefined}
+      data-surface={surface ?? (FRAMED_KINDS.includes(kind) ? 'framed' : 'rail')}
       className={cn('ledger-block group/blk', expanded && 'ledger-block--expanded')}
     >
       <header
         onClick={onHeaderClick}
-        className="flex min-h-[26px] items-start justify-between gap-2.5 pb-1.5"
+        className="ledger-head flex min-h-[26px] items-start justify-between gap-2.5 pb-1.5"
       >
         <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
           {heading ? (
@@ -214,23 +234,28 @@ const FrameBody = ({
         </div>
       </header>
 
-      {error ? null : streaming && empty ? (
-        <p className="py-2 font-mono text-block text-note">{emptyText || 'Waiting for rows…'}</p>
-      ) : suspended ? (
-        <p className="py-2 font-mono text-block text-note">Open in expanded view…</p>
-      ) : (
-        <BlockExpandedContext.Provider value={Boolean(expanded)}>
-          <div className="min-w-0">{children}</div>
-        </BlockExpandedContext.Provider>
-      )}
+      <div className="ledger-content min-w-0">
+        {error ? null : streaming && empty ? (
+          // Sized per kind in index.css, so the block doesn't jump when its content arrives.
+          <p data-placeholder="" className="block-placeholder py-2 font-mono text-block text-note">
+            {emptyText || 'Waiting for rows…'}
+          </p>
+        ) : suspended ? (
+          <p className="py-2 font-mono text-block text-note">Open in expanded view…</p>
+        ) : (
+          <BlockExpandedContext.Provider value={Boolean(expanded)}>
+            <div className={cn('min-w-0', !expanded && 'block-body')}>{children}</div>
+          </BlockExpandedContext.Provider>
+        )}
 
-      {error ? (
-        <SourcePanel
-          source={source}
-          origin={origin}
-          note={error ? (errorNote || 'Could not render this block') : undefined}
-        />
-      ) : null}
+        {error ? (
+          <SourcePanel
+            source={source}
+            origin={origin}
+            note={error ? errorNote || 'Could not render this block' : undefined}
+          />
+        ) : null}
+      </div>
     </section>
   );
 };
@@ -241,12 +266,16 @@ export const BlockFrame = (props) => {
 
   return (
     <>
-      <FrameBody {...props} suspended={open && suspendInlineWhenExpanded} onExpand={() => setOpen(true)} />
+      <FrameBody
+        {...props}
+        suspended={open && suspendInlineWhenExpanded}
+        onExpand={() => setOpen(true)}
+      />
       {open ? (
         <Modal
           open={open}
           onClose={() => setOpen(false)}
-          ariaLabel={`${props.label || kind}${title ? `: ${title}` : ''}`}
+          ariaLabel={`${props.label || kind}${typeof title === 'string' && title ? `: ${title}` : ''}`}
           className="max-w-5xl px-5 pt-3 pb-5"
         >
           <FrameBody {...props} expanded onClose={() => setOpen(false)} />

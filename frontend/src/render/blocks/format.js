@@ -36,3 +36,32 @@ export function compareCells(a, b) {
   if (na !== null && nb !== null) return na - nb;
   return String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' });
 }
+
+const CURRENCY = { usd: 'USD', $: 'USD', eur: 'EUR', '€': 'EUR', gbp: 'GBP', '£': 'GBP', inr: 'INR', '₹': 'INR', jpy: 'JPY', '¥': 'JPY' };
+
+// A calculator output (```ui output Label: expr | format): usd/eur/…, %, int,
+// 0.00 (fixed decimals), or any other text as a unit after the number.
+export function formatCalc(value, format = '') {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '—';
+  const f = String(format || '').trim();
+  const code = CURRENCY[f.toLowerCase()];
+  if (code) {
+    return value.toLocaleString('en-US', {
+      style: 'currency',
+      currency: code,
+      maximumFractionDigits: Math.abs(value) >= 1000 || code === 'JPY' ? 0 : 2
+    });
+  }
+  if (/^(currency|money|price)$/i.test(f)) {
+    return value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+  if (f === '%') return `${fmt(Math.round(value * 100) / 100)}%`;
+  if (/^int(eger)?$/i.test(f)) return Math.round(value).toLocaleString('en-US');
+  const fixed = f.match(/^0(?:\.(0+))?$/);
+  if (fixed) {
+    const d = fixed[1]?.length || 0;
+    return value.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+  }
+  const rounded = Math.abs(value) >= 100 ? Math.round(value) : Math.round(value * 100) / 100;
+  return f ? `${fmt(rounded)} ${f}` : fmt(rounded);
+}

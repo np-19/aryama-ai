@@ -51,6 +51,17 @@ export function toCsv(columns = [], rows = []) {
   return lines.join('\r\n');
 }
 
+// Any text file (a patch, one source file). `name` is used as given when it has
+// an extension, else it becomes a safe file name with `ext`.
+export function downloadText(text, name, { ext = 'txt', type = 'text/plain' } = {}) {
+  const file = /\.[\w-]+$/.test(String(name || '')) ? String(name).split('/').pop() : fileName(name, ext);
+  save(new Blob([text], { type: `${type};charset=utf-8` }), file);
+}
+
+export function downloadBlob(blob, name) {
+  save(blob, name);
+}
+
 export function downloadCsv(columns, rows, title) {
   save(new Blob([toCsv(columns, rows)], { type: 'text/csv;charset=utf-8' }), fileName(title || 'data', 'csv'));
 }

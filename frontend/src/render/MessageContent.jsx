@@ -7,6 +7,8 @@ import { hasBlockContent, parseBlock } from './formats';
 import { fenceSource } from './fenceSource';
 import { splitFences } from './parseFences';
 import { INTERACTIVE_KINDS } from './replies';
+import { looksLikeDiff } from './formats/diff';
+import { shareDefinitions } from './shareDefinitions';
 
 // Same lazy split as Markdown: the syntax highlighter loads on the first code block.
 const CodeBlock = lazy(() =>
@@ -32,7 +34,7 @@ const CodeSegment = memo(function CodeSegment({ lang, code }) {
   return (
     <Suspense
       fallback={
-        <pre className="my-4 overflow-x-auto border border-code-line bg-code-bg p-3 font-mono text-small leading-6 text-code-ink">
+        <pre className="my-(--flow-block) overflow-x-auto border border-code-line bg-code-bg p-3 font-mono text-small leading-6 text-code-ink">
           {code}
         </pre>
       }
@@ -122,6 +124,12 @@ export const MessageContent = ({
   onBlockReply = null
 }) => {
   const segments = splitFences(content);
+  // Link and footnote definitions reach the segments on the other side of a block.
+  const mdIndices = segments.flatMap((seg, i) => (seg.t === 'md' ? [i] : []));
+  const sharedText = new Map();
+  shareDefinitions(mdIndices.map((i) => segments[i].text)).forEach((text, k) =>
+    sharedText.set(mdIndices[k], text)
+  );
   const lastIndex = segments.length - 1;
   const lastSeg = lastIndex >= 0 ? segments[lastIndex] : null;
   const caretOnMd = showCaret && lastSeg?.t === 'md';
@@ -136,7 +144,7 @@ export const MessageContent = ({
       return (
         <MdSegment
           key={index}
-          text={seg.text}
+          text={sharedText.get(index) ?? seg.text}
           tools={tools}
           artifactImages={artifactImages}
           streamingTail={caretOnMd && index === lastIndex}
@@ -150,7 +158,8 @@ export const MessageContent = ({
       const tex = seg.lines.join('\n').trim().replace(/^\$\$|\$\$$/g, '').trim();
       return tex ? <MdSegment key={index} text={`$$\n${tex}\n$$`} tools={tools} /> : null;
     }
-    if (!BLOCK_RENDERERS[seg.lang]) {
+    // A ```diff with no +/- lines (yet) is just code.
+    if (!BLOCK_RENDERERS[seg.lang] || (seg.lang === 'diff' && !looksLikeDiff(seg.lines))) {
       return <CodeSegment key={index} lang={seg.lang} code={seg.lines.join('\n')} />;
     }
     const interactive = INTERACTIVE_KINDS.includes(seg.lang);

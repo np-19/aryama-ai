@@ -7,6 +7,8 @@ import { parseTimeline } from './timeline';
 import { parseUi } from './ui';
 import { parseMermaid, parseSvg } from './diagram';
 import { parseApp } from './app';
+import { parseDiff } from './diff';
+import { parseFiles } from './files';
 
 // Fence language → parser(lines, arg). Only these are model-written blocks.
 export const BLOCK_PARSERS = {
@@ -20,6 +22,8 @@ export const BLOCK_PARSERS = {
   mermaid: parseMermaid,
   svg: parseSvg,
   app: parseApp,
+  diff: parseDiff,
+  files: parseFiles,
 };
 
 export const isBlockLang = (lang) => Object.hasOwn(BLOCK_PARSERS, lang);
@@ -37,6 +41,8 @@ export function hasBlockContent(model) {
     case 'mermaid': return !!model.code;
     case 'app': return !!model.code;
     case 'svg': return /<svg[\s>]/i.test(model.code || '');
+    case 'diff': return (model.added || 0) + (model.removed || 0) > 0;
+    case 'files': return (model.files?.length || 0) >= 1;
     default: return false;
   }
 }

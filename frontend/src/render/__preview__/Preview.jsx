@@ -19,6 +19,15 @@ const params = new URLSearchParams(window.location.search);
 const pick = (key, allowed, fallback) =>
   allowed.includes(params.get(key)) ? params.get(key) : fallback;
 
+// A user turn as MessageItem shows it: a YOU label and plain text, no rail
+// (a rail would read as a block).
+const UserTurn = ({ text, className = '' }) => (
+  <div className={`min-w-0 ${className}`}>
+    <span className="font-mono text-caption font-medium tracking-[0.14em] text-ink uppercase">You</span>
+    <p className="m-0 mt-1.5 text-body text-ink-soft">{text}</p>
+  </div>
+);
+
 const Segmented = ({ label, value, options, onChange }) => (
   <div className="flex items-center gap-2">
     <span className="font-mono text-caption tracking-[0.08em] text-muted uppercase">{label}</span>
@@ -97,9 +106,7 @@ export function Preview() {
         style={{ maxWidth: width === '400' ? 400 : 760 }}
       >
         <section className="mb-10">
-          <p className="m-0 mb-4 border-l-2 border-line-strong pl-3 text-body text-ink-soft">
-            Tool-built blocks (recorded web run)
-          </p>
+          <UserTurn text="Tool-built blocks (recorded web run)" className="mb-4" />
           <div className="text-body">
             <StepsBlock tools={RUNNING} isStreaming />
             <StepsBlock tools={TOOLS} />
@@ -113,7 +120,7 @@ export function Preview() {
           return (
             <section key={i} className="mb-10">
               <div className="mb-4 flex items-start justify-between gap-3">
-                <p className="m-0 border-l-2 border-line-strong pl-3 text-body text-ink-soft">{t.user}</p>
+                <UserTurn text={t.user} />
                 <button
                   type="button"
                   onClick={() => replay(i)}

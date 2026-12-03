@@ -101,6 +101,16 @@
 }
 
 :root {
+  /* Vertical rhythm in replies: --flow between prose (paragraphs, lists),
+     --flow-block around anything framed (blocks, code, tables, quotes, images). */
+  --flow: 0.7rem;
+  --flow-block: 1.125rem;
+  /* The background a block sits on: canvas, or panel inside a framed block.
+     Sticky table cells and chart separators paint with it. */
+  --surface: var(--canvas);
+  /* Diff rows (render/blocks/DiffBlock.jsx): flat tints, signs carry the meaning too. */
+  --add-tint: color-mix(in srgb, var(--ok) 13%, transparent);
+  --del-tint: color-mix(in srgb, var(--danger) 10%, transparent);
   --canvas: #f3f3ef;
   --panel: #fafaf7;
   --raised: #ffffff;
@@ -525,7 +535,7 @@
 }
 
 .md p {
-  margin: 0.7rem 0;
+  margin: var(--flow) 0;
 }
 
 .md h1,
@@ -554,7 +564,7 @@
 
 .md ul,
 .md ol {
-  margin: 0.7rem 0;
+  margin: var(--flow) 0;
   padding-left: 1.3rem;
 }
 
@@ -593,7 +603,7 @@
 }
 
 .md blockquote {
-  margin: 1rem 0;
+  margin: var(--flow-block) 0;
   border-left: 2px solid var(--line-strong);
   padding-left: 1rem;
   color: var(--muted);
@@ -608,7 +618,7 @@
 
 .md table {
   width: 100%;
-  margin: 1rem 0;
+  margin: var(--flow-block) 0;
   border-collapse: collapse;
   font-size: calc(12.5px * var(--fs));
 }
@@ -672,12 +682,30 @@
   --pick-tint: color-mix(in srgb, var(--k) 9%, transparent);
   border-left: 2px solid var(--k);
   padding: 2px 0 4px 14px;
-  margin-block: 18px;
+  margin-block: var(--flow-block);
   min-width: 0;
 }
 
 [data-theme="dark"] .ledger-block {
   --pick-tint: color-mix(in srgb, var(--k) 11%, transparent);
+}
+
+/* Framed blocks (BlockFrame FRAMED_KINDS): a 1px panel with the kind colour
+   kept as a 2px left edge, a header strip, and padded content. No shadow. */
+.ledger-block[data-surface="framed"] {
+  --surface: var(--panel);
+  border: 1px solid var(--line);
+  border-left: 2px solid var(--k);
+  border-radius: 2px;
+  background: var(--panel);
+  padding: 0;
+}
+.ledger-block[data-surface="framed"] > .ledger-head {
+  padding: 7px 10px 6px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.ledger-block[data-surface="framed"] > .ledger-content {
+  padding: 12px;
 }
 
 /* Blocks next to each other keep a gap, so their rails never join. */
@@ -690,6 +718,8 @@
   --k: var(--c1);
 }
 .ledger-block[data-kind="compare"],
+.ledger-block[data-kind="files"],
+.ledger-block[data-kind="diff"],
 .ledger-block[data-kind="diagram"],
 .ledger-block[data-kind="drawing"] {
   --k: var(--c2);
@@ -730,10 +760,137 @@
   --pick-tint: var(--hover);
 }
 
+/* Placeholders keep roughly the finished block's height, so the reply doesn't
+   jump when the first rows arrive. */
+.ledger-block[data-kind="chart"] .block-placeholder {
+  min-height: 236px;
+}
+.ledger-block[data-kind="stats"] .block-placeholder {
+  min-height: 64px;
+}
+.ledger-block[data-kind="diagram"] .block-placeholder,
+.ledger-block[data-kind="drawing"] .block-placeholder,
+.ledger-block[data-kind="app"] .block-placeholder {
+  min-height: 160px;
+}
+
+/* A block's content fades in once, when it replaces the placeholder or loads
+   with the chat. (Global reduced-motion rules cut it to an instant change.) */
+.block-body {
+  animation: block-in 180ms ease-out both;
+}
+@keyframes block-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* Charts draw in on first render (render/blocks/ChartBlock.jsx): bars grow from
+   the baseline, lines and areas reveal left to right, slices settle in. Marks
+   added while streaming animate as they arrive; existing ones don't replay. */
+.chart-anim [data-mark="bar"] {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+  animation: chart-bar-in 420ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.chart-anim [data-mark="bar"][data-neg] {
+  transform-origin: 50% 0;
+}
+.chart-anim [data-reveal] {
+  animation: chart-reveal 640ms cubic-bezier(0.33, 1, 0.68, 1) both;
+}
+.chart-anim [data-mark="slice"] {
+  transform-box: view-box;
+  transform-origin: 50% 50%;
+  animation: chart-slice-in 360ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+@keyframes chart-bar-in {
+  from {
+    transform: scaleY(0);
+  }
+}
+@keyframes chart-reveal {
+  from {
+    clip-path: inset(-12px 100% -12px -12px);
+  }
+  to {
+    clip-path: inset(-12px -12px -12px -12px);
+  }
+}
+@keyframes chart-slice-in {
+  from {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chart-anim [data-mark],
+  .chart-anim [data-reveal] {
+    animation: none !important;
+  }
+}
+
+/* Calculator sliders (```ui slider): a 2px track filled with the accent up to
+   the thumb, and a small square thumb. No shadow. */
+.calc-range {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 18px;
+  background: transparent;
+  cursor: pointer;
+}
+.calc-range:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+.calc-range::-webkit-slider-runnable-track {
+  height: 2px;
+  background: var(--line-strong);
+}
+.calc-range::-moz-range-track {
+  height: 2px;
+  background: var(--line-strong);
+}
+.calc-range::-moz-range-progress {
+  height: 2px;
+  background: var(--accent);
+}
+.calc-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 12px;
+  height: 12px;
+  margin-top: -5px;
+  border: 1px solid var(--accent);
+  border-radius: 2px;
+  background: var(--accent);
+}
+.calc-range::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border: 1px solid var(--accent);
+  border-radius: 2px;
+  background: var(--accent);
+}
+.calc-range:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 3px;
+}
+
 /* The expanded (EXPAND) view sits in a modal: no outer margin. */
 .ledger-block.ledger-block--expanded {
   margin-block: 0;
   border-left: 0;
+  padding: 0;
+}
+.ledger-block.ledger-block--expanded[data-surface="framed"] {
+  --surface: var(--panel);
+  border: 0;
+  background: transparent;
+}
+.ledger-block.ledger-block--expanded[data-surface="framed"] > .ledger-head {
+  padding: 0 0 6px;
+}
+.ledger-block.ledger-block--expanded[data-surface="framed"] > .ledger-content {
   padding: 0;
 }
 

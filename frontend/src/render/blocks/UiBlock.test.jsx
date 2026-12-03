@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MessageContent } from '../MessageContent';
 
@@ -129,5 +129,66 @@ describe('UiBlock', () => {
     expect(status(container)).toBe('streaming');
     expect(screen.getByText('one')).toBeInTheDocument();
     expect(screen.queryByText('tw')).toBeNull();
+  });
+});
+
+describe('ui richer elements', () => {
+  afterEach(() => localStorage.clear());
+
+  const renderUi = (body, props = {}) =>
+    render(
+      <MessageContent
+        content={`${F}ui\n${body}\n${F}`}
+        messageId="m1"
+        blockMode="open"
+        onBlockReply={props.onBlockReply || vi.fn()}
+        blockReplies={props.blockReplies || null}
+      />
+    ).container;
+
+  it('picks a card through the reply path and marks it picked once answered', async () => {
+    const onBlockReply = vi.fn();
+    const body = `title: Hotels\ngrid 2\n  card Kanra | Karasuma | 210 USD -> reply: Book Kanra\n  card Ace | Gion | 180 USD -> reply: Book Ace`;
+    renderUi(body, { onBlockReply });
+    await userEvent.click(screen.getAllByRole('button', { name: 'Choose' })[1]);
+    expect(onBlockReply.mock.calls[0][0]).toBe('Book Ace');
+
+    const c = renderUi(body, { blockReplies: { 0: 'Book Ace' } });
+    const picked = c.querySelector('[data-card][data-pick="true"]');
+    expect(picked).toHaveTextContent('Ace');
+  });
+
+  it('ticks checklist items and keeps them after a remount', async () => {
+    const body = `checklist Packing\n  - [x] Passport\n  - [ ] Adapter\n  - [ ] Jacket`;
+    const { unmount } = render(<MessageContent content={`${F}ui\n${body}\n${F}`} messageId="m2" blockMode="locked" />);
+    expect(screen.getByTestId('checklist-count')).toHaveTextContent('1 of 3 done');
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Adapter' }));
+    expect(screen.getByTestId('checklist-count')).toHaveTextContent('2 of 3 done');
+    unmount();
+    render(<MessageContent content={`${F}ui\n${body}\n${F}`} messageId="m2" blockMode="locked" />);
+    expect(screen.getByTestId('checklist-count')).toHaveTextContent('2 of 3 done');
+    expect(screen.getByRole('checkbox', { name: 'Adapter' })).toBeChecked();
+  });
+
+  it('moves a board item to the next column', async () => {
+    const c = renderUi(`board\n  column To do\n    item Write docs\n  column Done\n    item Set up CI`);
+    const cols = () => [...c.querySelectorAll('[data-board] > section')];
+    expect(within(cols()[0]).getAllByText(/Write docs/)).toHaveLength(1);
+    await userEvent.click(screen.getByRole('button', { name: 'Move to Done' }));
+    expect(within(cols()[1]).getByText('Write docs')).toBeInTheDocument();
+    expect(within(cols()[0]).queryByText('Write docs')).toBeNull();
+  });
+
+  it('recomputes outputs when a slider moves, and sends them with submit', async () => {
+    const onBlockReply = vi.fn();
+    const c = renderUi(
+      `title: Tip\nslider Bill: 0..200 = 100 | 1 | USD\nslider Tip: 0..30 = 10 | 1 | %\noutput Total: Bill * (1 + Tip%) | usd\nsubmit Use this`,
+      { onBlockReply }
+    );
+    expect(c.querySelector('[data-output="total"]')).toHaveTextContent('$110.00');
+    fireEvent.change(screen.getByRole('slider', { name: 'Tip' }), { target: { value: '12' } });
+    expect(c.querySelector('[data-output="total"]')).toHaveTextContent('$112.00');
+    await userEvent.click(screen.getByRole('button', { name: 'Use this' }));
+    expect(onBlockReply.mock.calls[0][0]).toBe('"Tip":\nBill: 100 USD\nTip: 12%\nTotal: $112.00');
   });
 });

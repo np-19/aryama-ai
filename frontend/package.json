@@ -11,6 +11,7 @@
     "test:watch": "vitest",
     "check:contrast": "node scripts/check-contrast.mjs",
     "eval:render": "node evals/renderEval.js",
+    "shots": "node scripts/render-shots.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

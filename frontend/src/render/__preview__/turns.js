@@ -1,5 +1,6 @@
 // Sample conversation for the render preview: the three turns from
-// docs/demos/render-styles-demo.html, plus a pie and an area chart.
+// docs/demos/render-styles-demo.html, plus a pie and an area chart and a turn of
+// edge cases (negatives, big numbers, one point, many slices, long labels).
 const F = '```';
 const T = (s) => s.replace(/~~~/g, F);
 
@@ -127,6 +128,198 @@ Thu 11, 33, 25
 Fri 12, 41, 29
 Sat 13, 17, 12
 Sun 14, 13, 9
+~~~`)
+  },
+  {
+    user: 'Edge cases: negatives, big numbers, one point, many slices, long labels, wide compare, footnotes across a block.',
+    reply: T(`Quarterly results moved a lot[^q], and the [cost report][cr] has the detail.
+
+~~~chart bar
+title: Net change by quarter
+unit: USD
+quarter, product, services
+Q1, 1250000, -340000
+Q2, -820000, 410000
+Q3, 2100000, 95000
+Q4, 640000, -12000
+~~~
+
+~~~chart line
+title: A single measurement
+run, ms
+First run, 118
+~~~
+
+~~~chart pie
+title: Traffic by country (nine rows)
+country, visits
+United States, 48210
+India, 22140
+Germany, 9120
+Brazil, 7080
+United Kingdom, 6900
+France, 2400
+Japan, 1800
+Canada, 950
+Australia, 610
+~~~
+
+~~~chart bar
+title: Build time for a very long configuration name
+config, seconds, cached
+Debug build with sanitizers and full symbols, 412, 96
+Release build with link-time optimisation, 655, 140
+Minimal release for container images, 188, 41
+~~~
+
+~~~compare
+title: Hosting for a small API
+pick: Fly.io
+criteria: Price per month, Cold starts, Regions, Databases, Ops effort
+Fly.io | From 5 USD | None on paid machines | 30+ | Managed Postgres | Low
+Render | From 7 USD | On the free tier | 5 | Managed Postgres and Redis | Lowest
+AWS Lambda | Pay per request | Yes, a few hundred ms | Every AWS region | Any AWS database | High
+~~~
+
+~~~choices
+question: Which should I set up first?
+- Fly.io
+- Render
+- AWS Lambda
+~~~
+
+[^q]: Unaudited figures, Q4 still open.
+[cr]: https://example.com/costs`)
+  },
+  {
+    user: 'Find me a hotel in Kyoto near the station, under 250 USD.',
+    reply: T(`Three good options within a few minutes of Kyoto Station:
+
+~~~ui
+title: Hotels near Kyoto Station
+grid 3
+  card Hotel Kanra | Karasuma · 6 min walk | 210 USD -> reply: Book Hotel Kanra
+    image https://picsum.photos/seed/kanra/640/400 | Lobby
+    rating 4.6 | 5 | 1,203 reviews
+    tag quiet
+    tag onsen
+  card Ace Hotel | Shijo · 12 min by subway | 245 USD -> reply: Book Ace Hotel
+    image https://picsum.photos/seed/ace/640/400
+    rating 4.4 | 5 | 870 reviews
+    tag design
+  card Hotel Granvia | In the station | 238 USD -> reply: Book Hotel Granvia
+    image https://picsum.photos/seed/granvia/640/400
+    rating 4.5 | 5 | 2,410 reviews
+    tag station
+gallery Rooms at Kanra
+  image https://picsum.photos/seed/r1/480/320 | Twin room
+  image https://picsum.photos/seed/r2/480/320 | Bath
+  image https://picsum.photos/seed/r3/480/320 | Breakfast
+~~~`)
+  },
+  {
+    user: 'Make me a packing list and a board for the trip prep.',
+    reply: T(`~~~ui
+title: Trip prep
+checklist Packing
+  - [x] Passport
+  - [x] IC card
+  - [ ] Rain jacket | late March can be wet
+  - [ ] Power adapter | type A
+  - [ ] Cash for temples
+board Before we fly
+  column To do
+    item Book the ryokan | 2 nights | soon
+    item Reserve the tea ceremony
+  column Doing
+    item Compare rail passes | | now
+  column Done
+    item Flights | booked | done
+submit Send progress
+~~~`)
+  },
+  {
+    user: 'How much would a 200k mortgage cost per month?',
+    reply: T(`Move the sliders; the numbers update as you go.
+
+~~~ui
+title: Mortgage
+grid 3
+  slider Loan: 50,000..600,000 = 200,000 | 5000 | USD
+  slider Rate: 1..12 = 6.5 | 0.1 | %
+  slider Years: 5..35 = 30 | 1 | years
+grid 3
+  output Monthly payment: Loan * (Rate/1200) / (1 - (1 + Rate/1200)^(-Years*12)) | usd
+  output Total paid: [Monthly payment] * Years * 12 | usd
+  output Interest: [Total paid] - Loan | usd
+submit Use these numbers
+~~~`)
+  },
+  {
+    user: 'Review my login redirect fix.',
+    reply: T(`The redirect now honours \`next\`, but it should only allow paths on this site:
+
+~~~diff
+title: Safe login redirect
+--- a/src/auth.js
++++ b/src/auth.js
+@@ -10,6 +10,9 @@ export async function login(req, res) {
+   const user = await check(req.body);
+   if (!user) return res.status(401).end();
+-  res.redirect('/');
++  const next = String(req.query.next || '/');
++  // Only same-site paths: no //evil.com or https://…
++  const safe = next.startsWith('/') && !next.startsWith('//') ? next : '/';
++  res.redirect(safe);
+   return user;
+ }
+--- a/test/auth.test.js
++++ b/test/auth.test.js
+@@ -3,3 +3,7 @@ import { login } from '../src/auth.js';
+ it('redirects home', async () => {
+   expect(await run()).toBe('/');
+ });
++
++it('ignores off-site next', async () => {
++  expect(await run({ next: '//evil.com' })).toBe('/');
++});
+~~~`)
+  },
+  {
+    user: 'Scaffold a tiny Express API for notes.',
+    reply: T(`~~~files
+title: Notes API
+== package.json
+{
+  "name": "notes-api",
+  "type": "module",
+  "scripts": { "start": "node src/index.js" },
+  "dependencies": { "express": "^4.19.2" }
+}
+== src/index.js
+import express from 'express';
+import { notes } from './routes/notes.js';
+
+const app = express();
+app.use(express.json());
+app.use('/notes', notes);
+app.listen(3000, () => console.log('http://localhost:3000'));
+== src/routes/notes.js
+import { Router } from 'express';
+
+export const notes = Router();
+const items = [];
+
+notes.get('/', (req, res) => res.json(items));
+notes.post('/', (req, res) => {
+  const note = { id: items.length + 1, text: String(req.body.text || '') };
+  items.push(note);
+  res.status(201).json(note);
+});
+== README.md
+# Notes API
+
+npm install && npm start
 ~~~`)
   },
   {

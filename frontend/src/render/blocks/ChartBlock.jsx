@@ -1,11 +1,12 @@
-import { useId, useLayoutEffect, useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { BlockFrame } from '../BlockFrame';
 import { downloadCsv, downloadPng, downloadSvg } from '../exportImage';
 import { readBlockPalette, readFontScale, useThemeKey } from '../theme';
 import { DataTable } from './DataTable';
 import { fmt } from './format';
-import { yScale } from './chartScale';
+import { pieSlices, yScale } from './chartScale';
+import { useWidth } from './useWidth';
 
 // ```chart bar|line|area|pie|donut — own SVG, no chart library.
 // Series colours are --c1…--c5. Lines also differ by dash, and the third bar
@@ -48,24 +49,6 @@ function handleChartKeyDown(e, count, activeIndex, onActiveChange) {
   }
 }
 
-// Width of the element, following its column. jsdom has no ResizeObserver: 640.
-function useWidth(ref, fallback = 640) {
-  const [width, setWidth] = useState(fallback);
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el || typeof ResizeObserver === 'undefined') return undefined;
-    const update = () => {
-      const w = Math.round(el.getBoundingClientRect().width);
-      if (w > 0) setWidth(w);
-    };
-    update();
-    const ro = new ResizeObserver(update);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [ref]);
-  return width;
-}
-
 const AxisText = ({ children, ...props }) => (
   <text className="fill-muted font-mono text-caption" {...props}>
     {children}
@@ -103,7 +86,7 @@ function HorizontalBarChart({ columns, rows, width, title, unit, activeIndex, on
       role="img"
       tabIndex={0}
       aria-label={title || 'chart'}
-      className="block max-w-full focus-visible:outline-1 focus-visible:outline-accent"
+      className="chart-anim block max-w-full focus-visible:outline-1 focus-visible:outline-accent"
       onKeyDown={(e) => handleChartKeyDown(e, rows.length, activeIndex, onActiveChange)}
       onPointerLeave={(e) => {
         if (e.pointerType === 'mouse') onActiveChange(null);
@@ -167,12 +150,14 @@ function XYChart({ type, columns, rows, width, title, unit, uid, activeIndex, on
   const values = rows.flatMap((r) => r.slice(1).filter((v) => typeof v === 'number'));
   const { lo, hi, ticks } = yScale(values, { zero: type !== 'line' });
   const isBar = type === 'bar';
-  const H = isBar && rows.length <= 4 ? 176 : 216;
+  // The unit sits above the y ticks as an axis caption, so the plot starts lower.
+  const T = unit ? 26 : TOP;
+  const H = (isBar && rows.length <= 4 ? 176 : 216) + (unit ? 14 : 0);
   const L = Math.max(36, Math.ceil(Math.max(...ticks.map((t) => fmt(t).length)) * charW) + 16);
   const W = Math.max(240, width);
   const pw = W - L - RIGHT;
-  const ph = H - TOP - BOTTOM;
-  const y = (v) => TOP + ph - ((v - lo) / (hi - lo || 1)) * ph;
+  const ph = H - T - BOTTOM;
+  const y = (v) => T + ph - ((v - lo) / (hi - lo || 1)) * ph;
   const base = y(Math.max(lo, Math.min(0, hi)));
   const n = rows.length;
 
@@ -206,25 +191,51 @@ function XYChart({ type, columns, rows, width, title, unit, uid, activeIndex, on
 
   const patternId = `hatch-${uid}`;
   const marks = [];
+  const valueLabels = [];
   if (isBar) {
     const bw = Math.min(96, (slot * 0.68) / Math.max(1, series.length));
     const gap = Math.min(3, Math.max(1, bw * 0.1));
+    // Few bars: print each value on its bar, when the text fits the bar's width.
+    const barTexts = rows.flatMap((r) => r.slice(1).filter((v) => typeof v === 'number').map(fmt));
+    const showValues =
+      barTexts.length <= 12 &&
+      Math.max(...barTexts.map((t) => t.length), 1) * charW * 0.9 <= bw + 6;
     rows.forEach((r, i) => {
       const x0 = x(i) - (bw * series.length) / 2;
       const dimmed = activeIndex !== null && activeIndex !== i;
       series.forEach((s, si) => {
         const v = r[si + 1];
         if (typeof v !== 'number') return;
-        const top = Math.min(y(v), base);
+        // A non-zero value never draws thinner than 2px, so it doesn't vanish next to big ones.
+        const h = v === 0 ? 0 : Math.max(2, Math.abs(base - y(v)));
+        const neg = v < 0;
+        const top = neg ? base : base - h;
         const hatched = si === 2;
+        const bx = x0 + si * bw + gap / 2;
+        if (showValues) {
+          valueLabels.push(
+            <text
+              key={`t${i}-${si}`}
+              data-value=""
+              x={bx + Math.max(1, bw - gap) / 2}
+              y={neg ? top + h + 12 : top - 4}
+              textAnchor="middle"
+              className="fill-muted font-mono text-tiny tabular-nums"
+              style={{ opacity: dimmed ? 0.45 : 1, pointerEvents: 'none' }}
+            >
+              {fmt(v)}
+            </text>
+          );
+        }
         marks.push(
           <rect
             key={`${i}-${si}`}
             data-mark="bar"
-            x={x0 + si * bw + gap / 2}
+            data-neg={neg ? '' : undefined}
+            x={bx}
             y={top}
             width={Math.max(1, bw - gap)}
-            height={Math.max(0, Math.abs(base - y(v)))}
+            height={h}
             style={{
               fill: hatched ? `url(#${patternId})` : colour(si),
               stroke: hatched ? 'var(--c3)' : 'none',
@@ -252,7 +263,7 @@ function XYChart({ type, columns, rows, width, title, unit, uid, activeIndex, on
           <polygon
             key={`a${si}`}
             points={`${first},${base} ${line} ${last},${base}`}
-            style={{ fill: `url(#area-${uid}-${si})`, stroke: 'none' }}
+            style={{ fill: colour(si), fillOpacity: si === 0 ? 0.12 : 0.07, stroke: 'none' }}
           />
         );
       }
@@ -278,9 +289,9 @@ function XYChart({ type, columns, rows, width, title, unit, uid, activeIndex, on
               key={`v${si}-${pi}`}
               cx={p[0]}
               cy={y(p[1])}
-              r={isActive ? 3.5 : 2.5}
+              r={isActive || n === 1 ? 3.5 : 2.5}
               style={{
-                fill: isActive ? colour(si) : 'var(--canvas)',
+                fill: isActive || n === 1 ? colour(si) : 'var(--surface)',
                 stroke: colour(si),
                 strokeWidth: 1.75,
                 pointerEvents: 'none'
@@ -299,7 +310,7 @@ function XYChart({ type, columns, rows, width, title, unit, uid, activeIndex, on
               r={3.5}
               style={{
                 fill: colour(si),
-                stroke: 'var(--canvas)',
+                stroke: 'var(--surface)',
                 strokeWidth: 1.5,
                 pointerEvents: 'none'
               }}
@@ -364,7 +375,7 @@ function XYChart({ type, columns, rows, width, title, unit, uid, activeIndex, on
       role="img"
       tabIndex={0}
       aria-label={title || 'chart'}
-      className="block max-w-full touch-pan-y focus-visible:outline-1 focus-visible:outline-accent"
+      className="chart-anim block max-w-full touch-pan-y focus-visible:outline-1 focus-visible:outline-accent"
       onKeyDown={(e) => handleChartKeyDown(e, n, activeIndex, onActiveChange)}
       onPointerDown={(e) => {
         if (e.pointerType !== 'mouse') {
@@ -394,14 +405,6 @@ function XYChart({ type, columns, rows, width, title, unit, uid, activeIndex, on
           <rect width="5" height="5" style={{ fill: 'transparent' }} />
           <line x1="0" y1="0" x2="0" y2="5" style={{ stroke: 'var(--c3)', strokeWidth: 1.6 }} />
         </pattern>
-        {type === 'area'
-          ? series.map((_, si) => (
-              <linearGradient key={si} id={`area-${uid}-${si}`} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" style={{ stopColor: colour(si), stopOpacity: si === 0 ? 0.16 : 0.1 }} />
-                <stop offset="100%" style={{ stopColor: colour(si), stopOpacity: 0.01 }} />
-              </linearGradient>
-            ))
-          : null}
       </defs>
       {ticks.map((t) => (
         <g key={t}>
@@ -416,12 +419,18 @@ function XYChart({ type, columns, rows, width, title, unit, uid, activeIndex, on
           data-scrub=""
           x1={x(activeIndex)}
           x2={x(activeIndex)}
-          y1={TOP}
+          y1={T}
           y2={H - BOTTOM}
           style={{ stroke: 'var(--line-strong)', strokeWidth: 1, strokeDasharray: '2 3', pointerEvents: 'none' }}
         />
       ) : null}
-      {marks}
+      {unit ? (
+        <AxisText data-unit="" x={L - 8} y={12} textAnchor="end">
+          {unit}
+        </AxisText>
+      ) : null}
+      <g data-reveal={isBar ? undefined : ''}>{marks}</g>
+      {valueLabels}
       <line x1={L} x2={W - RIGHT} y1={base} y2={base} style={{ stroke: 'var(--line-strong)', strokeWidth: 1 }} />
       {rows.map((r, i) => {
         if (!showLabel(i)) return null;
@@ -449,7 +458,7 @@ function XYChart({ type, columns, rows, width, title, unit, uid, activeIndex, on
         <g style={{ pointerEvents: 'none' }} aria-hidden="true">
           <rect
             x={tooltipX}
-            y={TOP + 2}
+            y={T + 2}
             width={tooltipW}
             height={20}
             rx={2}
@@ -457,7 +466,7 @@ function XYChart({ type, columns, rows, width, title, unit, uid, activeIndex, on
           />
           <text
             x={tooltipX + tooltipW / 2}
-            y={TOP + 15}
+            y={T + 15}
             textAnchor="middle"
             className="fill-ink font-mono text-tiny tabular-nums"
           >
@@ -479,7 +488,7 @@ function donutArcPath(cx, cy, rOut, rIn, a0, a1) {
   return `M${x0},${y0} A${rOut},${rOut} 0 ${large} 1 ${x1},${y1} L${x2},${y2} A${rIn},${rIn} 0 ${large} 0 ${x3},${y3} Z`;
 }
 
-// Minimum visual arc (~3.7°) so tiny <1% slices stay visible beside the canvas separator.
+// Minimum visual arc (~3.7°) so tiny <1% slices stay visible beside the surface-coloured separator.
 const MIN_ARC = 0.065;
 
 function sliceAngles(slices, total) {
@@ -500,9 +509,7 @@ function sliceAngles(slices, total) {
 // Pie (solid) or donut (ring with the total in the middle): the first value
 // column. Rows with no positive value are left out.
 function PieChart({ columns, rows, title, unit, uid, activeIndex, onActiveChange, svgRef, donut }) {
-  const slices = rows
-    .map((r) => ({ label: String(r[0] ?? ''), value: r[1] }))
-    .filter((s) => typeof s.value === 'number' && s.value > 0);
+  const slices = pieSlices(rows);
   const total = slices.reduce((a, s) => a + s.value, 0);
   const angles = sliceAngles(slices, total);
   const size = 216;
@@ -511,12 +518,15 @@ function PieChart({ columns, rows, title, unit, uid, activeIndex, onActiveChange
   const rIn = donut ? 66 : 0;
   const active = activeIndex !== null ? slices[activeIndex] : null;
   const isMono = readBlockPalette() === 'mono';
-  const hasSlicePattern = (i) => i >= 5 || (isMono && i > 0);
-  const sliceFill = (i) => (hasSlicePattern(i) ? `url(#pie-${uid}-${i})` : sliceColour(i, slices.length));
+  // The grouped "Other" slice is plain neutral grey, so it doesn't read as one more category.
+  const OTHER = 'var(--line-strong)';
+  const swatch = (i) => (slices[i]?.other ? OTHER : sliceColour(i, slices.length));
+  const hasSlicePattern = (i) => !slices[i]?.other && (i >= 5 || (isMono && i > 0));
+  const sliceFill = (i) => (hasSlicePattern(i) ? `url(#pie-${uid}-${i})` : swatch(i));
   let a = 0;
 
   return (
-    <div className="flex flex-wrap items-center gap-x-8 gap-y-3 py-1">
+    <div className="flex min-w-0 flex-wrap items-center gap-x-8 gap-y-3 py-1">
       <svg
         ref={svgRef}
         width={size}
@@ -525,7 +535,7 @@ function PieChart({ columns, rows, title, unit, uid, activeIndex, onActiveChange
         role="img"
         tabIndex={0}
         aria-label={title || 'chart'}
-        className="block shrink-0 focus-visible:outline-1 focus-visible:outline-accent"
+        className="chart-anim block shrink-0 focus-visible:outline-1 focus-visible:outline-accent"
         onKeyDown={(e) => handleChartKeyDown(e, slices.length, activeIndex, onActiveChange)}
         onPointerLeave={(e) => {
           if (e.pointerType === 'mouse') onActiveChange(null);
@@ -551,7 +561,7 @@ function PieChart({ columns, rows, title, unit, uid, activeIndex, onActiveChange
                   y1="0"
                   x2="0"
                   y2="6"
-                  style={{ stroke: 'var(--canvas)', strokeWidth: i % 2 ? 1.4 : 2, strokeOpacity: 0.55 }}
+                  style={{ stroke: 'var(--surface)', strokeWidth: i % 2 ? 1.4 : 2, strokeOpacity: 0.55 }}
                 />
               </pattern>
             );
@@ -589,7 +599,7 @@ function PieChart({ columns, rows, title, unit, uid, activeIndex, onActiveChange
                 d={donutArcPath(c, c, rOut, rIn, a0, a)}
                 style={{
                   fill: sliceFill(i),
-                  stroke: 'var(--canvas)',
+                  stroke: 'var(--surface)',
                   strokeWidth: 1.25,
                   opacity: dimmed ? 0.45 : 1,
                   transition: 'opacity 120ms ease',
@@ -625,7 +635,7 @@ function PieChart({ columns, rows, title, unit, uid, activeIndex, onActiveChange
           </>
         ) : null}
       </svg>
-      <ul className="m-0 grid min-w-[200px] flex-1 list-none gap-0 p-0 font-mono text-caption text-muted">
+      <ul className="m-0 grid min-w-0 basis-[200px] flex-1 list-none gap-0 p-0 font-mono text-caption text-muted">
         {columns[1] ? (
           <li className="pb-1 uppercase tracking-[0.08em]">{columns[1]}</li>
         ) : null}
@@ -641,17 +651,19 @@ function PieChart({ columns, rows, title, unit, uid, activeIndex, onActiveChange
             >
               <span
                 className="inline-block h-2 w-3.5 shrink-0"
-                style={{ background: sliceColour(i, slices.length) }}
+                style={{ background: swatch(i) }}
               />
-              <span className="w-[9rem] min-w-0 shrink truncate text-ink-soft">{s.label}</span>
+              <span className="min-w-0 flex-1 truncate text-ink-soft sm:w-[9rem] sm:flex-none">
+                {s.label}
+              </span>
               {/* Share bar: the slice's part of the total, so the row reads at a glance. */}
               <span aria-hidden="true" className="hidden h-1.5 min-w-[48px] flex-1 bg-hover sm:block">
                 <span
                   className="block h-full"
-                  style={{ width: `${(s.value / total) * 100}%`, background: sliceColour(i, slices.length) }}
+                  style={{ width: `${(s.value / total) * 100}%`, background: swatch(i) }}
                 />
               </span>
-              <span className="ml-auto min-w-[8.5rem] shrink-0 pl-2 text-right tabular-nums">
+              <span className="ml-auto shrink-0 pl-2 text-right tabular-nums sm:min-w-[8.5rem]">
                 {fmt(s.value)} · {formatPct(s.value, total)}
               </span>
             </li>
@@ -676,7 +688,7 @@ const isPieType = (type) => type === 'pie' || type === 'donut';
 
 const Legend = ({ type, series, unit, activeRow }) => {
   if (isPieType(type)) return null;
-  if (!series.length && !unit && !activeRow) return null;
+  if (!series.length && !activeRow) return null;
   return (
     <div className="mt-1.5 flex min-h-[1.45em] flex-wrap items-baseline justify-between gap-x-4 gap-y-1 font-mono text-caption text-muted">
       <div className="flex flex-wrap gap-x-4 gap-y-1">
@@ -702,7 +714,6 @@ const Legend = ({ type, series, unit, activeRow }) => {
             {s}
           </span>
         ))}
-        {unit ? <span>unit: {unit}</span> : null}
       </div>
       {activeRow ? (
         <span data-testid="chart-readout" aria-live="polite" className="text-ink tabular-nums">
@@ -799,7 +810,7 @@ export const ChartBlock = ({ model, source, streaming }) => {
   const columns = model.columns || [];
   const series = Math.max(0, columns.length - 1);
   const isTable = view === 'table';
-  const sliceCount = rows.filter((r) => typeof r[1] === 'number' && r[1] > 0).length;
+  const sliceCount = isPieType(model.type) ? pieSlices(rows).length : 0;
   const status =
     isPieType(model.type)
       ? `${sliceCount} ${sliceCount === 1 ? 'slice' : 'slices'}`

@@ -11,7 +11,6 @@ import { InlineText } from './InlineText';
 // Props:
 //   columns    header labels; if all are empty the header row is not shown
 //   rows       arrays of cells (strings or numbers)
-//   pickIndex  index into `rows` of the picked row (tinted, PICK tag), or -1
 
 function scrollMask({ left, right }) {
   if (!left && !right) return undefined;
@@ -26,7 +25,6 @@ function scrollMask({ left, right }) {
 export const DataTable = ({
   columns = [],
   rows = [],
-  pickIndex = -1,
   sort: controlledSort,
   onSortChange,
   onOverflowChange
@@ -102,7 +100,7 @@ export const DataTable = ({
                       'border-b border-line-strong py-1.5 pr-2.5 font-mono text-caption font-normal whitespace-nowrap text-muted uppercase tracking-[0.08em] first:pl-1.5',
                       numeric[c] ? 'text-right' : 'text-left',
                       c === 0 && 'sticky left-0 z-10',
-                      c === 0 && stickyFirst && 'bg-canvas shadow-[1px_0_0_var(--line)]'
+                      c === 0 && stickyFirst && 'bg-(--surface) shadow-[1px_0_0_var(--line)]'
                     )}
                   >
                     <button
@@ -132,15 +130,10 @@ export const DataTable = ({
         <tbody>
           {order.map((r) => {
             const row = rows[r];
-            const picked = r === pickIndex;
             return (
               <tr
                 key={r}
-                data-pick={picked ? 'true' : undefined}
-                className={cn(
-                  'border-b border-line last:border-b-0',
-                  picked && 'bg-pick-tint font-medium'
-                )}
+                className="border-b border-line last:border-b-0"
               >
                 {cols.map((_, c) => {
                   const text = cellText(row[c]);
@@ -150,19 +143,16 @@ export const DataTable = ({
                       className={cn(
                         'py-[7px] pr-2.5 align-top text-ink-soft first:pl-1.5',
                         numeric[c] && 'text-right',
-                        picked && 'text-ink first:whitespace-nowrap',
+                        // Text columns keep a readable width and the table scrolls,
+                        // instead of wrapping one word per line on phones.
+                        c > 0 && !numeric[c] && 'min-w-[7.5rem]',
                         c === 0 && 'sticky left-0 z-10',
                         c === 0 &&
                           stickyFirst &&
-                          (picked ? 'bg-panel shadow-[1px_0_0_var(--line)]' : 'bg-canvas shadow-[1px_0_0_var(--line)]')
+                          'bg-(--surface) shadow-[1px_0_0_var(--line)]'
                       )}
                     >
                       {typeof row[c] === 'number' ? text : <InlineText text={text} />}
-                      {picked && c === 0 ? (
-                        <span className="ml-2 rounded-[2px] border border-pick px-1 font-mono text-tiny font-normal tracking-[0.1em] text-pick uppercase">
-                          Pick
-                        </span>
-                      ) : null}
                     </td>
                   );
                 })}
