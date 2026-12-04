@@ -1,10 +1,16 @@
 // Sample conversation for the render preview: the three turns from
 // docs/demos/render-styles-demo.html, plus a pie and an area chart and a turn of
 // edge cases (negatives, big numbers, one point, many slices, long labels).
+import { CHAT_ARCHITECTURE, SIGN_IN } from '../__fixtures__/nativeDiagrams';
+
 const F = '```';
 const T = (s) => s.replace(/~~~/g, F);
 
 export const TURNS = [
+  {
+    user: 'Draw the sign-in flow and the components that handle a chat request.',
+    reply: `${SIGN_IN}\n\n${CHAT_ARCHITECTURE}`
+  },
   {
     user: 'Compare Postgres, MongoDB and SQLite for my notes app. I need semantic search over about 200k notes.',
     reply: T(`For about 200k notes with semantic search, **Postgres with pgvector** is the safest fit: notes, metadata and vectors live in one database, and 200k vectors is a small load for it.

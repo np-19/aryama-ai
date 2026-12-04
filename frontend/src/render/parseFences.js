@@ -17,6 +17,8 @@ const CLOSER = /^ {0,3}(`{3,}|~{3,})\s*$/;
 // A trailing line that might still grow into a fence opener.
 const PARTIAL_OPENER = /^ {0,3}(`{1,}|~{1,})[^\s`]*$/;
 
+export const requiresCompleteFence = (lang) => lang === 'app' || lang === 'diagram';
+
 function parseOpener(line) {
   const m = line.match(OPENER);
   if (!m) return null;
@@ -40,7 +42,7 @@ function dedent(line, n) {
   return line.slice(i);
 }
 
-export function splitFences(text, { allowTrailingAppCloser = true } = {}) {
+export function splitFences(text, { allowTrailingCloser = true } = {}) {
   const src = String(text ?? '');
   const lines = src.split(/\r?\n/);
   const endsWithNewline = /\n$/.test(src);
@@ -75,7 +77,7 @@ export function splitFences(text, { allowTrailingAppCloser = true } = {}) {
       }
     } else if (
       isCloser(line, open) &&
-      (allowTrailingAppCloser || blk.lang !== 'app' || !isLast || endsWithNewline)
+      (allowTrailingCloser || !requiresCompleteFence(blk.lang) || !isLast || endsWithNewline)
     ) {
       blk.closed = true;
       out.push(blk);

@@ -21,6 +21,7 @@ export const BLOCK_RENDERERS = {
   choices: ChoicesBlock,
   form: FormBlock,
   ui: UiBlock,
+  diagram: lazy(() => import('./NativeDiagramBlock').then((m) => ({ default: m.NativeDiagramBlock }))),
   mermaid: MermaidBlock,
   // DOMPurify loads with the first drawing.
   svg: lazy(() => import('./SvgBlock').then((m) => ({ default: m.SvgBlock }))),

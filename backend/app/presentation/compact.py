@@ -32,6 +32,7 @@ _HEADERS = {
     "choices": ("question", "multi"),
     "form": ("title", "description", "submit"),
     "ui": ("title", "label"),
+    "diagram": ("title",),
     "mermaid": ("title",),
     "svg": (),
     "app": ("title",),
@@ -48,6 +49,7 @@ _UNIT = {
     "choices": ("option", "options"),
     "form": ("field", "fields"),
     "ui": ("element", "elements"),
+    "diagram": ("node", "nodes"),
     "mermaid": ("line", "lines"),
     "svg": ("line", "lines"),
     "app": ("line", "lines"),
@@ -118,7 +120,8 @@ def summarise_block(kind: str, lines: List[str]) -> str:
                 if head[0] == title_key and not title:
                     title = head[1]
                 continue
-            rows += 1
+            if kind != "diagram" or re.match(r"^\s*\|?\s*node\s*\|", line):
+                rows += 1
         if kind == "chart" and rows:
             rows -= 1  # first CSV row is the column names
         count = rows

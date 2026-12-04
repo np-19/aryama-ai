@@ -3,7 +3,7 @@ import { splitFences } from '../render/parseFences';
 import { hasBlockContent, parseBlock } from '../render/formats';
 import { fenceSource } from '../render/fenceSource';
 
-const ARTIFACT_BLOCK_KINDS = new Set(['chart', 'compare', 'mermaid', 'svg', 'app', 'ui']);
+const ARTIFACT_BLOCK_KINDS = new Set(['chart', 'compare', 'diagram', 'mermaid', 'svg', 'app', 'ui']);
 
 export const cleanTurnPrompt = (text) => {
   if (!text) return '';
@@ -254,12 +254,13 @@ export const extractTurnArtifacts = ({
   if (typeof modelContent === 'string' && (modelContent.includes('```') || modelContent.includes('~~~'))) {
     let fenceIdx = -1;
     let richCount = 0;
-    for (const seg of splitFences(modelContent, { allowTrailingAppCloser: !isLive && !isInterrupted })) {
+    for (const seg of splitFences(modelContent, { allowTrailingCloser: !isLive && !isInterrupted })) {
       if (seg.t !== 'block') continue;
       fenceIdx += 1;
       if (!seg.closed || !ARTIFACT_BLOCK_KINDS.has(seg.lang)) continue;
       const parsed = parseBlock(seg, { partial: false });
       if (!hasBlockContent(parsed)) continue;
+      if (seg.lang === 'diagram' && parsed.warnings.length) continue;
       richCount += 1;
       artifacts.push({
         id: `${turnId}-block-${fenceIdx}`,

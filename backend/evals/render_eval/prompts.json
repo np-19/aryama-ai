@@ -1,5 +1,15 @@
 [
   {
+    "id": "diagram-sign-in",
+    "expect": "diagram",
+    "prompt": "Draw a sign-in flowchart. Open the app, then check for a session. Yes goes straight to the dashboard. No goes to sign in, then to the same dashboard. Label both branches."
+  },
+  {
+    "id": "diagram-chat-architecture",
+    "expect": "diagram",
+    "prompt": "Draw a small architecture diagram. A browser calls a chat API. Inside one Backend group, the API hands off to a model router. The router calls an external model provider and sends events to a reply stream."
+  },
+  {
     "id": "chart-revenue-bar",
     "expect": "chart",
     "prompt": "Compare the 2024 revenue of these companies in a chart: Acme 4.2B, Globex 3.1B, Initech 1.8B, Umbrella 5.6B, Hooli 2.4B."

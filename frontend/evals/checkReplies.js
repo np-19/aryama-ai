@@ -3,7 +3,7 @@
 import { splitFences } from '../src/render/parseFences.js';
 import { hasBlockContent, parseBlock, isBlockLang } from '../src/render/formats/index.js';
 
-export const KINDS = ['chart', 'compare', 'stats', 'timeline', 'choices', 'form', 'ui', 'mermaid', 'svg', 'app', 'diff', 'files'];
+export const KINDS = ['chart', 'compare', 'stats', 'timeline', 'choices', 'form', 'ui', 'diagram', 'mermaid', 'svg', 'app', 'diff', 'files'];
 const APP_KINDS = new Set(['steps', 'sources', 'approval']);
 
 // Rough token count, same rule as the backend (chars / 4).

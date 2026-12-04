@@ -6,6 +6,7 @@ import { parseStats } from './stats';
 import { parseTimeline } from './timeline';
 import { parseUi } from './ui';
 import { parseMermaid, parseSvg } from './diagram';
+import { parseNativeDiagram } from './nativeDiagram';
 import { parseApp } from './app';
 import { parseDiff } from './diff';
 import { parseFiles } from './files';
@@ -19,6 +20,7 @@ export const BLOCK_PARSERS = {
   choices: parseChoices,
   form: parseForm,
   ui: parseUi,
+  diagram: parseNativeDiagram,
   mermaid: parseMermaid,
   svg: parseSvg,
   app: parseApp,
@@ -38,6 +40,7 @@ export function hasBlockContent(model) {
     case 'choices': return (model.options?.length || 0) >= 1;
     case 'form': return (model.fields?.length || 0) >= 1;
     case 'ui': return (model.nodes?.length || 0) >= 1;
+    case 'diagram': return Boolean(model.nodes?.length || model.warnings?.length);
     case 'mermaid': return !!model.code;
     case 'app': return !!model.code;
     case 'svg': return /<svg[\s>]/i.test(model.code || '');

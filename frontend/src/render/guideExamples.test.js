@@ -18,12 +18,12 @@ describe('backend rendering guide examples', () => {
 
   it('has one closed example per model-written block', () => {
     expect(blocks.map((b) => b.lang).sort()).toEqual(
-      ['app', 'chart', 'choices', 'compare', 'diff', 'files', 'form', 'mermaid', 'stats', 'svg', 'timeline', 'ui'],
+      ['app', 'chart', 'choices', 'compare', 'diagram', 'diff', 'files', 'form', 'mermaid', 'stats', 'svg', 'timeline', 'ui'],
     )
     expect(blocks.every((b) => b.closed)).toBe(true)
   })
 
-  it.each(['chart', 'compare', 'stats', 'timeline', 'choices', 'form', 'ui', 'mermaid', 'svg', 'app', 'diff', 'files'])('%s example parses with no warnings', (kind) => {
+  it.each(['chart', 'compare', 'stats', 'timeline', 'choices', 'form', 'ui', 'diagram', 'mermaid', 'svg', 'app', 'diff', 'files'])('%s example parses with no warnings', (kind) => {
     const model = parseBlock(blocks.find((b) => b.lang === kind))
     expect(model.warnings).toEqual([])
     expect(model.title || model.question).toBeTruthy()
@@ -41,7 +41,9 @@ describe('backend rendering guide examples', () => {
     expect(byKind.ui.label).toBe('Itinerary')
     expect(byKind.ui.nodes.map((n) => n.type)).toEqual(['grid', 'tabs', 'callout', 'row'])
     expect(byKind.ui.interactive).toBe(true)
-    expect(byKind.mermaid.diagram).toBe('flowchart')
+    expect(byKind.mermaid.diagram).toBe('sequence')
+    expect(byKind.diagram.type).toBe('architecture')
+    expect(byKind.diagram.edges).toHaveLength(2)
     expect(byKind.svg.title).toBe('Request path')
     expect(byKind.app.code).toContain('<script>')
     expect(byKind.form.submit).toBe('Prepare config')

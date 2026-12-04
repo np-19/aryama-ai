@@ -5,7 +5,7 @@ import { BlockFrame } from './BlockFrame';
 import { BLOCK_RENDERERS } from './blocks';
 import { hasBlockContent, parseBlock } from './formats';
 import { fenceSource } from './fenceSource';
-import { splitFences } from './parseFences';
+import { requiresCompleteFence, splitFences } from './parseFences';
 import { INTERACTIVE_KINDS } from './replies';
 import { looksLikeDiff } from './formats/diff';
 import { shareDefinitions } from './shareDefinitions';
@@ -57,8 +57,11 @@ const BlockSegment = memo(
       <BlockFrame kind={seg.lang} source={source} origin="model" streaming empty emptyText="Loading…" liveStatus="" />
     );
     const model = parseBlock(seg, { partial: streaming });
-    const incompleteApp = seg.lang === 'app' && !seg.closed;
-    if (!streaming && (incompleteApp || !hasBlockContent(model))) {
+    const incomplete = requiresCompleteFence(seg.lang) && !seg.closed;
+    const errorNote = incomplete
+      ? seg.lang === 'app' ? 'Incomplete app code. Preview unavailable.' : 'Incomplete diagram. Preview unavailable.'
+      : 'Could not parse this block';
+    if (!streaming && (incomplete || !hasBlockContent(model))) {
       return (
         <BlockFrame
           kind={seg.lang}
@@ -66,7 +69,7 @@ const BlockSegment = memo(
           source={source}
           origin="model"
           error
-          errorNote={incompleteApp ? 'Incomplete app code. Preview unavailable.' : 'Could not parse this block'}
+          errorNote={errorNote}
         />
       );
     }
@@ -127,7 +130,7 @@ export const MessageContent = ({
   onBlockReply = null
 }) => {
   // A closing line at the end of an unfinished response may still gain text.
-  const segments = splitFences(content, { allowTrailingAppCloser: !isStreaming && !isInterrupted });
+  const segments = splitFences(content, { allowTrailingCloser: !isStreaming && !isInterrupted });
   // Link and footnote definitions reach the segments on the other side of a block.
   const mdIndices = segments.flatMap((seg, i) => (seg.t === 'md' ? [i] : []));
   const sharedText = new Map();

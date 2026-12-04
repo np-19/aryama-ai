@@ -248,7 +248,9 @@ const FrameBody = ({
   const tone = error ? 'warn' : statusTone;
   const heading = title || label || null;
 
-  const activeSegmented = streaming || bare || error ? null : segmented;
+  const activeSegmented = streaming || bare || error || (segmented?.expandedOnly && !expanded)
+    ? null
+    : segmented;
   const overflowItems =
     streaming || bare || error
       ? []

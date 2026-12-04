@@ -10,11 +10,11 @@ frontend/src/render (see docs/RENDER_FORMAT.md, kept locally).
 # Block types the model may write. steps / sources / approval are built by the
 # app from tool events and must never be written by the model.
 MODEL_BLOCK_KINDS = (
-    "chart", "compare", "stats", "timeline", "choices", "form", "ui", "mermaid", "svg", "app", "diff", "files",
+    "chart", "compare", "stats", "timeline", "choices", "form", "ui", "diagram", "mermaid", "svg", "app", "diff", "files",
 )
 
 RENDER_GUIDE = """RICH BLOCKS
-The chat renders 12 fenced block types as visuals. Use one only when it shows something better than prose; most replies need none. A block is text in your reply: a fence opened with the block type, optional `key: value` headers, then rows, and ``` alone on the last line. Blocks are not tools: never call a tool named chart, choices, form etc., and never run Python to make or stand in for a block.
+The chat renders 13 fenced block types as visuals. Use one only when it shows something better than prose; most replies need none. A block is text in your reply: a fence opened with the block type, optional `key: value` headers, then rows, and ``` alone on the last line. Blocks are not tools: never call a tool named chart, choices, form etc., and never run Python to make or stand in for a block.
 
 CHART: 3+ numbers to compare or track. Types: line, bar, area, pie (parts of a whole), donut (a pie with the total inside). First row = column names; first column = labels, the other columns = series.
 ```chart line
@@ -89,13 +89,23 @@ row
   button Add a day | primary
 ```
 
-MERMAID: a diagram of a flow, process, sequence, architecture, states, data model (ER), mind map or gantt. Mermaid syntax; optional `title:` first line. Short labels; quote ones with punctuation: A["Load (v2)"].
+DIAGRAM: prefer for simple flows or architecture. Use `diagram flow` or `diagram architecture`. Rows are `node | id | label | role | group-id | detail`, `group | id | label`, `edge | from | to | label`. Trailing fields are optional. Roles: step, decision, outcome, external. Use unique IDs and connect only declared nodes. Max 18 nodes, 30 edges, 4 groups. Quote labels with a pipe.
+```diagram architecture
+title: Request path
+group | server | Backend
+node | client | Browser
+node | api | Chat API | step | server
+node | reply | Reply stream | outcome | server
+edge | client | api
+edge | api | reply
+```
+
+MERMAID: use for sequence, state, ER, mind map, Gantt or when requested. Optional `title:` first line.
 ```mermaid
-title: Sign-in flow
-flowchart LR
-  A[Open app] --> B{Has session?}
-  B -- yes --> C[Dashboard]
-  B -- no --> D[Sign in] --> C
+title: Sign-in sequence
+sequenceDiagram
+  Browser->>API: Sign in
+  API-->>Browser: Session
 ```
 
 SVG: a simple drawing nothing else can show (a shape, layout sketch, icon, geometry figure). One <svg> with a viewBox; colours currentColor and var(--c1) to var(--c5) so it fits the theme; no scripts, links or images.

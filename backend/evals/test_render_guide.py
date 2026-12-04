@@ -115,6 +115,7 @@ def test_compact_chart():
         ("chart", ["a, b", "x, 1"], "[chart: 1 row]"),
         ("stats", [], "[stats: 0 items]"),
         ("mermaid", ["title: Flow", "flowchart LR", "  A --> B"], "[mermaid: Flow, 2 lines]"),
+        ("diagram", ["title: Flow", "node | a | Start", "node | b | End", "edge | a | b"], "[diagram: Flow, 2 nodes]"),
         ("svg", ['<svg viewBox="0 0 1 1"><title>Dot</title>', "<circle r='1'/></svg>"], "[svg: Dot, 2 lines]"),
         ("app", ["title: Calc", "<input id=a>", "<script>a.oninput=()=>{}</script>"], "[app: Calc, 2 lines]"),
         ("app", ["<title>Game</title>", "<canvas></canvas>"], "[app: Game, 2 lines]"),
