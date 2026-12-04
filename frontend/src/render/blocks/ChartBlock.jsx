@@ -1,4 +1,5 @@
 import { useId, useRef, useState } from 'react';
+import { Download } from 'lucide-react';
 import { toast } from 'sonner';
 import { BlockFrame } from '../BlockFrame';
 import { downloadCsv, downloadPng, downloadSvg } from '../exportImage';
@@ -65,9 +66,11 @@ function HorizontalBarChart({ columns, rows, width, title, unit, activeIndex, on
   const charW = CHAR_BASE * readFontScale();
   const W = Math.max(260, width);
   const labels = rows.map((r) => shortLabel(String(r[0] ?? ''), 24));
-  const values = rows.map((r) => (typeof r[1] === 'number' ? r[1] : 0));
-  const maxVal = Math.max(...values, 0) || 1;
-  const valTexts = values.map((v) => `${fmt(v)}${unit ? ` ${unit}` : ''}`);
+  const values = rows.map((r) => r[1]);
+  const maxVal = Math.max(...values.filter((v) => typeof v === 'number'), 0) || 1;
+  const valTexts = values.map((v) =>
+    typeof v === 'number' ? `${fmt(v)}${unit ? ` ${unit}` : ''}` : 'Missing'
+  );
 
   const labelW = Math.min(Math.round(W * 0.36), Math.max(56, Math.ceil(Math.max(...labels.map((s) => s.length), 1) * charW) + 12));
   const valW = Math.max(46, Math.ceil(Math.max(...valTexts.map((s) => s.length), 1) * charW) + 12);
@@ -95,7 +98,8 @@ function HorizontalBarChart({ columns, rows, width, title, unit, activeIndex, on
       {rows.map((r, i) => {
         const y0 = 4 + i * rowH;
         const v = values[i];
-        const bw = Math.max(v > 0 ? 2 : 0, (v / maxVal) * trackW);
+        const hasValue = typeof v === 'number';
+        const bw = hasValue ? Math.max(v > 0 ? 2 : 0, (v / maxVal) * trackW) : 0;
         const active = activeIndex === i;
         const dimmed = activeIndex !== null && !active;
         return (
@@ -118,17 +122,19 @@ function HorizontalBarChart({ columns, rows, width, title, unit, activeIndex, on
               rx={1}
               style={{ fill: 'var(--hover)' }}
             />
-            <rect
-              data-mark="bar"
-              x={trackX}
-              y={y0 + (rowH - barH) / 2}
-              width={bw}
-              height={barH}
-              rx={1}
-              style={{ fill: colour(0) }}
-            >
-              <title>{`${r[0]} · ${columns[1] || ''}: ${fmt(v)}`}</title>
-            </rect>
+            {hasValue ? (
+              <rect
+                data-mark="bar"
+                x={trackX}
+                y={y0 + (rowH - barH) / 2}
+                width={bw}
+                height={barH}
+                rx={1}
+                style={{ fill: colour(0) }}
+              >
+                <title>{`${r[0]} · ${columns[1] || ''}: ${fmt(v)}`}</title>
+              </rect>
+            ) : null}
             <text
               x={W - 2}
               y={y0 + rowH / 2 + 4}
@@ -142,6 +148,16 @@ function HorizontalBarChart({ columns, rows, width, title, unit, activeIndex, on
       })}
     </svg>
   );
+}
+
+function contiguousPoints(points) {
+  const groups = [];
+  for (const point of points) {
+    const group = groups.at(-1);
+    if (group && group.at(-1)[3] === point[3] - 1) group.push(point);
+    else groups.push([point]);
+  }
+  return groups;
 }
 
 function XYChart({ type, columns, rows, width, title, unit, uid, activeIndex, onActiveChange, svgRef }) {
@@ -255,32 +271,41 @@ function XYChart({ type, columns, rows, width, title, unit, uid, activeIndex, on
         .map((r, i) => [x(i), r[si + 1], r[0], i])
         .filter((p) => typeof p[1] === 'number');
       if (!pts.length) return;
-      const line = pts.map((p) => `${p[0]},${y(p[1])}`).join(' ');
-      if (type === 'area') {
-        const first = pts[0][0];
-        const last = pts.at(-1)[0];
+      for (const group of contiguousPoints(pts)) {
+        const [first, value, , rowIndex] = group[0];
+        const key = `${si}-${rowIndex}`;
+        if (group.length === 1) {
+          if (n > 10) {
+            marks.push(<circle key={`isolated${key}`} cx={first} cy={y(value)} r={2.5} style={{ fill: colour(si) }} />);
+          }
+          continue;
+        }
+        const line = group.map(([px, val]) => `${px},${y(val)}`).join(' ');
+        if (type === 'area') {
+          const last = group.at(-1)[0];
+          marks.push(
+            <polygon
+              key={`a${key}`}
+              points={`${first},${base} ${line} ${last},${base}`}
+              style={{ fill: colour(si), fillOpacity: si === 0 ? 0.12 : 0.07, stroke: 'none' }}
+            />
+          );
+        }
         marks.push(
-          <polygon
-            key={`a${si}`}
-            points={`${first},${base} ${line} ${last},${base}`}
-            style={{ fill: colour(si), fillOpacity: si === 0 ? 0.12 : 0.07, stroke: 'none' }}
+          <polyline
+            key={`l${key}`}
+            data-series={s}
+            fill="none"
+            points={line}
+            style={{
+              stroke: colour(si),
+              strokeWidth: 1.75,
+              strokeDasharray: DASHES[si % 3],
+              strokeLinejoin: 'round'
+            }}
           />
         );
       }
-      marks.push(
-        <polyline
-          key={`l${si}`}
-          data-series={s}
-          fill="none"
-          points={line}
-          style={{
-            stroke: colour(si),
-            strokeWidth: 1.75,
-            strokeDasharray: DASHES[si % 3],
-            strokeLinejoin: 'round'
-          }}
-        />
-      );
       if (n <= 10) {
         pts.forEach((p, pi) => {
           const isActive = activeIndex === p[3];
@@ -352,12 +377,10 @@ function XYChart({ type, columns, rows, width, title, unit, uid, activeIndex, on
   const tooltipText = activeRow
     ? [
         String(activeRow[0] ?? ''),
-        ...series
-          .map((s, si) => {
-            const v = activeRow[si + 1];
-            return typeof v === 'number' ? `${s}: ${fmt(v)}${unit ? ` ${unit}` : ''}` : null;
-          })
-          .filter(Boolean)
+        ...series.map((s, si) => {
+          const v = activeRow[si + 1];
+          return `${s}: ${typeof v === 'number' ? `${fmt(v)}${unit ? ` ${unit}` : ''}` : 'missing'}`;
+        })
       ].join(' · ')
     : '';
   const tooltipW = tooltipText ? Math.min(W - L - 8, Math.ceil(tooltipText.length * charW) + 14) : 0;
@@ -720,11 +743,10 @@ const Legend = ({ type, series, unit, activeRow }) => {
           {String(activeRow[0] ?? '')}
           {series.map((s, si) => {
             const v = activeRow[si + 1];
-            if (typeof v !== 'number') return null;
             return (
               <span key={si} className="ml-2 text-muted">
-                · <span className="text-ink">{s}</span> {fmt(v)}
-                {unit ? ` ${unit}` : ''}
+                · <span className="text-ink">{s}</span>{' '}
+                {typeof v === 'number' ? `${fmt(v)}${unit ? ` ${unit}` : ''}` : 'missing'}
               </span>
             );
           })}
@@ -809,30 +831,32 @@ export const ChartBlock = ({ model, source, streaming }) => {
   const rows = model.rows || [];
   const columns = model.columns || [];
   const series = Math.max(0, columns.length - 1);
-  const isTable = view === 'table';
-  const sliceCount = isPieType(model.type) ? pieSlices(rows).length : 0;
-  const status =
-    isPieType(model.type)
-      ? `${sliceCount} ${sliceCount === 1 ? 'slice' : 'slices'}`
-      : `${rows.length} ${rows.length === 1 ? 'point' : 'points'} · ${series} series`;
+  const pie = isPieType(model.type);
+  const sliceCount = pie ? pieSlices(rows).length : 0;
+  const pointCount = rows.filter((row) => row.slice(1).some((value) => typeof value === 'number')).length;
+  const missingCount = rows.reduce((count, row) => count + row.slice(1).filter((value) => value === null).length, 0);
+  const canPlot = pie ? sliceCount > 0 : pointCount > 0;
+  const isTable = view === 'table' || !canPlot;
+  const warnings = [...new Set(model.warnings)];
+  const pieExcludesData = pie && (series > 1 || rows.some(([, value]) => typeof value === 'number' && value <= 0));
+  const status = pie
+    ? `${sliceCount} ${sliceCount === 1 ? 'slice' : 'slices'}`
+    : `${pointCount} ${pointCount === 1 ? 'point' : 'points'} · ${series} series`;
 
   const actions = rows.length
     ? [
         {
-          id: 'view',
-          label: isTable ? 'Chart' : 'Table',
-          onClick: () => setView(isTable ? 'chart' : 'table')
-        },
-        {
           id: 'csv',
-          label: 'CSV',
+          label: 'Download CSV',
+          icon: <Download />,
           onClick: () => downloadCsv(columns, rows, model.title)
         },
         ...(!isTable
           ? [
               {
                 id: 'svg',
-                label: 'SVG',
+                label: 'Download SVG',
+                icon: <Download />,
                 onClick: () => {
                   const exp = readSvgExport(svgRef.current);
                   if (exp) downloadSvg(exp.markup, exp.size, model.title || 'chart');
@@ -840,7 +864,8 @@ export const ChartBlock = ({ model, source, streaming }) => {
               },
               {
                 id: 'png',
-                label: 'PNG',
+                label: 'Download PNG',
+                icon: <Download />,
                 onClick: () => {
                   const exp = readSvgExport(svgRef.current);
                   if (exp) {
@@ -865,12 +890,46 @@ export const ChartBlock = ({ model, source, streaming }) => {
       origin="model"
       streaming={streaming}
       empty={rows.length === 0}
+      segmented={
+        canPlot
+          ? {
+              value: view,
+              onChange: setView,
+              ariaLabel: 'Chart view',
+              options: [
+                { value: 'chart', label: 'Chart' },
+                { value: 'table', label: 'Table' }
+              ]
+            }
+          : undefined
+      }
       actions={actions}
     >
+      {!streaming && missingCount > 0 ? (
+        <p className="mb-2 text-xs text-warning">
+          {missingCount} missing {missingCount === 1 ? 'value' : 'values'}. Missing cells are blank in the CSV.
+        </p>
+      ) : null}
+      {!streaming && pieExcludesData ? (
+        <p className="mb-2 text-xs text-warning">
+          Pie and donut charts show positive values from the first series. All data rows are in the table and CSV.
+        </p>
+      ) : null}
+      {!streaming && warnings.length > 0 ? (
+        <details className="mb-2 text-xs text-warning">
+          <summary className="cursor-pointer">Chart data warnings ({warnings.length})</summary>
+          <ul className="mt-1 list-disc pl-5 break-words">
+            {warnings.map((warning) => <li key={warning}>{warning}</li>)}
+          </ul>
+        </details>
+      ) : null}
       {!rows.length ? (
         <p className="py-2 font-mono text-block text-note">No data rows.</p>
       ) : isTable ? (
-        <DataTable columns={columns} rows={rows} sort={tableSort} onSortChange={setTableSort} />
+        <>
+          {!canPlot && !streaming ? <p className="mb-2 text-xs text-muted">No values to plot.</p> : null}
+          <DataTable columns={columns} rows={rows} missingLabel="Missing" sort={tableSort} onSortChange={setTableSort} />
+        </>
       ) : (
         <ChartView model={model} svgRef={svgRef} />
       )}

@@ -327,6 +327,7 @@ export const MessageItem = ({
                 tools={tools}
                 artifactImages={images}
                 isStreaming={isStreaming}
+                isInterrupted={Boolean(message.interrupted)}
                 showCaret={isStreaming}
                 messageId={isStreaming ? null : message.id}
                 blockReplies={blockReplies}

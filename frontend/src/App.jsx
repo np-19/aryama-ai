@@ -8,6 +8,7 @@ import { UnsavedChatModal } from './components/chat/UnsavedChatModal';
 import { Brand } from './components/ui/Brand';
 import { Button } from './components/ui/Button';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
+import { TooltipLayer } from './components/ui/TooltipLayer';
 import { useAuthBootstrap } from './hooks/useAuth';
 import { useTheme } from './hooks/useTheme';
 import { usePalette } from './hooks/usePalette';
@@ -181,6 +182,8 @@ export function App() {
           <Lightbox />
         </Suspense>
       </ErrorBoundary>
+
+      <TooltipLayer />
 
       <Toaster
         theme={resolvedTheme}

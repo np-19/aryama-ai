@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { Code2, Play, RotateCw } from 'lucide-react';
 import { BlockFrame, SourcePanel } from '../BlockFrame';
 import { useBlockExpanded } from '../blockContext';
-import { buildAppDocument, currentTheme, loadAppFonts, newToken } from '../appSandbox';
+import { buildAppDocument, currentTheme, newToken } from '../appSandbox';
 import { useThemeKey } from '../theme';
 
 // ```app — a small page the model wrote (calculator, simulation, game,
@@ -34,7 +35,6 @@ function AppFrame({ code, title, interaction, onError }) {
   const post = (msg) => ref.current?.contentWindow?.postMessage({ ...msg, __aryama: token }, '*');
   // On 'ready' and again on load: 'ready' can arrive before this component listens.
   const syncReady = () => {
-    loadAppFonts().then((fonts) => fonts.length && post({ type: 'fonts', fonts }));
     const cur = replyRef.current || {};
     post({ type: 'interaction', canReply: Boolean(cur.enabled), mode: cur.mode || 'locked' });
   };
@@ -90,7 +90,7 @@ function AppFrame({ code, title, interaction, onError }) {
       referrerPolicy="no-referrer"
       srcDoc={doc}
       onLoad={syncReady}
-      className="block w-full border-0 bg-canvas"
+      className="block w-full border-0 bg-(--surface)"
       style={{ height: Math.max(MIN_H, Math.min(height, maxH)) }}
     />
   );
@@ -124,18 +124,25 @@ export const AppBlock = ({ model, source, streaming, interaction }) => {
       empty={streaming}
       emptyText="Runs when the code is complete…"
       expandable={!streaming && !showCode}
-      suspendInlineWhenExpanded
+      preserveOnExpand
       actions={[
         {
           id: 'reload',
           label: 'Reload',
+          icon: <RotateCw />,
           onClick: () => {
             setError(null);
             setShowCode(false);
             setRun((n) => n + 1);
           },
         },
-        { id: 'code', label: showCode ? 'App' : 'Code', onClick: () => setShowCode((v) => !v), pressed: showCode },
+        {
+          id: 'code',
+          label: showCode ? 'App' : 'Code',
+          icon: showCode ? <Play /> : <Code2 />,
+          onClick: () => setShowCode((v) => !v),
+          pressed: showCode,
+        },
       ]}
     >
       {streaming ? null : showCode ? (
@@ -150,7 +157,7 @@ export const AppBlock = ({ model, source, streaming, interaction }) => {
             onError={setError}
           />
           {error ? (
-            <p role="status" className="m-0 mt-1.5 font-mono text-caption break-words text-warning">
+            <p role="status" className="m-0 mt-1.5 text-xs break-words text-warning">
               Script error: {error}
             </p>
           ) : null}

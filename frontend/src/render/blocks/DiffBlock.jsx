@@ -1,4 +1,5 @@
 import { useContext, useRef, useState } from 'react';
+import { Download } from 'lucide-react';
 import { BlockFrame } from '../BlockFrame';
 import { BlockExpandedContext } from '../blockContext';
 import { downloadText } from '../exportImage';
@@ -182,18 +183,10 @@ export const DiffBlock = ({ model, source, streaming }) => {
 
   const actions = files.length
     ? [
-        ...(canSplit
-          ? [
-              {
-                id: 'mode',
-                label: split ? 'Unified' : 'Split',
-                onClick: () => setMode(split ? 'unified' : 'split')
-              }
-            ]
-          : []),
         {
-          id: 'patch',
-          label: 'Patch',
+          id: 'download',
+          label: 'Download patch',
+          icon: <Download />,
           onClick: () => downloadText(diffToPatch(model), title, { ext: 'patch', type: 'text/x-diff' })
         }
       ]
@@ -212,6 +205,19 @@ export const DiffBlock = ({ model, source, streaming }) => {
         empty={files.length === 0}
         emptyText="Waiting for changes…"
         expandable
+        segmented={
+          files.length && canSplit
+            ? {
+                value: mode,
+                onChange: setMode,
+                ariaLabel: 'Diff layout',
+                options: [
+                  { value: 'unified', label: 'Unified' },
+                  { value: 'split', label: 'Split' }
+                ]
+              }
+            : undefined
+        }
         actions={actions}
       >
         <DiffBody model={model} split={split} />

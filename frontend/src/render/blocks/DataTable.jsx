@@ -25,6 +25,7 @@ function scrollMask({ left, right }) {
 export const DataTable = ({
   columns = [],
   rows = [],
+  missingLabel,
   sort: controlledSort,
   onSortChange,
   onOverflowChange
@@ -136,7 +137,7 @@ export const DataTable = ({
                 className="border-b border-line last:border-b-0"
               >
                 {cols.map((_, c) => {
-                  const text = cellText(row[c]);
+                  const text = row[c] === null && missingLabel ? missingLabel : cellText(row[c]);
                   return (
                     <td
                       key={c}

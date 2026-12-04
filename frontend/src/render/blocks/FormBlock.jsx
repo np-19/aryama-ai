@@ -1,6 +1,8 @@
 import { useId, useState } from 'react';
-import { Check, ChevronDown } from 'lucide-react';
+import { Check } from 'lucide-react';
 import { BlockFrame } from '../BlockFrame';
+import { DateField } from '../../components/ui/DateField';
+import { Select } from '../../components/ui/Select';
 import {
   formatInvalidFields,
   formReplyText,
@@ -21,9 +23,9 @@ import { InlineText } from './InlineText';
 // interaction = {mode: 'open'|'locked'|'expired', reply, onReply(text)} from
 // MessageContent; `reply` is the text of the user turn that answered it.
 
-const LABEL = 'font-mono text-caption tracking-[0.08em] text-muted uppercase';
+const LABEL = 'text-xs font-medium text-ink-soft';
 const INPUT =
-  'w-full min-w-0 rounded-bench border border-line bg-raised px-2.5 py-1.5 text-field text-ink outline-none transition-colors placeholder:text-note enabled:hover:border-line-strong focus:border-accent disabled:opacity-60 aria-invalid:border-warning';
+  'w-full min-w-0 rounded-bench border border-(--block-border) bg-(--surface) px-3 py-2 text-field text-ink outline-none transition-colors placeholder:text-note enabled:hover:border-line-strong focus:border-accent focus:ring-2 focus:ring-accent/15 disabled:opacity-60 aria-invalid:border-warning';
 
 const Req = () => (
   <span className="text-ink" aria-hidden="true">
@@ -38,7 +40,7 @@ export function Field({ field, id, value, disabled, invalid, onChange }) {
 
   if (type === 'textarea') {
     return (
-      <div className="flex min-w-0 flex-col gap-1 @[520px]:col-span-2">
+      <div className="flex min-w-0 flex-col gap-1.5 @[520px]:col-span-2">
         <label htmlFor={id} className={LABEL}>
           {label}
           {required ? <Req /> : null}
@@ -58,32 +60,44 @@ export function Field({ field, id, value, disabled, invalid, onChange }) {
 
   if (type === 'select') {
     return (
-      <div className="flex min-w-0 flex-col gap-1">
+      <div className="flex min-w-0 flex-col gap-1.5">
         <label htmlFor={id} className={LABEL}>
           {label}
           {required ? <Req /> : null}
         </label>
-        <div className="relative">
-          <select
-            id={id}
-            {...common}
-            required={required}
-            value={value}
-            onChange={(e) => onChange(e.target.value)}
-            className={cn(INPUT, 'peer appearance-none pr-8')}
-          >
-            {value === '' ? <option value="">Choose…</option> : null}
-            {options.map((o) => (
-              <option key={o} value={o}>
-                {o}
-              </option>
-            ))}
-          </select>
-          <ChevronDown
-            aria-hidden="true"
-            className="pointer-events-none absolute top-1/2 right-2.5 size-3.5 -translate-y-1/2 text-muted peer-disabled:opacity-60"
-          />
-        </div>
+        <Select
+          id={id}
+          {...common}
+          aria-required={required || undefined}
+          invalid={invalid}
+          value={value}
+          onChange={onChange}
+          options={options}
+          variant="bare"
+          className={INPUT}
+        />
+      </div>
+    );
+  }
+
+  if (type === 'date') {
+    return (
+      <div className="flex min-w-0 flex-col gap-1.5">
+        <label htmlFor={id} className={LABEL}>
+          {label}
+          {required ? <Req /> : null}
+        </label>
+        <DateField
+          id={id}
+          {...common}
+          aria-required={required || undefined}
+          invalid={invalid}
+          value={value}
+          onChange={onChange}
+          placeholder={placeholder || 'Pick a date'}
+          variant="bare"
+          className={INPUT}
+        />
       </div>
     );
   }
@@ -91,24 +105,24 @@ export function Field({ field, id, value, disabled, invalid, onChange }) {
   if (type === 'radio' || (type === 'checkbox' && options.length)) {
     const multi = type === 'checkbox';
     return (
-      <fieldset className="m-0 flex min-w-0 flex-col gap-1 border-0 p-0" aria-invalid={invalid || undefined}>
+      <fieldset className="m-0 flex min-w-0 flex-col gap-1.5 border-0 p-0" aria-invalid={invalid || undefined}>
         <legend className={cn(LABEL, 'mb-1 p-0')}>
           {label}
           {required ? <Req /> : null}
         </legend>
-        <div className="flex flex-wrap gap-1.5">
+        <div className="flex flex-wrap gap-2">
           {options.map((o, k) => {
             const checked = multi ? value.includes(o) : value === o;
             return (
               <label
                 key={o}
                 className={cn(
-                  'inline-flex items-center gap-2 rounded-bench border px-2.5 py-1.5 text-small transition-colors',
+                  'inline-flex items-center gap-2 rounded-bench border px-3.5 py-1.5 text-small transition-all',
                   checked
-                    ? 'border-accent bg-pick-tint font-medium text-ink'
+                    ? 'border-accent bg-pick-tint font-medium text-ink ring-1 ring-accent/25'
                     : invalid
-                      ? 'border-warning bg-raised text-ink-soft'
-                      : cn('border-line bg-raised text-ink-soft', !disabled && 'hover:border-line-strong'),
+                      ? 'border-warning bg-(--surface) text-ink-soft'
+                      : cn('border-(--block-border) bg-(--surface) text-ink-soft', !disabled && 'hover:border-line-strong hover:bg-hover'),
                   disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'
                 )}
               >
@@ -120,7 +134,7 @@ export function Field({ field, id, value, disabled, invalid, onChange }) {
                     data-field={k === 0 ? name : undefined}
                     disabled={disabled}
                     className={cn(
-                      'peer size-3.5 appearance-none border border-line-strong bg-raised transition-colors checked:border-accent checked:bg-accent focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed',
+                      'peer size-3.5 appearance-none border border-line-strong bg-(--surface) transition-colors checked:border-accent checked:bg-accent focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed',
                       multi ? 'rounded-bench' : 'rounded-full'
                     )}
                     checked={checked}
@@ -151,12 +165,12 @@ export function Field({ field, id, value, disabled, invalid, onChange }) {
 
   if (type === 'checkbox') {
     return (
-      <div className="flex min-w-0 flex-col justify-end gap-1 @[520px]:col-span-2">
+      <div className="flex min-w-0 flex-col justify-end gap-1.5 @[520px]:col-span-2">
         <label
           className={cn(
-            'flex items-center gap-2.5 rounded-bench border bg-raised px-2.5 py-2 text-field text-ink transition-colors',
-            invalid ? 'border-warning' : 'border-line',
-            disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer hover:border-line-strong'
+            'flex items-center gap-2.5 rounded-bench border bg-(--surface) px-3.5 py-2.5 text-field text-ink transition-colors',
+            invalid ? 'border-warning' : 'border-(--block-border)',
+            disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer hover:border-line-strong hover:bg-hover'
           )}
         >
           <span className="relative inline-flex size-4 shrink-0 items-center justify-center">
@@ -165,7 +179,7 @@ export function Field({ field, id, value, disabled, invalid, onChange }) {
               id={id}
               {...common}
               className={cn(
-                'peer size-4 appearance-none rounded-bench border bg-raised transition-colors checked:border-accent checked:bg-accent focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed',
+                'peer size-4 appearance-none rounded-bench border bg-(--surface) transition-colors checked:border-accent checked:bg-accent focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed',
                 invalid ? 'border-warning' : 'border-line-strong'
               )}
               checked={value === true}
@@ -186,14 +200,14 @@ export function Field({ field, id, value, disabled, invalid, onChange }) {
   }
 
   return (
-    <div className="flex min-w-0 flex-col gap-1">
+    <div className="flex min-w-0 flex-col gap-1.5">
       <label htmlFor={id} className={LABEL}>
         {label}
         {required ? <Req /> : null}
       </label>
       <input
         id={id}
-        type={inputType || (type === 'number' || type === 'date' ? type : 'text')}
+        type={inputType || (type === 'number' ? 'number' : 'text')}
         {...common}
         required={required}
         placeholder={placeholder}
@@ -224,7 +238,7 @@ function FormBody({ model, values, setValue, missing, errorText, disabled, sent,
           <InlineText text={model.description} />
         </p>
       ) : null}
-      <div className="grid grid-cols-1 gap-x-3.5 gap-y-2.5 @[520px]:grid-cols-2">
+      <div className="grid grid-cols-1 gap-x-4 gap-y-3.5 @[520px]:grid-cols-2">
         {fields.map((f) => (
           <Field
             key={f.name}
@@ -238,20 +252,20 @@ function FormBody({ model, values, setValue, missing, errorText, disabled, sent,
         ))}
       </div>
       {sent ? (
-        <p className="mt-3 mb-0 font-mono text-caption tracking-[0.1em] text-muted uppercase">
+        <p className="mt-3 mb-0 text-xs font-medium text-muted">
           Sent to Aryama
         </p>
       ) : mode === 'expired' ? null : (
-        <div className="mt-3 flex flex-wrap items-center gap-3">
+        <div className="mt-3.5 flex flex-wrap items-center gap-3">
           <button
             type="submit"
             disabled={disabled}
-            className="rounded-bench border border-accent bg-accent px-3 py-[7px] font-mono text-caption tracking-[0.1em] text-accent-ink uppercase hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
+            className="rounded-bench bg-accent px-4 py-2 text-xs font-medium text-accent-ink transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
           >
             {model.submit || 'Submit'}
           </button>
           {missing.length ? (
-            <span role="alert" className="font-mono text-caption text-warning">
+            <span role="alert" className="text-xs font-medium text-warning">
               {errorText || 'Fill in the required fields'}
             </span>
           ) : null}
@@ -332,7 +346,7 @@ export const FormBlock = ({ model, source, streaming, interaction }) => {
           onSubmit={submit}
         />
       ) : (
-        <p className="py-2 font-mono text-block text-note">No fields.</p>
+        <p className="py-2 text-xs text-muted">No fields.</p>
       )}
     </BlockFrame>
   );

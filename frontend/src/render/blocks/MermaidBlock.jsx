@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Download } from 'lucide-react';
 import { toast } from 'sonner';
 import { BlockFrame } from '../BlockFrame';
 import { useBlockExpanded } from '../blockContext';
@@ -137,12 +138,14 @@ export const MermaidBlock = ({ model, source, streaming }) => {
       actions={
         svg
           ? [
-              { id: 'svg', label: 'SVG', onClick: () => downloadSvg(svg, size, model.title) },
+              { id: 'svg', label: 'Download SVG', icon: <Download />, onClick: () => downloadSvg(svg, size, model.title) },
               {
                 id: 'png',
-                label: 'PNG',
-                onClick: () => downloadPng(svg, size, model.title).catch(() => toast.error('Could not export PNG.')),
-              },
+                label: 'Download PNG',
+                icon: <Download />,
+                onClick: () =>
+                  downloadPng(svg, size, model.title).catch(() => toast.error('Could not export PNG.'))
+              }
             ]
           : []
       }

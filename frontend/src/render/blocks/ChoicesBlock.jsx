@@ -5,29 +5,32 @@ import { choicesReplyText, pickedLabels } from '../replies';
 import { cn } from '../../lib/cn';
 import { InlineText } from './InlineText';
 
-// ```choices — options as buttons; picking one sends it as the user's next turn.
-// `multi` → checkboxes + a SEND button. Once answered the picked options are
-// marked PICKED (--pick-tint) and the rest disabled. Options are hairline rows,
-// not boxed cards, so the block stays part of the answer like the other kinds.
+// ```choices — options as rounded clickable cards; picking one sends it as the
+// user's next turn. `multi` → circular checkboxes + a rounded-full Send button.
+// Once answered the picked options are marked Picked (--pick-tint) and the rest
+// disabled.
 //
 // interaction = {mode: 'open'|'locked'|'expired', reply, onReply(text)} from
 // MessageContent. `reply` is the text of the user turn that answered this block.
 
 const STATUS = { open: 'waiting for you', expired: 'expired' };
 
-const optionClass = (picked) =>
+const optionClass = (picked, active = false) =>
   cn(
-    'group/opt flex w-full items-center justify-between gap-3 px-2.5 py-2.5 text-left transition-colors focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-accent',
-    picked
-      ? 'bg-pick-tint text-ink'
-      : 'text-ink enabled:hover:bg-hover has-[input:enabled]:hover:bg-hover',
+    'group/opt flex w-full items-center justify-between gap-3 rounded-bench border px-3.5 py-2.5 text-left transition-all focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-accent',
+    picked || active
+      ? 'border-accent bg-pick-tint text-ink ring-1 ring-accent/30'
+      : 'border-(--block-border) bg-transparent text-ink enabled:hover:border-line-strong enabled:hover:bg-hover has-[input:enabled]:hover:border-line-strong has-[input:enabled]:hover:bg-hover',
     !picked && 'disabled:opacity-55 has-[input:disabled]:opacity-55'
   );
 
-const LIST = 'grid divide-y divide-line border-y border-line';
+const LIST = 'flex flex-col gap-2';
 
 const PickedTag = () => (
-  <span className="shrink-0 font-mono text-caption tracking-[0.1em] text-accent uppercase">
+  <span className="inline-flex shrink-0 items-center gap-1.5 rounded-bench bg-(--block-pill-bg) px-2.5 py-0.5 text-xs font-medium text-accent">
+    <span className="inline-flex size-3.5 items-center justify-center rounded-bench bg-accent text-accent-ink">
+      <Check className="size-2.5 stroke-[2.5]" aria-hidden="true" />
+    </span>
     Picked
   </span>
 );
@@ -39,7 +42,7 @@ export const ChoicesBlock = ({ model, source, streaming, interaction }) => {
   const picked = answered ? pickedLabels(reply, options) : [];
   const customAnswer = answered && picked.length === 0 && reply.trim() ? reply.trim() : '';
   const enabled = !answered && mode === 'open' && !streaming;
-  // Lives here, not in the body, so the EXPAND copy shares the selection.
+  // Lives here, not in the body, so the Expand copy shares the selection.
   const [selectedIndices, setSelectedIndices] = useState([]);
   const [otherOpen, setOtherOpen] = useState(false);
   const [otherText, setOtherText] = useState('');
@@ -62,7 +65,7 @@ export const ChoicesBlock = ({ model, source, streaming, interaction }) => {
 
   const otherSection = enabled ? (
     otherOpen ? (
-      <div className="mt-2.5 flex items-center gap-1.5">
+      <div className="mt-2.5 flex items-center gap-2">
         <input
           type="text"
           autoFocus
@@ -79,20 +82,20 @@ export const ChoicesBlock = ({ model, source, streaming, interaction }) => {
               setOtherOpen(false);
             }
           }}
-          className="min-w-0 flex-1 rounded-bench border border-line bg-raised px-2.5 py-1.5 text-field text-ink outline-none transition-colors placeholder:text-note focus:border-accent"
+          className="min-w-0 flex-1 rounded-bench border border-(--block-border) bg-(--surface) px-3 py-2 text-field text-ink outline-none transition-colors placeholder:text-note focus:border-accent focus:ring-2 focus:ring-accent/15"
         />
         <button
           type="button"
           disabled={!otherText.trim()}
           onClick={sendOther}
-          className="shrink-0 rounded-bench border border-accent bg-accent px-3 py-[7px] font-mono text-caption tracking-[0.1em] text-accent-ink uppercase hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
+          className="shrink-0 rounded-bench bg-accent px-4 py-2 text-xs font-medium text-accent-ink transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
         >
           Reply
         </button>
         <button
           type="button"
           onClick={() => setOtherOpen(false)}
-          className="shrink-0 rounded-bench border border-line bg-raised px-2.5 py-[7px] font-mono text-caption tracking-[0.1em] text-muted uppercase hover:border-line-strong hover:text-ink"
+          className="shrink-0 rounded-bench border border-(--block-border) bg-transparent px-3.5 py-2 text-xs font-medium text-muted transition-colors hover:bg-hover hover:text-ink"
         >
           Cancel
         </button>
@@ -102,7 +105,7 @@ export const ChoicesBlock = ({ model, source, streaming, interaction }) => {
         type="button"
         data-testid="choices-other-toggle"
         onClick={() => setOtherOpen(true)}
-        className="mt-2 justify-self-start font-mono text-caption tracking-[0.08em] text-muted uppercase transition-colors hover:text-ink"
+        className="mt-2.5 inline-flex items-center justify-self-start rounded-bench px-3 py-1 text-xs font-medium text-muted transition-colors hover:bg-hover hover:text-ink"
       >
         Other…
       </button>
@@ -129,7 +132,7 @@ export const ChoicesBlock = ({ model, source, streaming, interaction }) => {
       empty={options.length === 0}
     >
       {options.length === 0 ? (
-        <p className="py-2 font-mono text-block text-note">No options.</p>
+        <p className="py-2 text-xs text-muted">No options.</p>
       ) : model.multi ? (
         <div className="grid">
           <div className={LIST} role="group" aria-label={model.question || 'Options'}>
@@ -137,19 +140,22 @@ export const ChoicesBlock = ({ model, source, streaming, interaction }) => {
               const isPicked = picked.includes(o.label);
               const checked = answered ? isPicked : selectedIndices.includes(i);
               return (
-                <label key={i} className={cn(optionClass(isPicked), enabled && 'cursor-pointer')}>
-                  <span className="flex min-w-0 items-start gap-2.5">
+                <label
+                  key={i}
+                  className={cn(optionClass(isPicked, !answered && checked), enabled && 'cursor-pointer')}
+                >
+                  <span className="flex min-w-0 items-start gap-3">
                     <span className="relative mt-0.5 inline-flex size-4 shrink-0 items-center justify-center">
                       <input
                         type="checkbox"
-                        className="peer size-4 appearance-none rounded-bench border border-line-strong bg-raised transition-colors checked:border-accent checked:bg-accent focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed"
+                        className="peer size-4 appearance-none rounded-bench border border-line-strong bg-(--surface) transition-colors checked:border-accent checked:bg-accent focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed"
                         checked={checked}
                         disabled={!enabled}
                         onChange={() => toggle(i)}
                       />
                       <Check
                         aria-hidden="true"
-                        className="pointer-events-none absolute size-3 stroke-[2.5] text-accent-ink opacity-0 peer-checked:opacity-100"
+                        className="pointer-events-none absolute size-2.5 stroke-[2.5] text-accent-ink opacity-0 peer-checked:opacity-100"
                       />
                     </span>
                     <span className="flex min-w-0 flex-col gap-0.5">
@@ -170,7 +176,7 @@ export const ChoicesBlock = ({ model, source, streaming, interaction }) => {
             {customRow}
           </div>
           {answered || mode === 'expired' ? null : (
-            <div className="mt-2.5 flex items-center gap-3">
+            <div className="mt-3 flex items-center gap-3">
               <button
                 type="button"
                 disabled={!enabled || selectedIndices.length === 0}
@@ -179,11 +185,11 @@ export const ChoicesBlock = ({ model, source, streaming, interaction }) => {
                     options.filter((_, idx) => selectedIndices.includes(idx)).map((o) => o.label)
                   )
                 }
-                className="rounded-bench border border-accent bg-accent px-3 py-[7px] font-mono text-caption tracking-[0.1em] text-accent-ink uppercase hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
+                className="rounded-bench bg-accent px-4 py-1.5 text-xs font-medium text-accent-ink transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
               >
                 Send
               </button>
-              <span className="font-mono text-caption text-note">
+              <span className="text-xs text-muted">
                 {selectedIndices.length
                   ? `${selectedIndices.length} selected`
                   : 'Select one or more'}
@@ -206,15 +212,28 @@ export const ChoicesBlock = ({ model, source, streaming, interaction }) => {
                   onClick={() => send([o.label])}
                   className={optionClass(isPicked)}
                 >
-                  <span className="flex min-w-0 flex-col gap-0.5">
-                    <span className="min-w-0 text-body leading-snug font-medium break-words text-ink">
-                      <InlineText text={o.label} />
+                  <span className="flex min-w-0 items-start gap-3">
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        'mt-0.5 inline-flex size-4 shrink-0 items-center justify-center rounded-bench border transition-colors',
+                        isPicked
+                          ? 'border-accent bg-accent text-accent-ink'
+                          : 'border-line-strong bg-(--surface) group-hover/opt:border-accent'
+                      )}
+                    >
+                      {isPicked ? <Check className="size-2.5 stroke-[2.5]" /> : null}
                     </span>
-                    {o.description ? (
-                      <span className="text-aside leading-snug text-muted">
-                        <InlineText text={o.description} />
+                    <span className="flex min-w-0 flex-col gap-0.5">
+                      <span className="min-w-0 text-body leading-snug font-medium break-words text-ink">
+                        <InlineText text={o.label} />
                       </span>
-                    ) : null}
+                      {o.description ? (
+                        <span className="text-aside leading-snug text-muted">
+                          <InlineText text={o.description} />
+                        </span>
+                      ) : null}
+                    </span>
                   </span>
                   {isPicked ? (
                     <PickedTag />

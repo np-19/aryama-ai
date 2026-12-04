@@ -119,7 +119,7 @@ describe('ChartBlock', () => {
 
   it('supports keyboard arrow scrubbing on charts', () => {
     const { sec } = renderBlock(CHART);
-    const svg = sec.querySelector('svg');
+    const svg = sec.querySelector('svg[role="img"]');
     expect(svg).toHaveAttribute('tabindex', '0');
     fireEvent.keyDown(svg, { key: 'ArrowRight' });
     expect(within(sec).getByTestId('chart-readout')).toHaveTextContent('25');
@@ -136,7 +136,7 @@ describe('ChartBlock', () => {
     expect(sec).toHaveTextContent('5.6 B');
 
     const line = renderBlock(CHART);
-    const svg = line.sec.querySelector('svg');
+    const svg = line.sec.querySelector('svg[role="img"]');
     vi.spyOn(svg, 'getBoundingClientRect').mockReturnValue({ left: 0, width: 640 });
     fireEvent.click(svg, { clientX: 630 });
     expect(within(line.sec).getByTestId('chart-readout')).toHaveTextContent('800');
@@ -164,6 +164,25 @@ describe('ChartBlock', () => {
     expect(sec.querySelectorAll('polyline')).toHaveLength(2);
   });
 
+  it.each(['line', 'area'])('leaves gaps for missing values in a %s chart and lists them in the table', (type) => {
+    const { sec } = renderBlock(`${F}chart ${type}\nMonth,Revenue\nJan,100\nFeb,200\nMar,not available\nApr,400\nMay,500\n${F}`);
+    expect(within(sec).getByText(/1 missing value/)).toBeVisible();
+    expect([...sec.querySelectorAll('polyline')].map((line) => line.getAttribute('points').split(' ').length)).toEqual([2, 2]);
+    expect(sec.querySelectorAll('polygon')).toHaveLength(type === 'area' ? 2 : 0);
+    fireEvent.click(within(sec).getByRole('button', { name: 'Table' }));
+    expect(within(sec).getByRole('row', { name: 'Mar Missing' })).toBeVisible();
+  });
+
+  it('shows missing values without drawing them as zero or hiding an all-missing table', () => {
+    const { sec, unmount } = renderBlock(`${F}chart bar\nMonth,Revenue\nJan,0\nFeb,n/a\n${F}`);
+    expect(sec.querySelectorAll('[data-mark="bar"]')).toHaveLength(1);
+    expect(sec.querySelector('svg[role="img"]')).toHaveTextContent('Missing');
+    unmount();
+    const allMissing = renderBlock(`${F}chart line\nMonth,Revenue\nFeb,n/a\n${F}`).sec;
+    expect(within(allMissing).getByText('No values to plot.')).toBeVisible();
+    expect(within(allMissing).getByRole('row', { name: 'Feb Missing' })).toBeVisible();
+  });
+
   it('thins out x labels when the column is narrow', () => {
     const many = `${F}chart bar\nmonth, sales\n${Array.from({ length: 12 }, (_, i) => `M${i + 1}, ${i + 3}`).join('\n')}\n${F}`;
     const wide = renderBlock(many);
@@ -182,7 +201,7 @@ describe('ChartBlock', () => {
     const shown = narrow.sec.querySelectorAll('[data-xlabel]').length;
     expect(shown).toBeGreaterThan(1);
     expect(shown).toBeLessThan(12);
-    expect(narrow.sec.querySelector('svg')).toHaveAttribute('width', '360');
+    expect(narrow.sec.querySelector('svg[role="img"]')).toHaveAttribute('width', '360');
   });
 
   it('handles negative values and empty charts', () => {

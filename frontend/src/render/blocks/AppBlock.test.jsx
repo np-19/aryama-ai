@@ -54,6 +54,43 @@ describe('AppBlock', () => {
     expect(screen.getByText(/Runs when the code is complete/)).toBeInTheDocument();
   });
 
+  it('keeps interrupted app code as source and runs it only after a complete fence arrives', () => {
+    const partial = APP.slice(0, -F.length);
+    const { rerender } = render(<MessageContent content={partial} isStreaming />);
+    expect(screen.queryByTestId('app-frame')).toBeNull();
+    rerender(<MessageContent content={partial} />);
+    expect(screen.queryByTestId('app-frame')).toBeNull();
+    expect(screen.getByTestId('block-source')).toHaveTextContent('Incomplete app code');
+    expect(screen.getByTestId('block-source')).toHaveTextContent("aryama.reply('hi')");
+
+    rerender(<MessageContent content={APP} isStreaming />);
+    expect(screen.queryByTestId('app-frame')).toBeNull();
+    rerender(<MessageContent content={APP} isInterrupted />);
+    expect(screen.queryByTestId('app-frame')).toBeNull();
+    expect(screen.getByTestId('block-source')).toHaveTextContent('Incomplete app code');
+    rerender(<MessageContent content={`${APP}\n`} isStreaming />);
+    expect(screen.getByTestId('app-frame')).toBeInTheDocument();
+  });
+
+  it('uses the same iframe and sandbox token when expanding and closing', () => {
+    const { container } = render(<MessageContent content={APP} />);
+    const dialog = container.querySelector('dialog');
+    // jsdom does not implement the browser's modal dialog methods.
+    dialog.showModal = vi.fn(() => { dialog.open = true; });
+    dialog.close = vi.fn(() => { dialog.open = false; });
+    const frame = screen.getByTestId('app-frame');
+    const token = tokenOf(frame);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Expand' }));
+    expect(screen.getByRole('dialog', { name: 'app: Tip calculator' })).toContainElement(frame);
+    expect(dialog.showModal).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(dialog.close).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByTestId('app-frame')).toBe(frame);
+    expect(tokenOf(frame)).toBe(token);
+  });
+
   it('sends aryama.reply as the next turn, only with the right token and source', () => {
     const onBlockReply = vi.fn();
     render(<MessageContent content={APP} messageId="m1" blockMode="open" onBlockReply={onBlockReply} />);
@@ -98,9 +135,11 @@ describe('AppBlock', () => {
   it('CODE shows the source, RELOAD runs it again', () => {
     render(<MessageContent content={APP} />);
     const first = tokenOf(screen.getByTestId('app-frame'));
-    fireEvent.click(screen.getByRole('button', { name: 'Code' }));
+    fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Code' }));
     expect(screen.getByTestId('block-source')).toHaveTextContent("aryama.reply('hi')");
-    fireEvent.click(screen.getByRole('button', { name: 'Reload' }));
+    fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Reload' }));
     expect(tokenOf(screen.getByTestId('app-frame'))).not.toBe(first);
   });
 });

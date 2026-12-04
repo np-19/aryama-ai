@@ -128,12 +128,31 @@ describe('FormBlock', () => {
     const { container } = renderReply(FORM);
     expect(status(container)).toBe('6 fields');
     expect(screen.getByLabelText(/Database name/)).toHaveValue('notes');
-    expect(screen.getByLabelText(/Postgres version/)).toHaveValue('17');
+    expect(screen.getByRole('combobox', { name: /Postgres version/ })).toHaveTextContent('17');
     expect(screen.getByLabelText(/Embedding size/)).toHaveValue(768);
     expect(screen.getByRole('radio', { name: 'HNSW' })).toBeChecked();
     expect(screen.getByRole('checkbox', { name: /Keep SQLite as backup/ })).toBeChecked();
     expect(screen.getByLabelText(/Notes/).tagName).toBe('TEXTAREA');
     expect(screen.getByRole('button', { name: 'Prepare config' })).toBeEnabled();
+  });
+
+  it('picks a select option from its own list, by click and by keyboard', async () => {
+    const { onBlockReply } = renderReply(FORM);
+    const version = screen.getByRole('combobox', { name: /Postgres version/ });
+    await userEvent.click(version);
+    expect(version).toHaveAttribute('aria-expanded', 'true');
+    const options = screen.getAllByRole('option');
+    expect(options.find((o) => o.getAttribute('aria-selected') === 'true')).toHaveTextContent('17');
+    await userEvent.click(options[0]);
+    expect(version).toHaveAttribute('aria-expanded', 'false');
+    const first = version.textContent;
+    expect(first).not.toBe('17');
+
+    version.focus();
+    await userEvent.keyboard('{ArrowDown}{End}{Enter}');
+    expect(version).not.toHaveTextContent(first);
+    await userEvent.click(screen.getByRole('button', { name: 'Prepare config' }));
+    expect(onBlockReply.mock.calls[0][0]).toContain(`Postgres version: ${version.textContent}`);
   });
 
   it('focuses the first missing required field instead of sending', async () => {

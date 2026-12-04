@@ -435,30 +435,79 @@
   }
 }
 
-* {
-  scrollbar-width: thin;
-  scrollbar-color: var(--line-strong) transparent;
+/* Scrollbars: a slim thumb with no track, arrows or corner box. It sits quiet until
+ * the pointer is over the scroller, then darkens, and thickens under the pointer.
+ * --scroll-thumb is the base colour; dark code surfaces set their own.
+ *
+ * Chromium ignores ::-webkit-scrollbar on any element that has the standard
+ * scrollbar-width/scrollbar-color set, so those two are given to Firefox only. */
+:root {
+  --scroll-thumb: var(--ink);
+}
+
+.bg-code-bg,
+.bg-code-panel {
+  --scroll-thumb: var(--code-ink);
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--scroll-thumb) 22%, transparent) transparent;
+  }
 }
 
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 10px;
+  height: 10px;
 }
 
-::-webkit-scrollbar-track {
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
   background: transparent;
 }
 
-::-webkit-scrollbar-thumb {
-  background: var(--line-strong);
-  border: 2px solid transparent;
-  background-clip: content-box;
+::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
 }
 
-::-webkit-scrollbar-thumb:hover {
-  background: var(--faint);
-  border: 2px solid transparent;
-  background-clip: content-box;
+::-webkit-scrollbar-thumb {
+  min-height: 32px;
+  min-width: 32px;
+  border: 3px solid transparent;
+  border-radius: 5px;
+  background-clip: padding-box;
+  background-color: color-mix(in srgb, var(--scroll-thumb) 14%, transparent);
+}
+
+:hover::-webkit-scrollbar-thumb {
+  background-color: color-mix(in srgb, var(--scroll-thumb) 26%, transparent);
+}
+
+::-webkit-scrollbar-thumb:hover,
+::-webkit-scrollbar-thumb:active {
+  border-width: 2px;
+  background-color: color-mix(in srgb, var(--scroll-thumb) 42%, transparent);
+}
+
+/* Number fields: no OS spinner arrows (type the value; arrow keys still step). */
+input[type='number'] {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+input[type='number']::-webkit-inner-spin-button,
+input[type='number']::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+/* Search fields: no OS clear button (SearchField has its own Clear). */
+input[type='search']::-webkit-search-cancel-button,
+input[type='search']::-webkit-search-decoration {
+  -webkit-appearance: none;
 }
 
 .label {
@@ -586,6 +635,16 @@
   font-family: var(--font-mono);
 }
 
+/* Task lists (remark-gfm classes): the box is the marker, so no bullet beside it. */
+.md .contains-task-list {
+  padding-left: 0;
+}
+
+.md .task-list-item {
+  list-style: none;
+  padding-left: 0;
+}
+
 .md a {
   color: var(--accent);
   text-decoration: underline;
@@ -650,8 +709,39 @@
   border: 1px solid var(--line);
 }
 
+/* Task-list boxes in replies: done/not-done, like the ui block's checklist
+ * (16px, 2px radius, `ok` fill, the lucide Check tick at 12px / 2.5 stroke). */
 .md input[type="checkbox"] {
-  accent-color: var(--ink);
+  appearance: none;
+  display: inline-grid;
+  place-content: center;
+  width: 16px;
+  height: 16px;
+  margin: 0 0.5em 0 0;
+  vertical-align: -3px;
+  border: 1px solid var(--line-strong);
+  border-radius: 2px;
+  background: var(--raised);
+  opacity: 1;
+}
+
+.md input[type="checkbox"]::before {
+  content: "";
+  width: 12px;
+  height: 12px;
+  background: var(--canvas);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / contain no-repeat;
+  opacity: 0;
+}
+
+.md input[type="checkbox"]:checked {
+  border-color: var(--ok);
+  background: var(--ok);
+}
+
+.md input[type="checkbox"]:checked::before {
+  opacity: 1;
 }
 
 [data-sonner-toast] {
@@ -671,46 +761,60 @@
 }
 
 /*
- * Ledger blocks (render/BlockFrame.jsx). No box: a rail in the block kind's
- * colour (--k) runs down the whole left side, so where a block starts and ends
- * is plain while it still sits in the answer like a quote. Each kind keeps one
- * colour. In the Mono block palette the rail is --line-strong.
+ * Rich blocks (render/BlockFrame.jsx). Unified soft rounded cards in both light
+ * and dark themes. Each kind still sets --k / --pick-tint for interactive picked
+ * highlights inside choices/ui blocks.
  */
 .ledger-block {
   --k: var(--line-strong);
   --pick: var(--k);
   --pick-tint: color-mix(in srgb, var(--k) 9%, transparent);
-  border-left: 2px solid var(--k);
-  padding: 2px 0 4px 14px;
+  --surface: var(--raised);
+  --block-border: color-mix(in srgb, var(--line) 70%, transparent);
+  --block-divider: color-mix(in srgb, var(--line) 55%, transparent);
+  --block-pill-bg: color-mix(in srgb, var(--ink) 5%, transparent);
+  --block-pill-active: var(--raised);
+  --block-menu-bg: var(--raised);
+  border: 1px solid var(--block-border);
+  border-radius: var(--radius-bench);
+  background: var(--surface);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 1px 3px rgb(0 0 0 / 0.02);
+  padding: 0;
   margin-block: var(--flow-block);
   min-width: 0;
 }
 
 [data-theme="dark"] .ledger-block {
   --pick-tint: color-mix(in srgb, var(--k) 11%, transparent);
+  --surface: #262626;
+  --block-border: rgb(255 255 255 / 0.08);
+  --block-divider: rgb(255 255 255 / 0.07);
+  --block-pill-bg: rgb(255 255 255 / 0.06);
+  --block-pill-active: #3a3a3a;
+  --block-menu-bg: #2f2f2f;
+  box-shadow: none;
 }
 
-/* Framed blocks (BlockFrame FRAMED_KINDS): a 1px panel with the kind colour
-   kept as a 2px left edge, a header strip, and padded content. No shadow. */
-.ledger-block[data-surface="framed"] {
-  --surface: var(--panel);
-  border: 1px solid var(--line);
-  border-left: 2px solid var(--k);
-  border-radius: 2px;
-  background: var(--panel);
-  padding: 0;
-}
-.ledger-block[data-surface="framed"] > .ledger-head {
-  padding: 7px 10px 6px 12px;
-  border-bottom: 1px solid var(--line);
-}
-.ledger-block[data-surface="framed"] > .ledger-content {
-  padding: 12px;
+.ledger-block > .ledger-head {
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--block-divider);
 }
 
-/* Blocks next to each other keep a gap, so their rails never join. */
+.ledger-block > .ledger-content {
+  padding: 16px 20px;
+}
+
+.ledger-block:not(.ledger-block--expanded):has(> .ledger-content > .block-body > [data-fold="hidden"]:only-child) > .ledger-head {
+  border-bottom: 0;
+}
+
+.ledger-block:not(.ledger-block--expanded):has(> .ledger-content > .block-body > [data-fold="hidden"]:only-child) > .ledger-content {
+  padding-block: 0;
+}
+
+/* Blocks next to each other keep a gap. */
 .ledger-block + .ledger-block {
-  margin-top: 12px;
+  margin-top: 16px;
 }
 
 .ledger-block[data-kind="chart"],
@@ -878,20 +982,19 @@
 
 /* The expanded (EXPAND) view sits in a modal: no outer margin. */
 .ledger-block.ledger-block--expanded {
-  margin-block: 0;
-  border-left: 0;
-  padding: 0;
-}
-.ledger-block.ledger-block--expanded[data-surface="framed"] {
   --surface: var(--panel);
+  margin-block: 0;
   border: 0;
+  border-radius: 0;
   background: transparent;
-}
-.ledger-block.ledger-block--expanded[data-surface="framed"] > .ledger-head {
-  padding: 0 0 6px;
-}
-.ledger-block.ledger-block--expanded[data-surface="framed"] > .ledger-content {
+  box-shadow: none;
   padding: 0;
+}
+.ledger-block.ledger-block--expanded > .ledger-head {
+  padding: 0 0 12px;
+}
+.ledger-block.ledger-block--expanded > .ledger-content {
+  padding: 16px 0 0;
 }
 
 /* App-built blocks fold part of their body inline (collapsed steps, sources

@@ -30,4 +30,12 @@ describe('extractTurnArtifacts with rich visual blocks', () => {
     });
     expect(artifacts).toHaveLength(0);
   });
+
+  it('waits for a completed app closing line on live and interrupted replies', () => {
+    const app = '```app\n<p>Partial</p>\n```';
+    expect(extractTurnArtifacts({ modelContent: app, isLive: true })).toHaveLength(0);
+    expect(extractTurnArtifacts({ modelContent: app, isInterrupted: true })).toHaveLength(0);
+    expect(extractTurnArtifacts({ modelContent: `${app}\n`, isInterrupted: true })).toHaveLength(1);
+    expect(extractTurnArtifacts({ modelContent: app })).toHaveLength(1);
+  });
 });

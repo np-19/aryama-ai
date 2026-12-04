@@ -250,7 +250,7 @@ export const SpaceView = () => {
           {/* Space Header */}
           <section className="border border-line bg-panel p-5">
             {editing ? (
-              <form onSubmit={saveEdit} className="space-y-3">
+              <form onSubmit={saveEdit} noValidate className="space-y-3">
                 <div>
                   <FieldLabel htmlFor="space-edit-name">Name</FieldLabel>
                   <Input

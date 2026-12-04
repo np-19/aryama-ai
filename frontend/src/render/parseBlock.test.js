@@ -39,8 +39,21 @@ describe('happy paths', () => {
   it('chart defaults to bar and reads loose numbers', () => {
     const m = parse(fence('chart', 'index, q/s\nNone, "2,100"\nHNSW, $1940\nBad, n/a'));
     expect(m.type).toBe('bar');
-    expect(m.rows).toEqual([['None', 2100], ['HNSW', 1940]]);
-    expect(m.warnings).toHaveLength(1);
+    expect(m.rows).toEqual([['None', 2100], ['HNSW', 1940], ['Bad', null]]);
+    expect(m.warnings).toEqual(['No numeric values for "Bad".']);
+  });
+
+  it('keeps missing values and warns about discarded entries in JSON charts', () => {
+    const m = parse(fence('chart line', JSON.stringify({
+      x: 'month', y: ['revenue'], data: [
+        { month: 'Jan', revenue: 100 },
+        { month: 'Feb', revenue: 'not available' },
+        null,
+        { month: 'Mar', revenue: 300 }
+      ]
+    })));
+    expect(m.rows).toEqual([['Jan', 100], ['Feb', null], ['Mar', 300]]);
+    expect(m.warnings).toEqual(['Skipped entries that were not data rows.', 'No numeric values for "Feb".']);
   });
 
   it('chart glues unquoted thousands separators back together', () => {

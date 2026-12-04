@@ -18,15 +18,24 @@ export function parseChart(lines, arg = '') {
   if (looksLikeJSON(lines)) {
     const j = tryJSON(lines);
     if (!j || Array.isArray(j)) return { type: pickType(arg), columns: [], rows: [], warnings: j ? ['JSON must be an object'] : [] };
-    const data = Array.isArray(j.data) ? j.data.filter((d) => d && typeof d === 'object') : [];
+    const input = Array.isArray(j.data) ? j.data : [];
+    const data = input.filter((d) => d && typeof d === 'object' && !Array.isArray(d));
+    if (data.length !== input.length) warnings.push('Skipped entries that were not data rows.');
     const x = str(j.x) || (data[0] && Object.keys(data[0])[0]);
     let ys = [].concat(j.y ?? []).map(str).filter(Boolean);
     if (!ys.length && data[0]) ys = Object.keys(data[0]).filter((k) => k !== x);
     const rows = [];
     for (const d of data) {
+      const label = str(d[x]) ?? '';
       const vals = ys.map((y) => num(d[y]));
-      if (vals.every((v) => v === null)) { warnings.push('skipped a data row with no numbers'); continue; }
-      rows.push([str(d[x]) ?? '', ...vals]);
+      if (vals.every((v) => v === null)) {
+        if (!label) {
+          warnings.push('Skipped a row with no label or numbers.');
+          continue;
+        }
+        warnings.push(`No numeric values for "${label}".`);
+      }
+      rows.push([label, ...vals]);
     }
     return { type: pickType(j.type || arg), title: str(j.title), subtitle: str(j.subtitle), unit: str(j.unit), columns: x ? [x, ...ys] : [], rows, warnings };
   }
@@ -59,7 +68,13 @@ export function parseChart(lines, arg = '') {
     const c = fit(line, columns.length);
     if (c.length > columns.length) warnings.push(`row "${line.trim()}" has more cells than columns`);
     const vals = columns.slice(1).map((_, i) => num(c[i + 1]));
-    if (vals.every((v) => v === null)) { warnings.push(`skipped row "${line.trim()}": no numbers`); continue; }
+    if (vals.every((v) => v === null)) {
+      if (!c[0]) {
+        warnings.push('Skipped a row with no label or numbers.');
+        continue;
+      }
+      warnings.push(`No numeric values for "${c[0]}".`);
+    }
     rows.push([c[0] ?? '', ...vals]);
   }
   if (columns.length && columns.length < 2) warnings.push('a chart needs a label column and at least one value column');

@@ -1,4 +1,5 @@
 import { useId, useMemo } from 'react';
+import { Download } from 'lucide-react';
 import { toast } from 'sonner';
 import { BlockFrame } from '../BlockFrame';
 import { downloadPng, downloadSvg } from '../exportImage';
@@ -45,15 +46,16 @@ export const SvgBlock = ({ model, source, streaming }) => {
       actions={
         clean
           ? [
-              { id: 'svg', label: 'SVG', onClick: () => downloadSvg(clean.svg, size, model.title) },
+              { id: 'svg', label: 'Download SVG', icon: <Download />, onClick: () => downloadSvg(clean.svg, size, model.title) },
               {
                 id: 'png',
-                label: 'PNG',
+                label: 'Download PNG',
+                icon: <Download />,
                 onClick: () =>
                   downloadPng(clean.svg, { width: maxWidth, height: (maxWidth / size.width) * size.height }, model.title).catch(() =>
                     toast.error('Could not export PNG.')
-                  ),
-              },
+                  )
+              }
             ]
           : []
       }

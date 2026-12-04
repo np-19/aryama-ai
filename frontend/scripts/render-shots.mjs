@@ -50,7 +50,7 @@ const STATES = [
     'expand-modal',
     `(() => {
       const b = [...document.querySelectorAll('.ledger-block[data-kind="chart"] button')]
-        .find((el) => el.textContent.trim().toLowerCase() === 'expand');
+        .find((el) => (el.getAttribute('aria-label') || el.textContent || '').trim().toLowerCase() === 'expand');
       if (!b) return false;
       b.click();
       return true;

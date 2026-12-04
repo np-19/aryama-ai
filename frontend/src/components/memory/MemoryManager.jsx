@@ -31,6 +31,17 @@ import { IconButton } from '../ui/IconButton';
 import { SegmentedControl } from '../ui/SegmentedControl';
 import { Tag } from '../ui/Tag';
 
+const CATEGORY_OPTIONS = MEMORY_CATEGORIES.map((c) => ({
+  value: c,
+  label: c.charAt(0).toUpperCase() + c.slice(1)
+}));
+const EXPIRY_OPTIONS = [
+  { value: '', label: 'Never' },
+  { value: '7', label: '7 days' },
+  { value: '30', label: '30 days' },
+  { value: '90', label: '90 days' }
+];
+
 /**
  * Reusable memory management panel parameterized by scope.
  * When `spaceId` is null, manages Global memories only.
@@ -167,7 +178,7 @@ export const MemoryManager = ({ active = true, spaceId = null, spaceName = null 
       </div>
 
       {showForm && (
-        <form onSubmit={handleSubmit} className="space-y-3 border border-line bg-raised p-3.5">
+        <form onSubmit={handleSubmit} noValidate className="space-y-3 border border-line bg-raised p-3.5">
           <FieldLabel htmlFor={`memory-fact-input-${spaceId || 'global'}`}>
             {isSpaceMode ? `New fact for ${spaceName || 'this Space'}` : 'New fact or preference'}
           </FieldLabel>
@@ -190,15 +201,9 @@ export const MemoryManager = ({ active = true, spaceId = null, spaceName = null 
               <Select
                 id="memory-category"
                 value={category}
-                onChange={(e) => setCategory(e.target.value)}
-                className="capitalize"
-              >
-                {MEMORY_CATEGORIES.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </Select>
+                onChange={setCategory}
+                options={CATEGORY_OPTIONS}
+              />
             </div>
 
             <div>
@@ -206,13 +211,9 @@ export const MemoryManager = ({ active = true, spaceId = null, spaceName = null 
               <Select
                 id="memory-expires"
                 value={formTtlDays}
-                onChange={(e) => setFormTtlDays(e.target.value)}
-              >
-                <option value="">Never</option>
-                <option value="7">7 days</option>
-                <option value="30">30 days</option>
-                <option value="90">90 days</option>
-              </Select>
+                onChange={setFormTtlDays}
+                options={EXPIRY_OPTIONS}
+              />
             </div>
           </div>
 
@@ -414,15 +415,11 @@ export const MemoryManager = ({ active = true, spaceId = null, spaceName = null 
                             <Select
                               value={editCategory}
                               aria-label="Category"
-                              onChange={(e) => setEditCategory(e.target.value)}
-                              className="h-7 w-auto capitalize"
-                            >
-                              {MEMORY_CATEGORIES.map((c) => (
-                                <option key={c} value={c}>
-                                  {c}
-                                </option>
-                              ))}
-                            </Select>
+                              onChange={setEditCategory}
+                              options={CATEGORY_OPTIONS}
+                              size="sm"
+                              className="w-auto min-w-32"
+                            />
                             <div className="flex items-center gap-1.5">
                               <Button
                                 size="xs"

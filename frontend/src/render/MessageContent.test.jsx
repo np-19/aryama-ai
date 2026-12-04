@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, render, screen, within } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MessageContent } from './MessageContent';
 import { BLOCK_RENDERERS } from './blocks';
@@ -61,22 +61,30 @@ describe('MessageContent', () => {
     }
   });
 
-  it('hides block actions until hover or focus', () => {
+  it('shows inline view switch, overflow menu, and expand controls without hover gating', async () => {
+    const user = userEvent.setup();
     const { container } = render(<MessageContent content={CHART} />);
     const sec = blocks(container)[0];
-    expect(sec.className).toContain('group/blk');
 
     const actions = within(sec).getByTestId('block-actions');
-    expect(actions.className).toContain('opacity-0');
-    expect(actions.className).toContain('group-hover/blk:opacity-100');
-    expect(actions.className).toContain('group-focus-within/blk:opacity-100');
-    expect(within(actions).getAllByRole('button').map((b) => b.textContent)).toEqual([
-      'Table',
-      'CSV',
-      'SVG',
-      'PNG',
-      'Expand'
+    expect(actions.className).not.toContain('opacity-0');
+    expect(within(sec).queryByRole('button', { name: 'Show actions' })).toBeNull();
+    expect(
+      within(actions)
+        .getAllByRole('button')
+        .map((b) => b.getAttribute('aria-label') || b.textContent.trim())
+    ).toEqual(['Chart', 'Table', 'More actions', 'Expand']);
+
+    await user.click(within(actions).getByRole('button', { name: 'More actions' }));
+    const menu = within(actions).getByRole('menu', { name: 'More actions' });
+    expect(within(menu).getAllByRole('menuitem').map((m) => m.textContent.trim())).toEqual([
+      'Download CSV',
+      'Download SVG',
+      'Download PNG'
     ]);
+
+    await user.keyboard('{Escape}');
+    expect(within(actions).queryByRole('menu')).toBeNull();
   });
 
   it('marks a block that is still arriving as streaming, without actions', () => {
@@ -131,8 +139,8 @@ describe('MessageContent', () => {
     await user.click(within(sec).getByRole('button', { name: 'Expand' }));
     const dialog = await screen.findByRole('dialog');
     const expanded = within(dialog).getByTestId('block-actions');
-    expect(expanded.className).toContain('opacity-100');
-    expect(expanded.className).not.toContain('opacity-0');
+    expect(within(expanded).getByRole('button', { name: 'More actions' })).toBeInTheDocument();
+    expect(within(expanded).getByRole('button', { name: 'Close' })).toBeInTheDocument();
     expect(within(dialog).queryByRole('button', { name: 'Expand' })).toBeNull();
     expect(within(dialog).getByText('p95 latency by concurrent users')).toBeInTheDocument();
   });
@@ -159,28 +167,26 @@ describe('MessageContent', () => {
     expect(within(sec).getByTestId('block-source')).toHaveTextContent('Option A without bullet');
   });
 
-  it('reveals actions when the header or Show actions button is tapped on a touch device', async () => {
+  it('wraps single overflow actions in the More actions menu and omits it when empty', async () => {
     const user = userEvent.setup();
-    const matchMedia = window.matchMedia;
-    window.matchMedia = (query) => ({ ...matchMedia(query), matches: query === '(hover: none)' });
-    try {
-      const { container, unmount } = render(<MessageContent content={CHART} />);
-      const sec = blocks(container)[0];
-      const actions = within(sec).getByTestId('block-actions');
-      expect(actions.className).toContain('opacity-0');
-      await act(() => user.click(within(sec).getByText('p95 latency by concurrent users')));
-      expect(actions).toHaveAttribute('data-revealed', 'true');
-      expect(actions.className).toContain('opacity-100');
-      expect(actions.className).not.toContain('opacity-0');
-      unmount();
+    const { container, unmount } = render(<MessageContent content={COMPARE} />);
+    const sec = blocks(container)[0];
+    expect(within(sec).getByRole('button', { name: 'Expand' })).toBeInTheDocument();
+    const more = within(sec).getByRole('button', { name: 'More actions' });
+    await user.click(more);
+    const menu = within(sec).getByRole('menu', { name: 'More actions' });
+    expect(within(menu).getAllByRole('menuitem').map((m) => m.textContent.trim())).toEqual([
+      'Download CSV'
+    ]);
+    unmount();
 
-      const second = render(<MessageContent content={CHART} />);
-      const sec2 = blocks(second.container)[0];
-      const moreBtn = within(sec2).getByRole('button', { name: 'Show actions' });
-      await act(() => user.click(moreBtn));
-      expect(within(sec2).getByTestId('block-actions')).toHaveAttribute('data-revealed', 'true');
-    } finally {
-      window.matchMedia = matchMedia;
-    }
+    const statsView = render(<MessageContent content={STATS} />);
+    expect(within(blocks(statsView.container)[0]).queryByRole('button', { name: 'More actions' })).toBeNull();
+    statsView.unmount();
+
+    const uiView = render(<MessageContent content={`${F}ui\ntext hello\n${F}`} />);
+    const uiSec = blocks(uiView.container)[0];
+    expect(within(uiSec).getByRole('button', { name: 'Expand' })).toBeInTheDocument();
+    expect(within(uiSec).queryByRole('button', { name: 'More actions' })).toBeNull();
   });
 });

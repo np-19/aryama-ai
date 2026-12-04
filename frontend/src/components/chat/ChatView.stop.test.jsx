@@ -11,15 +11,15 @@ const json = (body) =>
   new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
 
 // An SSE stream that sends a session_init and one token, then stays open until aborted.
-const openStream = (signal, sessionId, withToken = true) => {
+const openStream = (signal, sessionId, token) => {
   const enc = new TextEncoder();
   const body = new ReadableStream({
     start(controller) {
       controller.enqueue(
         enc.encode(`data: ${JSON.stringify({ type: 'session_init', session_id: sessionId })}\n\n`)
       );
-      if (withToken)
-        controller.enqueue(enc.encode(`data: ${JSON.stringify({ type: 'token', text: 'Partial reply' })}\n\n`));
+      if (token)
+        controller.enqueue(enc.encode(`data: ${JSON.stringify({ type: 'token', text: token })}\n\n`));
       signal?.addEventListener('abort', () =>
         controller.error(new DOMException('The operation was aborted.', 'AbortError'))
       );
@@ -43,10 +43,10 @@ const renderAt = (path) =>
 describe('Stop generation', () => {
   let streamSignal;
   let newChat;
-  let withToken;
+  let token;
   beforeEach(() => {
     streamSignal = null;
-    withToken = true;
+    token = 'Partial reply';
     Element.prototype.scrollTo ??= () => {};
     Element.prototype.scrollIntoView ??= () => {};
     useAuthStore.setState({ token: 'tok', user: { email: 'a@b.c' }, status: 'authenticated' });
@@ -55,7 +55,7 @@ describe('Stop generation', () => {
       const u = String(url);
       if (u.includes('/api/chat/stream')) {
         streamSignal = init.signal;
-        return openStream(init.signal, 'abc', withToken);
+        return openStream(init.signal, 'abc', token);
       }
       if (/\/api\/chat\/sessions\/abc$/.test(u)) {
         // A brand-new chat's session is still loading while its first reply streams.
@@ -112,7 +112,7 @@ describe('Stop generation', () => {
   }
 
   it('does not resend the message when stopped before any text', async () => {
-    withToken = false;
+    token = '';
     newChat = false;
     const user = userEvent.setup();
     renderAt('/c/abc');
@@ -133,5 +133,22 @@ describe('Stop generation', () => {
     expect(streams).toHaveLength(1);
     expect(useChatStore.getState().isStreaming).toBe(false);
     expect(box).toHaveValue('generate tokens');
+  });
+
+  it('shows unfinished app code without mounting a preview after stopping', async () => {
+    token = '```app\n<p>Partial app</p>\n```';
+    newChat = false;
+    const user = userEvent.setup();
+    renderAt('/c/abc');
+    await screen.findByText('Earlier answer');
+    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Make an app');
+    await user.click(screen.getByRole('button', { name: 'Send message' }));
+    await screen.findByText(/runs when the code is complete/i);
+    expect(screen.queryByTestId('app-frame')).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Stop generation' }));
+    await screen.findByText(/incomplete app code/i);
+    expect(screen.getByTestId('block-source')).toHaveTextContent('Partial app');
+    expect(screen.queryByTestId('app-frame')).toBeNull();
   });
 });

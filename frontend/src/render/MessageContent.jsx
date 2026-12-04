@@ -57,7 +57,8 @@ const BlockSegment = memo(
       <BlockFrame kind={seg.lang} source={source} origin="model" streaming empty emptyText="Loading…" liveStatus="" />
     );
     const model = parseBlock(seg, { partial: streaming });
-    if (!streaming && !hasBlockContent(model)) {
+    const incompleteApp = seg.lang === 'app' && !seg.closed;
+    if (!streaming && (incompleteApp || !hasBlockContent(model))) {
       return (
         <BlockFrame
           kind={seg.lang}
@@ -65,7 +66,7 @@ const BlockSegment = memo(
           source={source}
           origin="model"
           error
-          errorNote="Could not parse this block"
+          errorNote={incompleteApp ? 'Incomplete app code. Preview unavailable.' : 'Could not parse this block'}
         />
       );
     }
@@ -99,6 +100,7 @@ const BlockSegment = memo(
   },
   (a, b) =>
     a.source === b.source &&
+    a.seg.closed === b.seg.closed &&
     a.streaming === b.streaming &&
     a.fenceIndex === b.fenceIndex &&
     a.messageId === b.messageId &&
@@ -117,13 +119,15 @@ export const MessageContent = ({
   tools = EMPTY_LIST,
   artifactImages = EMPTY_LIST,
   isStreaming = false,
+  isInterrupted = false,
   showCaret = false,
   messageId = null,
   blockReplies = null,
   blockMode = 'locked',
   onBlockReply = null
 }) => {
-  const segments = splitFences(content);
+  // A closing line at the end of an unfinished response may still gain text.
+  const segments = splitFences(content, { allowTrailingAppCloser: !isStreaming && !isInterrupted });
   // Link and footnote definitions reach the segments on the other side of a block.
   const mdIndices = segments.flatMap((seg, i) => (seg.t === 'md' ? [i] : []));
   const sharedText = new Map();

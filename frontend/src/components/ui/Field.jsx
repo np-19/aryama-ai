@@ -67,13 +67,9 @@ export const Textarea = forwardRef(function Textarea({ className, ...props }, re
   );
 });
 
-export const Select = forwardRef(function Select({ className, children, ...props }, ref) {
-  return (
-    <select ref={ref} className={cn(FIELD, STATE, 'h-8 px-2 text-small', className)} {...props}>
-      {children}
-    </select>
-  );
-});
+// Dropdown and date fields draw their own popovers (no OS list or calendar).
+export { Select } from './Select';
+export { DateField } from './DateField';
 
 export const FieldLabel = ({ className, children, ...props }) => (
   <label className={cn('label mb-1.5 block', className)} {...props}>

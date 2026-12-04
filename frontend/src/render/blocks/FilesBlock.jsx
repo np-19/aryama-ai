@@ -1,5 +1,5 @@
 import { lazy, Suspense, useContext, useRef, useState } from 'react';
-import { ChevronDown } from 'lucide-react';
+import { ChevronDown, Download } from 'lucide-react';
 import { BlockFrame } from '../BlockFrame';
 import { BlockExpandedContext } from '../blockContext';
 import { downloadBlob, downloadText } from '../exportImage';
@@ -151,14 +151,16 @@ export const FilesBlock = ({ model, source, streaming }) => {
     ? [
         {
           id: 'file',
-          label: 'File',
+          label: files.length === 1 ? 'Download file' : 'Download current file',
+          icon: <Download />,
           onClick: () => current && downloadText(current.text, current.path)
         },
         ...(files.length > 1
           ? [
               {
                 id: 'zip',
-                label: 'Zip',
+                label: 'Download all (.zip)',
+                icon: <Download />,
                 onClick: () =>
                   downloadBlob(
                     new Blob([zipBytes(files)], { type: 'application/zip' }),

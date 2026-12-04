@@ -228,6 +228,7 @@ export const extractTurnArtifacts = ({
   tools = [],
   images = [],
   modelContent = '',
+  isInterrupted = false,
   turnNumber = 1,
   turnId = 'turn-1',
   isLive = false
@@ -253,7 +254,7 @@ export const extractTurnArtifacts = ({
   if (typeof modelContent === 'string' && (modelContent.includes('```') || modelContent.includes('~~~'))) {
     let fenceIdx = -1;
     let richCount = 0;
-    for (const seg of splitFences(modelContent)) {
+    for (const seg of splitFences(modelContent, { allowTrailingAppCloser: !isLive && !isInterrupted })) {
       if (seg.t !== 'block') continue;
       fenceIdx += 1;
       if (!seg.closed || !ARTIFACT_BLOCK_KINDS.has(seg.lang)) continue;
@@ -428,6 +429,7 @@ export const buildInspectorTimeline = ({
         tools,
         images: rawImages,
         modelContent: modelText,
+        isInterrupted: Boolean(modelMsg?.interrupted || meta.interrupted),
         turnNumber: turnCount,
         turnId,
         isLive: false

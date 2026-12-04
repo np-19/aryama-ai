@@ -1,7 +1,7 @@
 import { createContext, useContext, useId, useState } from 'react';
 import { ArrowRight, ArrowUpRight, Check, ChevronDown } from 'lucide-react';
 import { evalExpr } from '../formats/expr';
-import { BlockFrame } from '../BlockFrame';
+import { BlockFrame, BlockSegmentedSwitch } from '../BlockFrame';
 import { hasBlockContent } from '../formats';
 import { num } from '../formats/common';
 import {
@@ -362,17 +362,19 @@ function EmbeddedChartNode({ node, path }) {
   if (!hasBlockContent(node.chart)) return null;
   return (
     <div className="min-w-0">
-      <div className="mb-1 flex items-center justify-between gap-2">
+      <div className="mb-1.5 flex items-center justify-between gap-2">
         {node.chart.title ? <p className={cn(LABEL, 'm-0')}>{node.chart.title}</p> : <span />}
-        <Button
-          variant="ghost"
-          size="mini"
-          mono
-          onClick={() => ctx.toggleChartTable(path)}
-          className="-mr-1.5"
-        >
-          {isTable ? 'Chart' : 'Table'}
-        </Button>
+        <BlockSegmentedSwitch
+          value={isTable ? 'table' : 'chart'}
+          onChange={(next) => {
+            if ((next === 'table') !== isTable) ctx.toggleChartTable(path);
+          }}
+          ariaLabel="Chart view"
+          options={[
+            { value: 'chart', label: 'Chart' },
+            { value: 'table', label: 'Table' }
+          ]}
+        />
       </div>
       {isTable ? (
         <DataTable columns={node.chart.columns || []} rows={node.chart.rows || []} />

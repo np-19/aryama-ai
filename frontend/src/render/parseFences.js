@@ -40,7 +40,7 @@ function dedent(line, n) {
   return line.slice(i);
 }
 
-export function splitFences(text) {
+export function splitFences(text, { allowTrailingAppCloser = true } = {}) {
   const src = String(text ?? '');
   const lines = src.split(/\r?\n/);
   const endsWithNewline = /\n$/.test(src);
@@ -73,7 +73,10 @@ export function splitFences(text) {
       } else {
         buf.push(line);
       }
-    } else if (isCloser(line, open)) {
+    } else if (
+      isCloser(line, open) &&
+      (allowTrailingAppCloser || blk.lang !== 'app' || !isLast || endsWithNewline)
+    ) {
       blk.closed = true;
       out.push(blk);
       blk = null;

@@ -36,36 +36,48 @@ const THEME_VARS = [
 
 // The app's theme colours, resolved (the page can't see the app's variables).
 export function readThemeVars() {
+  const dark = isDarkTheme();
   return {
     ...Object.fromEntries(THEME_VARS.map((v) => [`--${v}`, resolveColor(`var(--${v})`)])),
+    '--surface': dark ? '#262626' : resolveColor('var(--raised)'),
+    '--app-surface-2': dark ? '#2f2f2f' : resolveColor('var(--panel)'),
+    '--app-border': dark ? 'rgb(255 255 255 / 0.12)' : resolveColor('var(--line)'),
     '--fs': String(readFontScale()),
   };
 }
 
 const BASE_CSS = `
 *,*::before,*::after{box-sizing:border-box}
-html{background:var(--canvas);color-scheme:light;height:auto}
+html{background:var(--surface,var(--raised));color-scheme:light;height:auto}
 html[data-theme="dark"]{color-scheme:dark}
-body{height:auto;margin:0;padding:6px 2px 10px;font:calc(14.5px * var(--fs, 1))/1.6 "IBM Plex Sans",ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--ink);background:var(--canvas)}
-h1,h2,h3,h4{font-weight:500;line-height:1.3;margin:0 0 .5em}
+@supports not selector(::-webkit-scrollbar){*{scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--ink) 22%,transparent) transparent}}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-track,::-webkit-scrollbar-corner{background:transparent}
+::-webkit-scrollbar-button{display:none;width:0;height:0}
+::-webkit-scrollbar-thumb{min-height:32px;min-width:32px;border:3px solid transparent;border-radius:5px;background-clip:padding-box;background-color:color-mix(in srgb,var(--ink) 14%,transparent)}
+:hover::-webkit-scrollbar-thumb{background-color:color-mix(in srgb,var(--ink) 26%,transparent)}
+::-webkit-scrollbar-thumb:hover,::-webkit-scrollbar-thumb:active{border-width:2px;background-color:color-mix(in srgb,var(--ink) 42%,transparent)}
+body{height:auto;margin:0;padding:4px 2px 12px;font:calc(14.5px * var(--fs, 1))/1.6 ui-sans-serif,-apple-system,BlinkMacSystemFont,"Inter","Segoe UI",Roboto,sans-serif;color:var(--ink);background:var(--surface,var(--raised));-webkit-font-smoothing:antialiased}
+h1,h2,h3,h4{font-weight:600;letter-spacing:-0.015em;line-height:1.3;margin:0 0 .5em}
 h1{font-size:calc(20px * var(--fs, 1))}h2{font-size:calc(17px * var(--fs, 1))}h3,h4{font-size:calc(15px * var(--fs, 1))}
 p{margin:0 0 .75em}
 a{color:var(--accent)}
-code,pre,kbd{font-family:"IBM Plex Mono",ui-monospace,Menlo,monospace;font-size:.92em}
-button{font:500 calc(11px * var(--fs, 1))/1 "IBM Plex Mono",ui-monospace,Menlo,monospace;letter-spacing:.1em;text-transform:uppercase;padding:8px 12px;border:1px solid var(--line-strong);border-radius:2px;background:var(--raised);color:var(--ink);cursor:pointer;transition:border-color .15s}
-button:hover{border-color:var(--accent)}
+code,pre,kbd{font-family:ui-monospace,"SFMono-Regular",Menlo,Consolas,monospace;font-size:.9em}
+button{font:500 calc(13px * var(--fs, 1))/1.2 ui-sans-serif,-apple-system,BlinkMacSystemFont,"Inter","Segoe UI",Roboto,sans-serif;padding:7px 14px;border:1px solid var(--app-border,var(--line));border-radius:2px;background:var(--app-surface-2,var(--panel));color:var(--ink);cursor:pointer;transition:background-color .15s,border-color .15s,opacity .15s}
+button:hover{background:var(--hover);border-color:var(--line-strong)}
 button.primary,button[type=submit]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+button.primary:hover,button[type=submit]:hover{opacity:.9}
 button:disabled{opacity:.45;cursor:not-allowed}
-input,select,textarea{font:calc(14px * var(--fs, 1))/1.4 "IBM Plex Sans",ui-sans-serif,system-ui,sans-serif;padding:6px 10px;border:1px solid var(--line);border-radius:2px;background:var(--raised);color:var(--ink)}
-input:focus,select:focus,textarea:focus{outline:none;border-color:var(--accent)}
+input,select,textarea{font:calc(14px * var(--fs, 1))/1.4 ui-sans-serif,-apple-system,BlinkMacSystemFont,"Inter","Segoe UI",Roboto,sans-serif;padding:8px 12px;border:1px solid var(--app-border,var(--line));border-radius:2px;background:var(--surface,var(--raised));color:var(--ink);transition:border-color .15s,box-shadow .15s}
+input:focus,select:focus,textarea:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 18%,transparent)}
 input[type=range],input[type=checkbox],input[type=radio],progress{accent-color:var(--accent)}
 input[type=range]{padding:0;border:0;background:none}
-label{color:var(--muted);font-size:calc(13px * var(--fs, 1))}
+label{color:var(--ink-soft);font-size:calc(12.5px * var(--fs, 1));font-weight:500}
 canvas,svg,img,video{max-width:100%}
-table{border-collapse:collapse;width:100%;font-size:calc(13px * var(--fs, 1))}
-th{font:500 calc(11px * var(--fs, 1))/1.4 "IBM Plex Mono",ui-monospace,monospace;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);text-align:left;padding:6px 8px;border-bottom:1px solid var(--line-strong)}
-td{padding:6px 8px;border-bottom:1px solid var(--line)}
-hr{border:0;border-top:1px solid var(--line)}
+table{border-collapse:collapse;width:100%;font-size:calc(13.5px * var(--fs, 1))}
+th{font:500 calc(12px * var(--fs, 1))/1.4 ui-sans-serif,-apple-system,BlinkMacSystemFont,"Inter","Segoe UI",Roboto,sans-serif;color:var(--muted);text-align:left;padding:8px 10px;border-bottom:1px solid var(--app-border,var(--line))}
+td{padding:9px 10px;border-bottom:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
+hr{border:0;border-top:1px solid var(--app-border,var(--line))}
 `;
 
 const bridge = (token) => `(function(){

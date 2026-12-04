@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { Download } from 'lucide-react';
 import { BlockFrame } from '../BlockFrame';
 import { downloadCsv } from '../exportImage';
 import { DataTable } from './DataTable';
@@ -65,8 +66,9 @@ export const CompareBlock = ({ model, source, streaming }) => {
         rows.length
           ? [
               {
-                id: 'csv',
-                label: 'CSV',
+                id: 'download',
+                label: 'Download CSV',
+                icon: <Download />,
                 onClick: () => downloadCsv(columns, rows, model.title)
               }
             ]
