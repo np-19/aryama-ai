@@ -1,8 +1,11 @@
 import { useId, useRef, useState } from 'react';
 import {
   Area, AreaChart, Bar, BarChart, CartesianGrid, Label, LabelList, Line, LineChart,
-  Pie, PieChart, Rectangle, ReferenceLine, Tooltip, XAxis, YAxis, getNiceTickValues
+  Pie, PieChart, Rectangle, ReferenceArea, ReferenceLine, Tooltip, XAxis, YAxis, getNiceTickValues
 } from 'recharts';
+import { describeChart } from '../viz/describe';
+import { VizChart } from '../viz/VizChart';
+import { VIZ_TYPES } from '../viz/style';
 import { readBlockPalette, readFontScale, useThemeKey } from '../theme';
 import { fmt } from './format';
 import { isPieType, pieSlices } from './chartScale';
@@ -111,6 +114,9 @@ function CartesianPlot({ model, width, horizontal, svgRef, id, mono, onActiveCha
       {horizontal ? <XAxis {...numeric} hide /> : <XAxis {...category} padding={isBar ? undefined : { left: 10, right: 10 }} />}
       {horizontal ? <YAxis {...category} width={categoryWidth} interval={0} /> : <YAxis {...numeric} width={numberWidth} />}
       {horizontal ? null : <ReferenceLine y={0} stroke="var(--line-strong)" />}
+      {model.band && !horizontal ? <ReferenceArea y1={model.band.from} y2={model.band.to} ifOverflow="extendDomain"
+        fill="var(--ink)" fillOpacity={0.06} stroke="var(--line-strong)" strokeDasharray="3 3"
+        label={model.band.label ? { value: model.band.label, position: 'insideTopRight', ...tickText } : undefined} /> : null}
       {unit && !horizontal ? <text {...tickText} data-unit="" x="6" y="12">{unit}</text> : null}
       <Tooltip contentStyle={tooltipStyle} itemStyle={{ color: 'var(--ink)' }} filterNull={false}
         formatter={(value) => chartValue(value, unit)} cursor={{ fill: 'var(--hover)', stroke: 'var(--line-strong)' }} />
@@ -197,6 +203,17 @@ export default function ChartView({ model, svgRef = null }) {
   const activeRow = rows[activeIndex];
   const activeSlice = slices[activeIndex];
   const select = (index) => setActiveIndex((current) => current === index ? null : index);
+  const summary = <p className="sr-only" data-testid="chart-summary">{describeChart(model)}</p>;
+
+  if (VIZ_TYPES.includes(type)) {
+    return (
+      <div ref={ref} className="min-w-0">
+        {subtitle ? <p className="mb-1.5 text-small text-muted">{subtitle}</p> : null}
+        <VizChart model={model} width={width} svgRef={svgRef} />
+        {summary}
+      </div>
+    );
+  }
 
   return (
     <div ref={ref} className="min-w-0 [&_.recharts-surface:focus-visible]:outline-1 [&_.recharts-surface:focus-visible]:outline-accent" onKeyDown={(event) => {
@@ -221,6 +238,7 @@ export default function ChartView({ model, svgRef = null }) {
       </p> : null) : (activeRow ? <p data-testid="chart-readout" aria-live="polite" className="mt-1 text-caption text-muted">
         {activeRow[0]}{series.map((name, index) => <span key={index}> · {name} {chartValue(activeRow[index + 1], unit)}</span>)}
       </p> : null)}
+      {summary}
     </div>
   );
 }

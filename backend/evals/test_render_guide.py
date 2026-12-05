@@ -24,7 +24,7 @@ def test_guide_size_logged(capsys):
     tokens = _estimate_tokens(RENDER_GUIDE)
     with capsys.disabled():
         print(f"\n[render guide] {len(RENDER_GUIDE)} chars, ~{tokens} tokens (chars/4)")
-    assert tokens <= 2100
+    assert tokens <= 2300
 
 
 def test_guide_has_one_closed_example_per_block():

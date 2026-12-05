@@ -488,5 +488,76 @@ send.onclick = () => aryama.reply('Gravity ' + g.value + ', bounce ' + b.value +
 </script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 ~~~`)
-  }
+  },
+  {
+    user: 'Toolkit charts (sample data): scatter, bubble, combo with a band, waterfall and funnel.',
+    reply: T(`Sample data, for the chart preview only.
+
+~~~chart scatter
+title: Price vs rating, sample products
+trend: on
+product, price, rating, segment
+Kettle A, 24, 3.9, budget
+Kettle B, 31, 4.2, budget
+Kettle C, 45, 4.4, mid
+Kettle D, 52, 4.1, mid
+Kettle E, 68, 4.6, premium
+Kettle F, 89, 4.7, premium
+Kettle G, 39, 3.6, budget
+Kettle H, 74, 4.3, premium
+~~~
+
+~~~chart bubble
+title: Markets by size and growth (sample)
+unit: % growth
+market, share, growth, revenue
+North, 32, 4.1, 820
+South, 18, 9.5, 310
+East, 27, 6.2, 560
+West, 12, 12.4, 140
+Online, 22, 18.0, 400
+~~~
+
+~~~chart combo
+title: Revenue and margin by quarter (sample)
+unit: k USD
+bars: revenue
+right: margin
+right_unit: %
+band: 20..30 Target margin
+quarter, revenue, margin
+Q1 24, 410, 18
+Q2 24, 455, 21
+Q3 24, 430, 19
+Q4 24, 520, 26
+Q1 25, 560, 28
+Q2 25, 610, 31
+~~~
+
+~~~chart waterfall
+title: Operating profit bridge (sample)
+unit: k USD
+item, change
+Revenue, 1200
+Cost of goods, -480
+Gross profit, =
+Salaries, -310
+Marketing, -95
+Hosting, -60
+Other income, 25
+Operating profit, =
+~~~
+
+~~~chart funnel
+title: Signup funnel, last 30 days (sample)
+unit: users
+stage, users
+Visited site, 48200
+Viewed pricing, 13900
+Started signup, 5200
+Verified email, 3900
+Started trial, 2100
+Paid, 640
+~~~`)
+  },
 ];

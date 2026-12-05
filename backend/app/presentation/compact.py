@@ -25,7 +25,7 @@ _OPEN_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 
 # Header keys per kind (lowercase). Lines starting with one of these are not rows.
 _HEADERS = {
-    "chart": ("title", "unit", "subtitle", "type"),
+    "chart": ("title", "unit", "subtitle", "type", "band", "bars", "right", "right_unit", "trend"),
     "compare": ("title", "pick", "criteria", "note"),
     "stats": ("title",),
     "timeline": ("title",),
@@ -66,13 +66,14 @@ def _is_closer(line: str, char: str, length: int) -> bool:
 
 
 def _header(line: str, kind: str) -> Optional[tuple]:
-    m = re.match(r"^\s*([A-Za-z]+)\s*:\s*(.*)$", line)
-    if not m or m.group(1).lower() not in _HEADERS[kind]:
+    m = re.match(r"^\s*([A-Za-z][A-Za-z _-]*?)\s*:\s*(.*)$", line)
+    key = m and re.sub(r"[ -]", "_", m.group(1).lower())
+    if not m or key not in _HEADERS[kind]:
         return None
     # A form field line wins over a header with the same key ("Description: textarea").
     if kind == "form" and _FORM_FIELD_RE.match(line):
         return None
-    return m.group(1).lower(), m.group(2).strip()
+    return key, m.group(2).strip()
 
 
 def _summarise_json(kind: str, body: str) -> Optional[tuple]:

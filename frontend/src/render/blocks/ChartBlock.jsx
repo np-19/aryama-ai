@@ -39,9 +39,16 @@ export const ChartBlock = ({ model, source, streaming }) => {
   const isTable = view === 'table' || !canPlot;
   const warnings = [...new Set(model.warnings)];
   const pieExcludesData = pie && (series > 1 || rows.some(([, value]) => typeof value === 'number' && value <= 0));
+  const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
   const status = pie
-    ? `${sliceCount} ${sliceCount === 1 ? 'slice' : 'slices'}`
-    : `${pointCount} ${pointCount === 1 ? 'point' : 'points'} · ${series} series`;
+    ? plural(sliceCount, 'slice')
+    : model.type === 'scatter' || model.type === 'bubble'
+      ? plural(pointCount, 'point')
+      : model.type === 'waterfall'
+        ? plural(rows.length, 'step')
+        : model.type === 'funnel'
+          ? plural(rows.length, 'stage')
+          : `${plural(pointCount, 'point')} · ${series} series`;
 
   const actions = rows.length
     ? [

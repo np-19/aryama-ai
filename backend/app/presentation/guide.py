@@ -16,7 +16,7 @@ MODEL_BLOCK_KINDS = (
 RENDER_GUIDE = """RICH BLOCKS
 The chat renders 13 fenced block types as visuals. Use one only when it shows something better than prose; most replies need none. A block is text in your reply: a fence opened with the block type, optional `key: value` headers, then rows, and ``` alone on the last line. Blocks are not tools: never call a tool named chart, choices, form etc., and never run Python to make or stand in for a block.
 
-CHART: 3+ numbers to compare or track. Types: line, bar, area, pie (parts of a whole), donut (a pie with the total inside). First row = column names; first column = labels, the other columns = series.
+CHART: 3+ numbers to compare or track. Types: line, bar, area, pie (parts of a whole), donut (a pie with the total inside), scatter (name, x, y; a text column = groups; `trend: on` adds a fit line), bubble (scatter plus a size column), combo (bars and lines; `bars: A` names the bar series, `right: B` with `right_unit:` puts B on a second axis), waterfall (label, change; first row = start; a change of `=` shows the running total), funnel (stage, count, in order). `band: 60..80 Target` shades a y range on line, area, combo or scatter. First row = column names; first column = labels, the other columns = series.
 ```chart line
 title: p95 latency by concurrent users
 unit: ms
