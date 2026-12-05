@@ -126,6 +126,24 @@ describe('MessageContent', () => {
     }
   });
 
+  it('formats incomplete Markdown at the live tail and preserves rich blocks and shared link definitions', async () => {
+    const text = `Read [docs][guide].\n\n${STATS}\n\n[guide]: https://example.com/guide\n\n**Current result`;
+    const { rerender } = render(<MessageContent content={text} isStreaming showCaret />);
+    const result = await screen.findByText('Current result', { selector: 'strong' });
+    expect(result).toBeVisible();
+    expect(screen.getByText('Peak throughput')).toBeVisible();
+    expect(screen.getByRole('link', { name: 'docs' })).toHaveAttribute('href', 'https://example.com/guide');
+    rerender(<MessageContent content={`${text}**`} />);
+    expect(screen.getByText('Current result', { selector: 'strong' })).toBeVisible();
+  });
+
+  it('keeps raw HTML and unsafe links inactive while formatting the live tail', async () => {
+    render(<MessageContent isStreaming content={'[unsafe](javascript:alert%281%29) <img src="https://example.com/raw.png">\n\n**Live'} />);
+    expect(await screen.findByText('Live', { selector: 'strong' })).toBeVisible();
+    expect(screen.queryByRole('link', { name: 'unsafe' })).toBeNull();
+    expect(screen.queryByRole('img')).toBeNull();
+  });
+
   it('EXPAND opens a dialog; no SOURCE or COPY', async () => {
     const user = userEvent.setup();
 
@@ -136,13 +154,14 @@ describe('MessageContent', () => {
     expect(within(sec).queryByRole('button', { name: 'Copy' })).toBeNull();
     expect(within(sec).queryByTestId('block-source')).toBeNull();
 
+    sec.closest('dialog').showModal = function () { this.open = true; };
     await user.click(within(sec).getByRole('button', { name: 'Expand' }));
     const dialog = await screen.findByRole('dialog');
     const expanded = within(dialog).getByTestId('block-actions');
     expect(within(expanded).getByRole('button', { name: 'More actions' })).toBeInTheDocument();
     expect(within(expanded).getByRole('button', { name: 'Close' })).toBeInTheDocument();
     expect(within(dialog).queryByRole('button', { name: 'Expand' })).toBeNull();
-    expect(within(dialog).getByText('p95 latency by concurrent users')).toBeInTheDocument();
+    expect(within(dialog).getByRole('heading', { name: 'p95 latency by concurrent users' })).toBeInTheDocument();
   });
 
   it('offers EXPAND only on charts and wide compare tables', () => {

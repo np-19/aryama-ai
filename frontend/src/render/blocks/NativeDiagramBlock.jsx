@@ -1,9 +1,9 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useId, useRef, useState } from 'react';
 import { Download } from 'lucide-react';
 import { toast } from 'sonner';
+import { ErrorBoundary } from '../../components/ui/ErrorBoundary';
 import { BlockFrame, SourcePanel } from '../BlockFrame';
 import { useBlockExpanded } from '../blockContext';
-import { cn } from '../../lib/cn';
 import { DIAGRAM_FONT, DIAGRAM_NODE_FONT_SIZE } from '../diagramLayout';
 import { downloadPng, downloadSvg } from '../exportImage';
 import { useWidth } from './useWidth';
@@ -11,6 +11,7 @@ import { useWidth } from './useWidth';
 const LAYOUT_TIMEOUT_MS = 5000;
 const MAX_INLINE_HEIGHT = 370;
 const MIN_INLINE_SCALE = 11 / DIAGRAM_NODE_FONT_SIZE;
+const ExpandedDiagram = lazy(() => import('./ExpandedDiagram'));
 const LAYOUT_OPTIONS = [
   { value: 'auto', label: 'Auto' },
   { value: 'wide', label: 'Wide' },
@@ -206,24 +207,23 @@ function DiagramBody({ layouts, model, view, title, svgRef }) {
   const inline = candidates.sort((left, right) => right.scale - left.scale)[0];
   const overview = !expanded && inline.scale < MIN_INLINE_SCALE;
   const layout = expanded ? layouts[view] || preferred : inline.layout;
-  const scrollable = expanded && (layout.width > width || layout.height > 400);
   const node = model.nodes.find(({ id }) => id === selected);
   const labelFor = (id) => model.nodes.find((item) => item.id === id)?.label || id;
+  const diagram = <DiagramSvg layout={layout} title={title} selectedId={node?.id}
+    onSelect={(id) => setSelected((previous) => previous === id ? null : id)}
+    svgRef={svgRef} scale={expanded || overview ? 1 : inline.scale} />;
+  const fallback = <div className="max-h-[58vh] overflow-auto" role="region" aria-label="Diagram canvas" tabIndex={0}>{diagram}</div>;
 
   return (
     <div ref={canvasRef} className="min-w-0" data-testid={expanded ? 'expanded-diagram-body' : 'inline-diagram-body'}>
       {overview ? <DiagramOverview model={model} /> : null}
-      <div
-        hidden={overview}
-        className={cn(expanded && 'max-h-[58vh] overflow-auto')}
-        tabIndex={scrollable ? 0 : undefined}
-        role={scrollable ? 'region' : undefined}
-        aria-label={scrollable ? 'Diagram canvas' : undefined}
-      >
-        <DiagramSvg layout={layout} title={title} selectedId={node?.id}
-          onSelect={(id) => setSelected((previous) => previous === id ? null : id)}
-          svgRef={svgRef} scale={expanded || overview ? 1 : inline.scale} />
-      </div>
+      {expanded ? (
+        <ErrorBoundary fallback={fallback} resetKey={view}>
+          <Suspense fallback={fallback}>
+            <ExpandedDiagram key={layout === layouts.wide ? 'wide' : 'stacked'} layout={layout}>{diagram}</ExpandedDiagram>
+          </Suspense>
+        </ErrorBoundary>
+      ) : <div hidden={overview}>{diagram}</div>}
       {node && !overview ? (
         <div aria-live="polite" className="mt-2 space-y-1 border-t border-line pt-2 text-small break-words">
           <p className="font-medium text-ink">{node.label}</p>

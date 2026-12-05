@@ -1,10 +1,11 @@
 import { lazy, Suspense } from 'react';
-import ReactMarkdown from 'react-markdown';
+import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { ArrowUpRight, BookOpen } from 'lucide-react';
 import { useUIStore } from '../../store/useUIStore';
 import { assetUrl } from '../../lib/api';
 import { Tag } from '../ui/Tag';
+import { ErrorBoundary } from '../ui/ErrorBoundary';
 import { hasMath, prepareMath, useMathPlugins } from '../../render/math';
 
 // The syntax highlighter is the heaviest dependency in the transcript; keep it
@@ -12,6 +13,12 @@ import { hasMath, prepareMath, useMathPlugins } from '../../render/math';
 const CodeBlock = lazy(() =>
   import('./CodeBlock').then((module) => ({ default: module.CodeBlock }))
 );
+const StreamingMarkdown = lazy(() =>
+  import('streamdown').then((module) => ({ default: module.Streamdown }))
+);
+// The transcript has already split the response around rich fences. Keep link
+// and footnote definitions in the same parse as the rest of this segment.
+const keepSegmentTogether = (text) => [text];
 
 const CITATION_REGEX = /\[Document:\s*([^,\]]+?)\s*,\s*Page:\s*(\d+)\s*\]/gi;
 
@@ -63,6 +70,7 @@ const EMPTY_LIST = [];
 export const Markdown = ({
   children,
   tools = EMPTY_LIST,
+  streaming = false,
   streamingTail = false,
   artifactImages = EMPTY_LIST
 }) => {
@@ -81,6 +89,9 @@ export const Markdown = ({
   }
 
   const components = {
+    strong({ children }) {
+      return <strong>{children}</strong>;
+    },
     pre({ children }) {
       const child = Array.isArray(children) ? children[0] : children;
       const className = child?.props?.className || '';
@@ -200,15 +211,25 @@ export const Markdown = ({
     }
   };
 
+  const props = {
+    remarkPlugins: math ? [remarkGfm, math.remark] : [remarkGfm],
+    rehypePlugins: math ? [math.rehype] : [],
+    components
+  };
+  const settled = <ReactMarkdown {...props}>{processedContent}</ReactMarkdown>;
+
   return (
     <div className={streamingTail ? 'md md--streaming' : 'md'}>
-      <ReactMarkdown
-        remarkPlugins={math ? [remarkGfm, math.remark] : [remarkGfm]}
-        rehypePlugins={math ? [math.rehype] : []}
-        components={components}
-      >
-        {processedContent}
-      </ReactMarkdown>
+      {streaming ? (
+        <ErrorBoundary fallback={settled}>
+          <Suspense fallback={settled}>
+            <StreamingMarkdown {...props} className="live-markdown space-y-0" mode="streaming" isAnimating controls={false}
+              skipHtml urlTransform={defaultUrlTransform} parseMarkdownIntoBlocksFn={keepSegmentTogether}>
+              {processedContent}
+            </StreamingMarkdown>
+          </Suspense>
+        </ErrorBoundary>
+      ) : settled}
     </div>
   );
 };

@@ -555,9 +555,8 @@ input[type='search']::-webkit-search-decoration {
   line-height: 1.75;
 }
 
-.md--streaming > :last-child::after,
-.md--streaming > ul:last-child > li:last-child::after,
-.md--streaming > ol:last-child > li:last-child::after {
+:is(.md--streaming, .md--streaming > .live-markdown) > :last-child::after,
+:is(.md--streaming, .md--streaming > .live-markdown) > :is(ul, ol):last-child > li:last-child::after {
   content: "";
   display: inline-block;
   width: 7px;
@@ -568,10 +567,7 @@ input[type='search']::-webkit-search-decoration {
   animation: bench-blink 1s steps(1) infinite;
 }
 
-.md--streaming > ul:last-child::after,
-.md--streaming > ol:last-child::after,
-.md--streaming > pre:last-child::after,
-.md--streaming > div:last-child::after {
+:is(.md--streaming, .md--streaming > .live-markdown) > :is(ul, ol, pre, div):last-child::after {
   content: none;
 }
 
@@ -886,51 +882,6 @@ input[type='search']::-webkit-search-decoration {
 @keyframes block-in {
   from {
     opacity: 0;
-  }
-}
-
-/* Charts draw in on first render (render/blocks/ChartBlock.jsx): bars grow from
-   the baseline, lines and areas reveal left to right, slices settle in. Marks
-   added while streaming animate as they arrive; existing ones don't replay. */
-.chart-anim [data-mark="bar"] {
-  transform-box: fill-box;
-  transform-origin: 50% 100%;
-  animation: chart-bar-in 420ms cubic-bezier(0.16, 1, 0.3, 1) both;
-}
-.chart-anim [data-mark="bar"][data-neg] {
-  transform-origin: 50% 0;
-}
-.chart-anim [data-reveal] {
-  animation: chart-reveal 640ms cubic-bezier(0.33, 1, 0.68, 1) both;
-}
-.chart-anim [data-mark="slice"] {
-  transform-box: view-box;
-  transform-origin: 50% 50%;
-  animation: chart-slice-in 360ms cubic-bezier(0.16, 1, 0.3, 1) both;
-}
-@keyframes chart-bar-in {
-  from {
-    transform: scaleY(0);
-  }
-}
-@keyframes chart-reveal {
-  from {
-    clip-path: inset(-12px 100% -12px -12px);
-  }
-  to {
-    clip-path: inset(-12px -12px -12px -12px);
-  }
-}
-@keyframes chart-slice-in {
-  from {
-    opacity: 0;
-    transform: scale(0.94);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .chart-anim [data-mark],
-  .chart-anim [data-reveal] {
-    animation: none !important;
   }
 }
 

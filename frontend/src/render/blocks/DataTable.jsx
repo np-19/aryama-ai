@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { getCoreRowModel, getSortedRowModel, useReactTable } from '@tanstack/react-table';
 import { ArrowUpDown } from 'lucide-react';
 import { cn } from '../../lib/cn';
 import { cellText, compareCells, isNumericColumn } from './format';
@@ -30,9 +31,8 @@ export const DataTable = ({
   onSortChange,
   onOverflowChange
 }) => {
-  const [internalSort, setInternalSort] = useState(null); // {c, dir: 1 | -1}
-  const sort = onSortChange ? controlledSort ?? null : internalSort;
-  const setSort = onSortChange || setInternalSort;
+  const [internalSort, setInternalSort] = useState([]);
+  const sorting = controlledSort ?? internalSort;
   const scrollRef = useRef(null);
   const [fade, setFade] = useState({ left: false, right: false });
 
@@ -64,18 +64,27 @@ export const DataTable = ({
     [rows, width]
   );
 
-  const order = useMemo(() => {
-    const idx = rows.map((_, i) => i);
-    if (!sort) return idx;
-    return idx.sort((a, b) => {
-      const r = compareCells(rows[a][sort.c], rows[b][sort.c]);
-      if (r === Infinity || r === -Infinity) return r > 0 ? 1 : -1; // empty cells last
-      return sort.dir * r || a - b;
-    });
-  }, [rows, sort]);
-
-  const toggleSort = (c) =>
-    setSort((s) => (!s || s.c !== c ? { c, dir: 1 } : s.dir === 1 ? { c, dir: -1 } : null));
+  const descending = sorting[0]?.desc || false;
+  const tableColumns = useMemo(() => Array.from({ length: width }, (_, index) => ({
+    id: String(index),
+    accessorFn: (row) => row[index],
+    sortUndefined: false,
+    sortingFn: (a, b, id) => {
+      const comparison = compareCells(a.getValue(id), b.getValue(id));
+      // TanStack reverses the comparison for descending order. Blanks always go last.
+      return Number.isFinite(comparison) ? comparison : Math.sign(comparison) * (descending ? -1 : 1);
+    }
+  })), [width, descending]);
+  const table = useReactTable({
+    data: rows,
+    columns: tableColumns,
+    state: { sorting },
+    onSortingChange: onSortChange || setInternalSort,
+    getCoreRowModel: getCoreRowModel(),
+    getSortedRowModel: getSortedRowModel(),
+    enableMultiSort: false,
+    sortDescFirst: false
+  });
 
   const stickyFirst = fade.left;
 
@@ -91,12 +100,13 @@ export const DataTable = ({
           <thead>
             <tr>
               {cols.map((label, c) => {
-                const active = sort && sort.c === c;
+                const column = table.getColumn(String(c));
+                const direction = column.getIsSorted();
                 return (
                   <th
                     key={c}
                     scope="col"
-                    aria-sort={active ? (sort.dir === 1 ? 'ascending' : 'descending') : 'none'}
+                    aria-sort={direction === 'asc' ? 'ascending' : direction === 'desc' ? 'descending' : 'none'}
                     className={cn(
                       'border-b border-line-strong py-1.5 pr-2.5 font-mono text-caption font-normal whitespace-nowrap text-muted uppercase tracking-[0.08em] first:pl-1.5',
                       numeric[c] ? 'text-right' : 'text-left',
@@ -106,15 +116,15 @@ export const DataTable = ({
                   >
                     <button
                       type="button"
-                      onClick={() => toggleSort(c)}
+                      onClick={column.getToggleSortingHandler()}
                       className={cn(
                         'group/th inline-flex w-full items-center gap-1 uppercase tracking-[inherit] transition-colors hover:text-ink',
                         numeric[c] && 'justify-end'
                       )}
                     >
                       {String(label)}
-                      {active ? (
-                        sort.dir === 1 ? ' ↑' : ' ↓'
+                      {direction ? (
+                        direction === 'asc' ? ' ↑' : ' ↓'
                       ) : (
                         <ArrowUpDown
                           aria-hidden="true"
@@ -129,11 +139,10 @@ export const DataTable = ({
           </thead>
         ) : null}
         <tbody>
-          {order.map((r) => {
-            const row = rows[r];
+          {table.getRowModel().rows.map(({ id, original: row }) => {
             return (
               <tr
-                key={r}
+                key={id}
                 className="border-b border-line last:border-b-0"
               >
                 {cols.map((_, c) => {

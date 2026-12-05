@@ -1,5 +1,5 @@
 import ELK from 'elkjs/lib/elk.bundled.js';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { CHAT_ARCHITECTURE, SIGN_IN } from '../__fixtures__/nativeDiagrams';
 import { extractTurnArtifacts } from '../../lib/inspector';
@@ -63,6 +63,13 @@ describe('ELK layout', () => {
 });
 
 describe('native diagrams in chat', () => {
+  beforeEach(() => {
+    vi.stubGlobal('ResizeObserver', class {
+      observe() {}
+      disconnect() {}
+    });
+  });
+
   it('shows a drawing placeholder and leaves interrupted source inactive', async () => {
     const { rerender } = render(<MessageContent content={SIGN_IN} isStreaming />);
     expect(await screen.findByText('Drawing when the diagram is complete…')).toBeVisible();
@@ -71,7 +78,7 @@ describe('native diagrams in chat', () => {
     expect(screen.queryByTestId('native-diagram')).toBeNull();
   });
 
-  it('draws a closed block and switches its layout and selected node', async () => {
+  it('keeps layout controls in the expanded view and preserves node selection', async () => {
     vi.stubGlobal('Worker', class {
       async postMessage(model) {
         const wide = await layoutDiagram(engine, model, 'RIGHT');
@@ -82,12 +89,48 @@ describe('native diagrams in chat', () => {
     });
     render(<MessageContent content={SIGN_IN} />);
     const svg = await screen.findByTestId('native-diagram');
-    const before = svg.getAttribute('viewBox');
-    fireEvent.click(screen.getByRole('button', { name: 'Wide' }));
-    expect(svg.getAttribute('viewBox')).not.toBe(before);
-    const dashboard = within(svg).getByRole('button', { name: 'Dashboard' });
+    expect(screen.queryByRole('button', { name: 'Wide' })).not.toBeInTheDocument();
+    const dialog = svg.closest('dialog');
+    dialog.showModal = vi.fn(() => { dialog.open = true; });
+    dialog.close = vi.fn(() => { dialog.open = false; });
+    fireEvent.click(screen.getByRole('button', { name: 'Expand' }));
+
+    const expanded = within(screen.getByRole('dialog', { name: 'diagram: Sign-in flow' }));
+    expect(await expanded.findByRole('button', { name: 'Zoom In' })).toBeVisible();
+    fireEvent.click(expanded.getByRole('button', { name: 'Stacked' }));
+    const before = expanded.getByTestId('native-diagram').getAttribute('viewBox');
+    fireEvent.click(expanded.getByRole('button', { name: 'Wide' }));
+    expect(expanded.getByTestId('native-diagram').getAttribute('viewBox')).not.toBe(before);
+    const dashboard = expanded.getByRole('button', { name: 'Dashboard' });
+    expect(dashboard).toHaveAttribute('aria-pressed', 'false');
     fireEvent.keyDown(dashboard, { key: 'Enter' });
     expect(dashboard).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(expanded.getByRole('button', { name: 'Close' }));
+    expect(screen.getByRole('button', { name: 'Dashboard' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('shows a readable summary when neither layout fits inline', async () => {
+    vi.stubGlobal('Worker', class {
+      async postMessage(model) {
+        const wide = await layoutDiagram(engine, model, 'RIGHT');
+        const stacked = await layoutDiagram(engine, model, 'DOWN');
+        this.onmessage({ data: { wide: { ...wide, width: 1500 }, stacked: { ...stacked, height: 820 } } });
+      }
+      terminate() {}
+    });
+    render(<MessageContent content={CHAT_ARCHITECTURE} />);
+    const overview = await screen.findByTestId('diagram-overview');
+    expect(overview).toHaveTextContent('Aryama backend');
+    expect(overview).toHaveTextContent('Chat API');
+    expect(overview).toHaveTextContent('Expand to view the 4 connections.');
+
+    const svg = screen.getByTestId('native-diagram');
+    expect(svg).not.toBeVisible();
+    const dialog = svg.closest('dialog');
+    dialog.showModal = vi.fn(() => { dialog.open = true; });
+    fireEvent.click(screen.getByRole('button', { name: 'Expand' }));
+    expect(overview).not.toBeInTheDocument();
+    expect(await within(dialog).findByTestId('native-diagram')).toBeVisible();
   });
 
   it('keeps the connections readable if the worker cannot start', async () => {

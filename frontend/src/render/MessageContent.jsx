@@ -20,11 +20,12 @@ const EMPTY_LIST = [];
 const MdSegment = memo(function MdSegment({
   text,
   tools,
+  streaming = false,
   streamingTail = false,
   artifactImages = EMPTY_LIST
 }) {
   return (
-    <Markdown tools={tools} streamingTail={streamingTail} artifactImages={artifactImages}>
+    <Markdown tools={tools} streaming={streaming} streamingTail={streamingTail} artifactImages={artifactImages}>
       {text}
     </Markdown>
   );
@@ -154,6 +155,7 @@ export const MessageContent = ({
           text={sharedText.get(index) ?? seg.text}
           tools={tools}
           artifactImages={artifactImages}
+          streaming={isStreaming && index === lastIndex}
           streamingTail={caretOnMd && index === lastIndex}
         />
       );

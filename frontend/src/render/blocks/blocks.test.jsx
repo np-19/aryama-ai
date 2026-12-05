@@ -1,10 +1,9 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MessageContent } from '../MessageContent';
 import { BLOCK_RENDERERS } from '.';
-import { ChartBlock, ChartView } from './ChartBlock';
-import { yScale } from './chartScale';
+import { ChartBlock } from './ChartBlock';
 import { fmt } from './format';
 import { CompareBlock } from './CompareBlock';
 import { StatsBlock } from './StatsBlock';
@@ -13,10 +12,17 @@ import { CHART, COMPARE, STATS, TIMELINE } from '../__fixtures__/samples';
 
 const F = '```';
 const block = (container) => container.querySelector('section.ledger-block');
+const countPath = (path, command) => (path.getAttribute('d').match(new RegExp(command, 'g')) || []).length;
 const renderBlock = (text) => {
   const utils = render(<MessageContent content={text} />);
   return { ...utils, sec: block(utils.container) };
 };
+
+beforeAll(async () => {
+  const { sec, unmount } = renderBlock(CHART);
+  await within(sec).findByRole('img', { name: 'p95 latency by concurrent users' }, { timeout: 4000 });
+  unmount();
+});
 
 const BAR = `${F}chart bar
 title: Throughput by index type
@@ -61,13 +67,13 @@ describe('ChartBlock', () => {
     const { sec } = renderBlock(CHART);
     expect(sec).toHaveAttribute('data-kind', 'chart');
     expect(within(sec).getByTestId('block-status')).toHaveTextContent('6 points · 2 series');
-    const lines = sec.querySelectorAll('polyline');
+    const lines = sec.querySelectorAll('.recharts-line-curve');
     expect(lines).toHaveLength(2);
-    expect(lines[0].getAttribute('points').split(' ')).toHaveLength(6);
+    expect(countPath(lines[0], 'L')).toBe(5);
     expect(sec.querySelectorAll('[data-mark="point"]')).toHaveLength(12);
     // Second series is dashed so it doesn't depend on colour.
-    expect(lines[0].style.strokeDasharray).toBe('none');
-    expect(lines[1].style.strokeDasharray).toBe('6 4');
+    expect(lines[0]).toHaveAttribute('stroke-dasharray', 'none');
+    expect(lines[1]).toHaveAttribute('stroke-dasharray', '6 4');
     // The unit is an axis caption above the y ticks, not a legend entry.
     expect(sec.querySelector('[data-unit]')).toHaveTextContent('ms');
     expect(sec).not.toHaveTextContent('unit:');
@@ -81,22 +87,16 @@ describe('ChartBlock', () => {
     expect(sec).toHaveTextContent('vector');
   });
 
-  it('draws a filled area flush with gridlines under each line', () => {
+  it('draws a filled area beneath the trace and keeps each value visible', () => {
     const { sec } = renderBlock(AREA);
-    const poly = sec.querySelector('polygon');
-    expect(poly).not.toBeNull();
-    expect(sec.querySelectorAll('polyline')).toHaveLength(1);
-    const grid = sec.querySelector('svg > g > line');
-    const pts = poly.getAttribute('points').trim().split(' ');
-    const firstX = Number(pts[0].split(',')[0]);
-    const lastX = Number(pts.at(-1).split(',')[0]);
-    expect(firstX).toBeCloseTo(Number(grid.getAttribute('x1')), 1);
-    expect(lastX).toBeCloseTo(Number(grid.getAttribute('x2')), 1);
+    expect(sec.querySelector('.recharts-area-area')).toHaveAttribute('fill-opacity', '0.14');
+    expect(sec.querySelector('.recharts-area-curve')).not.toBeNull();
+    expect(sec.querySelectorAll('[data-mark="point"]')).toHaveLength(3);
   });
 
   it('draws a solid pie with a total row in the legend and no ring total', () => {
     const { sec } = renderBlock(PIE);
-    expect(sec.querySelectorAll('[data-mark="slice"]')).toHaveLength(3);
+    expect(sec.querySelectorAll('.recharts-pie-sector')).toHaveLength(3);
     expect(within(sec).queryByTestId('donut-total')).toBeNull();
     expect(within(sec).getByTestId('pie-total')).toHaveTextContent('1,042');
     expect(sec).toHaveTextContent('610 · 59%');
@@ -104,7 +104,7 @@ describe('ChartBlock', () => {
 
   it('draws a donut with one slice per row, center total, no duplicate unit footer, and visible <1% slices', () => {
     const { sec } = renderBlock(PIE.replace('chart pie', 'chart donut'));
-    expect(sec.querySelectorAll('[data-mark="slice"]')).toHaveLength(3);
+    expect(sec.querySelectorAll('.recharts-pie-sector')).toHaveLength(3);
     expect(within(sec).getByTestId('block-status')).toHaveTextContent('3 slices');
     expect(within(sec).getByTestId('donut-total')).toHaveTextContent('1,042');
     expect(sec).toHaveTextContent('embeddings');
@@ -113,7 +113,7 @@ describe('ChartBlock', () => {
 
     const mix = renderBlock(`${F}chart donut\ntitle: Mix\nunit: requests\nstatus, count\n2xx, 38500\n4xx, 2400\n5xx, 300\n${F}`);
     expect(mix.sec).not.toHaveTextContent('unit: requests');
-    expect(mix.sec.querySelectorAll('[data-mark="slice"]')).toHaveLength(3);
+    expect(mix.sec.querySelectorAll('.recharts-pie-sector')).toHaveLength(3);
     expect(mix.sec).toHaveTextContent('300 · <1%');
   });
 
@@ -129,28 +129,23 @@ describe('ChartBlock', () => {
     expect(within(sec).queryByTestId('chart-readout')).toBeNull();
   });
 
-  it('draws horizontal bars for single-series rankings and scrubs values on click', () => {
+  it('draws horizontal bars for single-series rankings and shows their values', () => {
     const ranking = `${F}chart bar\ntitle: Revenue\nunit: B\ncompany, rev\nAcme, 4.2\nUmbrella, 5.6\nInitech, 1.8\n${F}`;
     const { sec } = renderBlock(ranking);
     expect(sec.querySelectorAll('[data-mark="bar"]')).toHaveLength(3);
     expect(sec).toHaveTextContent('5.6 B');
 
-    const line = renderBlock(CHART);
-    const svg = line.sec.querySelector('svg[role="img"]');
-    vi.spyOn(svg, 'getBoundingClientRect').mockReturnValue({ left: 0, width: 640 });
-    fireEvent.click(svg, { clientX: 630 });
-    expect(within(line.sec).getByTestId('chart-readout')).toHaveTextContent('800');
-    expect(within(line.sec).getByTestId('chart-readout')).toHaveTextContent('512 ms');
+    expect(sec.querySelectorAll('.recharts-yAxis-tick-labels .recharts-cartesian-axis-tick-value')).toHaveLength(3);
   });
 
   it('preserves small decimals in fmt() and allows bounded line scales', () => {
     expect(fmt(0.004)).toBe('0.004');
     expect(fmt(0.0025)).toBe('0.0025');
     expect(fmt(0)).toBe('0');
-    const bounded = yScale([71, 73, 76], { zero: false });
-    expect(bounded.lo).toBeGreaterThan(0);
-    expect(bounded.lo).toBeLessThanOrEqual(71);
-    expect(bounded.hi).toBeGreaterThanOrEqual(76);
+    const { sec } = renderBlock(`${F}chart line\nMonth,Revenue\nJan,71\nFeb,73\nMar,76\n${F}`);
+    const ticks = [...sec.querySelectorAll('.recharts-yAxis-tick-labels .recharts-cartesian-axis-tick-value')];
+    expect(ticks.length).toBeGreaterThan(1);
+    expect(ticks.every((tick) => Number(tick.textContent) > 0)).toBe(true);
   });
 
   it('toggles between chart and table', async () => {
@@ -161,14 +156,16 @@ describe('ChartBlock', () => {
     const table = within(sec).getByRole('table');
     expect(within(table).getAllByRole('row')).toHaveLength(7);
     await user.click(within(sec).getByRole('button', { name: 'Chart' }));
-    expect(sec.querySelectorAll('polyline')).toHaveLength(2);
+    expect(sec.querySelectorAll('.recharts-line-curve')).toHaveLength(2);
   });
 
   it.each(['line', 'area'])('leaves gaps for missing values in a %s chart and lists them in the table', (type) => {
     const { sec } = renderBlock(`${F}chart ${type}\nMonth,Revenue\nJan,100\nFeb,200\nMar,not available\nApr,400\nMay,500\n${F}`);
     expect(within(sec).getByText(/1 missing value/)).toBeVisible();
-    expect([...sec.querySelectorAll('polyline')].map((line) => line.getAttribute('points').split(' ').length)).toEqual([2, 2]);
-    expect(sec.querySelectorAll('polygon')).toHaveLength(type === 'area' ? 2 : 0);
+    const path = sec.querySelector(`.recharts-${type}-curve`);
+    expect(countPath(path, 'M')).toBe(2);
+    expect(sec.querySelectorAll('[data-mark="point"]')).toHaveLength(4);
+    if (type === 'area') expect(countPath(sec.querySelector('.recharts-area-area'), 'M')).toBe(2);
     fireEvent.click(within(sec).getByRole('button', { name: 'Table' }));
     expect(within(sec).getByRole('row', { name: 'Mar Missing' })).toBeVisible();
   });
@@ -176,7 +173,8 @@ describe('ChartBlock', () => {
   it('shows missing values without drawing them as zero or hiding an all-missing table', () => {
     const { sec, unmount } = renderBlock(`${F}chart bar\nMonth,Revenue\nJan,0\nFeb,n/a\n${F}`);
     expect(sec.querySelectorAll('[data-mark="bar"]')).toHaveLength(1);
-    expect(sec.querySelector('svg[role="img"]')).toHaveTextContent('Missing');
+    fireEvent.keyDown(sec.querySelector('svg[role="img"]'), { key: 'End' });
+    expect(within(sec).getByTestId('chart-readout')).toHaveTextContent('Feb · Revenue Missing');
     unmount();
     const allMissing = renderBlock(`${F}chart line\nMonth,Revenue\nFeb,n/a\n${F}`).sec;
     expect(within(allMissing).getByText('No values to plot.')).toBeVisible();
@@ -184,11 +182,7 @@ describe('ChartBlock', () => {
   });
 
   it('thins out x labels when the column is narrow', () => {
-    const many = `${F}chart bar\nmonth, sales\n${Array.from({ length: 12 }, (_, i) => `M${i + 1}, ${i + 3}`).join('\n')}\n${F}`;
-    const wide = renderBlock(many);
-    expect(wide.sec.querySelectorAll('[data-xlabel]').length).toBe(12);
-    wide.unmount();
-
+    const many = `${F}chart bar\nmonth, sales\n${Array.from({ length: 12 }, (_, i) => `M${i + 10}, ${i + 3}`).join('\n')}\n${F}`;
     vi.stubGlobal(
       'ResizeObserver',
       class {
@@ -196,26 +190,29 @@ describe('ChartBlock', () => {
         disconnect() {}
       }
     );
-    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({ width: 360 });
+    let chartWidth = 640;
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function () {
+      return { width: this.id === 'recharts_measurement_span' ? this.textContent.length * 9 : chartWidth };
+    });
+    const wide = renderBlock(many);
+    const ticks = '.recharts-xAxis-tick-labels .recharts-cartesian-axis-tick-value';
+    expect(wide.sec.querySelectorAll(ticks).length).toBe(12);
+    wide.unmount();
+
+    chartWidth = 360;
     const narrow = renderBlock(many);
-    const shown = narrow.sec.querySelectorAll('[data-xlabel]').length;
+    const shown = narrow.sec.querySelectorAll(ticks).length;
     expect(shown).toBeGreaterThan(1);
     expect(shown).toBeLessThan(12);
     expect(narrow.sec.querySelector('svg[role="img"]')).toHaveAttribute('width', '360');
   });
 
-  it('handles negative values and empty charts', () => {
-    expect(yScale([-30, 50]).ticks).toContain(0);
-    expect(yScale([-30, 50]).lo).toBeLessThanOrEqual(-30);
-    expect(yScale([3, 512]).hi).toBe(600);
-    expect(yScale([41]).ticks).toEqual([0, 10, 20, 30, 40, 50]);
-    expect(yScale([2100]).ticks).toEqual([0, 500, 1000, 1500, 2000, 2500]);
-    expect(yScale([-7, -2]).ticks).toEqual([-8, -6, -4, -2, 0]);
-    expect(yScale([]).ticks).toEqual([0, 0.2, 0.4, 0.6, 0.8, 1]);
-    const { container } = render(
-      <ChartView model={{ type: 'bar', columns: ['x', 'v'], rows: [['a', -5], ['b', 7]] }} />
-    );
-    expect(container.querySelectorAll('[data-mark="bar"]')).toHaveLength(2);
+  it('plots signed values and keeps zero visible on the axis', () => {
+    const { sec } = renderBlock(`${F}chart bar\nx,v\na,-5\nb,7\n${F}`);
+    expect(sec.querySelectorAll('[data-mark="bar"]')).toHaveLength(2);
+    const ticks = [...sec.querySelectorAll('.recharts-yAxis-tick-labels .recharts-cartesian-axis-tick-value')];
+    expect(ticks.map((tick) => Number(tick.textContent))).toContain(0);
+    expect(ticks.some((tick) => Number(tick.textContent) < 0)).toBe(true);
   });
 
   it('shows a placeholder while streaming with no rows', () => {
@@ -339,16 +336,31 @@ describe('chart polish', () => {
   it('groups the smallest pie slices into Other past six', () => {
     const rows = ['a, 50', 'b, 40', 'c, 30', 'd, 20', 'e, 10', 'f, 3', 'g, 2', 'h, 1'].join('\n');
     const { sec } = renderBlock(`${F}chart pie\ntitle: Many\nk, v\n${rows}\n${F}`);
-    expect(sec.querySelectorAll('[data-mark="slice"]')).toHaveLength(6);
+    expect(sec.querySelectorAll('.recharts-pie-sector')).toHaveLength(6);
     expect(sec).toHaveTextContent('Other (3)');
     expect(within(sec).getByTestId('block-status')).toHaveTextContent('6 slices');
   });
 
   it('keeps tiny bars visible and labels few bars with their values', () => {
     const { sec } = renderBlock(`${F}chart bar\ntitle: T\nk, a, b\nx, 2000, 1\ny, 1800, 1500\n${F}`);
-    const heights = [...sec.querySelectorAll('[data-mark="bar"]')].map((r) => Number(r.getAttribute('height')));
-    expect(Math.min(...heights)).toBeGreaterThanOrEqual(2);
+    const marks = [...sec.querySelectorAll('[data-mark="bar"] path')];
+    expect(marks).toHaveLength(4);
+    const heights = marks.map((mark) => Number(mark.getAttribute('d').match(/v\s+(-?[\d.]+)/)[1]));
+    expect(Math.min(...heights.map(Math.abs))).toBeGreaterThanOrEqual(2);
     expect(sec.querySelectorAll('[data-value]')).toHaveLength(4);
+  });
+
+  it('keeps missing rows last and stable in both table directions', () => {
+    const { sec } = renderBlock(`${F}chart line\nPeriod,Total\nFirst,\nSmall,-2\nSecond,\nEqual,-2\nLarge,5\n${F}`);
+    fireEvent.click(within(sec).getByRole('button', { name: 'Table' }));
+    const sort = within(sec).getByRole('button', { name: 'Total' });
+    const labels = () => [...sec.querySelectorAll('tbody tr')].map((row) => row.cells[0].textContent);
+    fireEvent.click(sort);
+    expect(labels()).toEqual(['Small', 'Equal', 'Large', 'First', 'Second']);
+    fireEvent.click(sort);
+    expect(labels()).toEqual(['Large', 'Small', 'Equal', 'First', 'Second']);
+    fireEvent.click(sort);
+    expect(labels()).toEqual(['First', 'Small', 'Second', 'Equal', 'Large']);
   });
 });
 
