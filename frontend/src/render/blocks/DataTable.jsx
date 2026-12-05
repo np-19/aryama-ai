@@ -28,8 +28,7 @@ export const DataTable = ({
   rows = [],
   missingLabel,
   sort: controlledSort,
-  onSortChange,
-  onOverflowChange
+  onSortChange
 }) => {
   const [internalSort, setInternalSort] = useState([]);
   const sorting = controlledSort ?? internalSort;
@@ -42,9 +41,8 @@ export const DataTable = ({
     const overflow = el.scrollWidth > el.clientWidth + 2;
     const left = overflow && el.scrollLeft > 2;
     const right = overflow && el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
-    onOverflowChange?.(overflow);
     setFade((prev) => (prev.left === left && prev.right === right ? prev : { left, right }));
-  }, [onOverflowChange]);
+  }, []);
 
   useLayoutEffect(() => {
     updateFade();

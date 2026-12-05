@@ -1126,7 +1126,6 @@ export const UiBlock = ({ model, source, streaming, interaction }) => {
       source={source}
       origin="model"
       streaming={streaming}
-      expandable
       empty={nodes.length === 0}
     >
       <Ctx.Provider value={ctx}>

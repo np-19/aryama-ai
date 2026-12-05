@@ -1,9 +1,6 @@
-import { useContext, useRef, useState } from 'react';
-import { Download } from 'lucide-react';
+import { useRef, useState } from 'react';
 import { BlockFrame } from '../BlockFrame';
-import { BlockExpandedContext } from '../blockContext';
-import { downloadText } from '../exportImage';
-import { diffToPatch, splitRows } from '../formats/diff';
+import { splitRows } from '../formats/diff';
 import { cn } from '../../lib/cn';
 import { useWidth } from './useWidth';
 
@@ -143,7 +140,6 @@ const Counts = ({ added, removed }) => (
 );
 
 function DiffBody({ model, split }) {
-  const expanded = useContext(BlockExpandedContext);
   const files = model.files || [];
   const showHeads = files.length > 1 || files.some((f) => f.path);
   return (
@@ -160,7 +156,7 @@ function DiffBody({ model, split }) {
               <Counts added={file.added} removed={file.removed} />
             </div>
           ) : null}
-          <div className={cn('overflow-auto text-ink-soft', expanded ? 'max-h-[70vh]' : 'max-h-[460px]')}>
+          <div className="overflow-auto text-ink-soft max-h-[460px]">
             {split ? <SplitTable file={file} /> : <UnifiedTable file={file} />}
           </div>
         </section>
@@ -181,17 +177,6 @@ export const DiffBlock = ({ model, source, streaming }) => {
     ? `+${model.added} −${model.removed}${files.length > 1 ? ` · ${files.length} files` : ''}`
     : undefined;
 
-  const actions = files.length
-    ? [
-        {
-          id: 'download',
-          label: 'Download patch',
-          icon: <Download />,
-          onClick: () => downloadText(diffToPatch(model), title, { ext: 'patch', type: 'text/x-diff' })
-        }
-      ]
-    : [];
-
   return (
     <>
       <div ref={ref} className="min-w-0" />
@@ -204,7 +189,6 @@ export const DiffBlock = ({ model, source, streaming }) => {
         streaming={streaming}
         empty={files.length === 0}
         emptyText="Waiting for changes…"
-        expandable
         segmented={
           files.length && canSplit
             ? {
@@ -218,7 +202,6 @@ export const DiffBlock = ({ model, source, streaming }) => {
               }
             : undefined
         }
-        actions={actions}
       >
         <DiffBody model={model} split={split} />
       </BlockFrame>

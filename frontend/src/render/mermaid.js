@@ -134,9 +134,3 @@ export function renderMermaid(code) {
   queue = job.catch(() => {});
   return job;
 }
-
-export function svgSize(svg) {
-  const m = String(svg).match(/viewBox="[\d.-]+[\s,]+[\d.-]+[\s,]+([\d.]+)[\s,]+([\d.]+)"/);
-  return m ? { width: Number(m[1]), height: Number(m[2]) } : { width: 800, height: 600 };
-}
-

@@ -42,6 +42,8 @@ describe('MermaidBlock', () => {
     await waitFor(() => expect(screen.getByTestId('diagram').innerHTML).toContain('flowchart LR'));
     expect(screen.getByRole('heading', { name: 'Flow' })).toBeInTheDocument();
     expect(status(container)).toBe('flowchart');
+    expect(screen.queryByRole('button', { name: 'Expand' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'More actions' })).toBeNull();
   });
 
   it('waits while streaming', () => {
@@ -76,6 +78,8 @@ describe('SvgBlock', () => {
     expect(container.querySelector('[data-kind="drawing"]')).toBeInTheDocument();
     expect(drawing.querySelector('rect')).toBeInTheDocument();
     expect(drawing.innerHTML).not.toContain('onclick');
+    expect(screen.queryByRole('button', { name: 'Expand' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'More actions' })).toBeNull();
   });
 
   it('falls back to the source without an svg element', async () => {

@@ -1,8 +1,5 @@
-import { lazy, Suspense, useRef, useState } from 'react';
-import { Download } from 'lucide-react';
-import { toast } from 'sonner';
+import { lazy, Suspense, useState } from 'react';
 import { BlockFrame } from '../BlockFrame';
-import { downloadCsv, downloadPng, downloadSvg } from '../exportImage';
 import { DataTable } from './DataTable';
 import { isPieType, pieSlices } from './chartScale';
 
@@ -16,18 +13,24 @@ export function ChartView(props) {
   );
 }
 
-function readSvgExport(svgEl) {
-  if (!svgEl) return null;
-  const vb = (svgEl.getAttribute('viewBox') || '').trim().split(/[\s,]+/).map(Number);
-  const width = vb.length === 4 && vb[2] > 0 ? vb[2] : Number(svgEl.getAttribute('width')) || 640;
-  const height = vb.length === 4 && vb[3] > 0 ? vb[3] : Number(svgEl.getAttribute('height')) || 216;
-  return { markup: svgEl.outerHTML, size: { width, height } };
+function ChartCanvas({ model, title }) {
+  const dense = !isPieType(model.type) && (model.rows?.length || 0) > 10;
+  const minWidth = dense ? Math.min(1800, 60 + model.rows.length * 30) : undefined;
+  return (
+    <div
+      className={dense ? 'max-h-[420px] overflow-auto focus-visible:outline-1 focus-visible:outline-accent' : undefined}
+      role={dense ? 'region' : undefined}
+      aria-label={dense ? title || 'Chart preview' : undefined}
+      tabIndex={dense ? 0 : undefined}
+    >
+      <div style={{ minWidth }}><ChartView model={model} /></div>
+    </div>
+  );
 }
 
 export const ChartBlock = ({ model, source, streaming }) => {
   const [view, setView] = useState('chart');
   const [tableSort, setTableSort] = useState([]);
-  const svgRef = useRef(null);
   const rows = model.rows || [];
   const columns = model.columns || [];
   const series = Math.max(0, columns.length - 1);
@@ -43,48 +46,9 @@ export const ChartBlock = ({ model, source, streaming }) => {
     ? `${sliceCount} ${sliceCount === 1 ? 'slice' : 'slices'}`
     : `${pointCount} ${pointCount === 1 ? 'point' : 'points'} · ${series} series`;
 
-  const actions = rows.length
-    ? [
-        {
-          id: 'csv',
-          label: 'Download CSV',
-          icon: <Download />,
-          onClick: () => downloadCsv(columns, rows, model.title)
-        },
-        ...(!isTable
-          ? [
-              {
-                id: 'svg',
-                label: 'Download SVG',
-                icon: <Download />,
-                onClick: () => {
-                  const exp = readSvgExport(svgRef.current);
-                  if (exp) downloadSvg(exp.markup, exp.size, model.title || 'chart');
-                }
-              },
-              {
-                id: 'png',
-                label: 'Download PNG',
-                icon: <Download />,
-                onClick: () => {
-                  const exp = readSvgExport(svgRef.current);
-                  if (exp) {
-                    downloadPng(exp.markup, exp.size, model.title || 'chart').catch(() =>
-                      toast.error('Could not export PNG.')
-                    );
-                  }
-                }
-              }
-            ]
-          : [])
-      ]
-    : [];
-
   return (
     <BlockFrame
       kind="chart"
-      expandable
-      preserveOnExpand
       title={model.title}
       status={rows.length ? status : undefined}
       source={source}
@@ -104,7 +68,6 @@ export const ChartBlock = ({ model, source, streaming }) => {
             }
           : undefined
       }
-      actions={actions}
     >
       {!streaming && missingCount > 0 ? (
         <p className="mb-2 text-xs text-warning">
@@ -132,7 +95,7 @@ export const ChartBlock = ({ model, source, streaming }) => {
           <DataTable columns={columns} rows={rows} missingLabel="Missing" sort={tableSort} onSortChange={setTableSort} />
         </>
       ) : (
-        <ChartView model={model} svgRef={svgRef} />
+        <ChartCanvas model={model} title={model.title} />
       )}
     </BlockFrame>
   );

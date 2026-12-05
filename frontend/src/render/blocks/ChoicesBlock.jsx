@@ -42,7 +42,6 @@ export const ChoicesBlock = ({ model, source, streaming, interaction }) => {
   const picked = answered ? pickedLabels(reply, options) : [];
   const customAnswer = answered && picked.length === 0 && reply.trim() ? reply.trim() : '';
   const enabled = !answered && mode === 'open' && !streaming;
-  // Lives here, not in the body, so the Expand copy shares the selection.
   const [selectedIndices, setSelectedIndices] = useState([]);
   const [otherOpen, setOtherOpen] = useState(false);
   const [otherText, setOtherText] = useState('');

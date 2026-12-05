@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Code2, Play, RotateCw } from 'lucide-react';
 import { BlockFrame, SourcePanel } from '../BlockFrame';
-import { useBlockExpanded } from '../blockContext';
 import { buildAppDocument, currentTheme, newToken } from '../appSandbox';
 import { useThemeKey } from '../theme';
 
@@ -17,7 +16,6 @@ const MAX_H = 640;
 
 function AppFrame({ code, title, interaction, onError }) {
   const ref = useRef(null);
-  const expanded = useBlockExpanded();
   const [token] = useState(newToken);
   // Theme at first run; later changes are sent as messages (no reload).
   const [initial] = useState(currentTheme);
@@ -77,10 +75,6 @@ function AppFrame({ code, title, interaction, onError }) {
     );
   }, [interaction?.enabled, interaction?.mode, token]);
 
-  const maxH = expanded
-    ? Math.max(MAX_H, Math.min(1100, Math.round((typeof window !== 'undefined' ? window.innerHeight : 900) * 0.78)))
-    : MAX_H;
-
   return (
     <iframe
       ref={ref}
@@ -91,7 +85,7 @@ function AppFrame({ code, title, interaction, onError }) {
       srcDoc={doc}
       onLoad={syncReady}
       className="block w-full border-0 bg-(--surface)"
-      style={{ height: Math.max(MIN_H, Math.min(height, maxH)) }}
+      style={{ height: Math.max(MIN_H, Math.min(height, MAX_H)) }}
     />
   );
 }
@@ -123,8 +117,6 @@ export const AppBlock = ({ model, source, streaming, interaction }) => {
       streaming={streaming}
       empty={streaming}
       emptyText="Runs when the code is complete…"
-      expandable={!streaming && !showCode}
-      preserveOnExpand
       actions={[
         {
           id: 'reload',

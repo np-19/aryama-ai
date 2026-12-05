@@ -61,30 +61,25 @@ describe('MessageContent', () => {
     }
   });
 
-  it('shows inline view switch, overflow menu, and expand controls without hover gating', async () => {
+  it('keeps only the Chart / Table switch beside the caption', async () => {
     const user = userEvent.setup();
     const { container } = render(<MessageContent content={CHART} />);
     const sec = blocks(container)[0];
-
     const actions = within(sec).getByTestId('block-actions');
-    expect(actions.className).not.toContain('opacity-0');
-    expect(within(sec).queryByRole('button', { name: 'Show actions' })).toBeNull();
-    expect(
-      within(actions)
-        .getAllByRole('button')
-        .map((b) => b.getAttribute('aria-label') || b.textContent.trim())
-    ).toEqual(['Chart', 'Table', 'More actions', 'Expand']);
+    expect(sec).toHaveAttribute('data-surface', 'inline');
+    expect(sec.firstElementChild).toHaveClass('ledger-content');
+    expect(sec.lastElementChild).toHaveClass('ledger-caption');
+    expect(sec.lastElementChild).toContainElement(actions);
+    expect(within(actions).getAllByRole('button').map((b) => b.textContent.trim())).toEqual(['Chart', 'Table']);
+    await user.click(within(actions).getByRole('button', { name: 'Table' }));
+    expect(within(sec).getByRole('table')).toBeVisible();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
 
-    await user.click(within(actions).getByRole('button', { name: 'More actions' }));
-    const menu = within(actions).getByRole('menu', { name: 'More actions' });
-    expect(within(menu).getAllByRole('menuitem').map((m) => m.textContent.trim())).toEqual([
-      'Download CSV',
-      'Download SVG',
-      'Download PNG'
-    ]);
-
-    await user.keyboard('{Escape}');
-    expect(within(actions).queryByRole('menu')).toBeNull();
+  it('uses dividers for interactive replies and keeps diffs framed', () => {
+    const diff = `${F}diff\n-old\n+new\n${F}`;
+    const { container } = render(<MessageContent content={`${FORM}\n\n${CHOICES}\n\n${diff}`} />);
+    expect([...blocks(container)].map((block) => block.dataset.surface)).toEqual(['divided', 'divided', 'framed']);
   });
 
   it('marks a block that is still arriving as streaming, without actions', () => {
@@ -144,39 +139,6 @@ describe('MessageContent', () => {
     expect(screen.queryByRole('img')).toBeNull();
   });
 
-  it('EXPAND opens a dialog; no SOURCE or COPY', async () => {
-    const user = userEvent.setup();
-
-    const { container } = render(<MessageContent content={CHART} />);
-    const sec = blocks(container)[0];
-
-    expect(within(sec).queryByRole('button', { name: 'Source' })).toBeNull();
-    expect(within(sec).queryByRole('button', { name: 'Copy' })).toBeNull();
-    expect(within(sec).queryByTestId('block-source')).toBeNull();
-
-    sec.closest('dialog').showModal = function () { this.open = true; };
-    await user.click(within(sec).getByRole('button', { name: 'Expand' }));
-    const dialog = await screen.findByRole('dialog');
-    const expanded = within(dialog).getByTestId('block-actions');
-    expect(within(expanded).getByRole('button', { name: 'More actions' })).toBeInTheDocument();
-    expect(within(expanded).getByRole('button', { name: 'Close' })).toBeInTheDocument();
-    expect(within(dialog).queryByRole('button', { name: 'Expand' })).toBeNull();
-    expect(within(dialog).getByRole('heading', { name: 'p95 latency by concurrent users' })).toBeInTheDocument();
-  });
-
-  it('offers EXPAND only on charts and wide compare tables', () => {
-    const hasExpand = (content) => {
-      const { container, unmount } = render(<MessageContent content={content} />);
-      const found = Boolean(within(blocks(container)[0]).queryByRole('button', { name: 'Expand' }));
-      unmount();
-      return found;
-    };
-    expect(hasExpand(CHART)).toBe(true);
-    expect(hasExpand(COMPARE)).toBe(true);
-    expect(hasExpand(`${F}compare\ncriteria: A, B\nX | 1 | 2\nY | 3 | 4\n${F}`)).toBe(false);
-    for (const content of [STATS, TIMELINE, CHOICES, FORM]) expect(hasExpand(content)).toBe(false);
-  });
-
   it('falls back to source view when a finished block parses to zero items', () => {
     const malformed = `${F}choices\nquestion: Pick one\nOption A without bullet\nOption B without bullet\n${F}`;
     const { container } = render(<MessageContent content={malformed} />);
@@ -186,26 +148,11 @@ describe('MessageContent', () => {
     expect(within(sec).getByTestId('block-source')).toHaveTextContent('Option A without bullet');
   });
 
-  it('wraps single overflow actions in the More actions menu and omits it when empty', async () => {
-    const user = userEvent.setup();
-    const { container, unmount } = render(<MessageContent content={COMPARE} />);
-    const sec = blocks(container)[0];
-    expect(within(sec).getByRole('button', { name: 'Expand' })).toBeInTheDocument();
-    const more = within(sec).getByRole('button', { name: 'More actions' });
-    await user.click(more);
-    const menu = within(sec).getByRole('menu', { name: 'More actions' });
-    expect(within(menu).getAllByRole('menuitem').map((m) => m.textContent.trim())).toEqual([
-      'Download CSV'
-    ]);
-    unmount();
-
-    const statsView = render(<MessageContent content={STATS} />);
-    expect(within(blocks(statsView.container)[0]).queryByRole('button', { name: 'More actions' })).toBeNull();
-    statsView.unmount();
-
-    const uiView = render(<MessageContent content={`${F}ui\ntext hello\n${F}`} />);
-    const uiSec = blocks(uiView.container)[0];
-    expect(within(uiSec).getByRole('button', { name: 'Expand' })).toBeInTheDocument();
-    expect(within(uiSec).queryByRole('button', { name: 'More actions' })).toBeNull();
+  it('renders comparisons and UI widgets without download or expand controls', () => {
+    const widget = `${F}ui\ntext hello\n${F}`;
+    const { container } = render(<MessageContent content={`${COMPARE}\n\n${widget}`} />);
+    for (const block of blocks(container)) {
+      expect(within(block).queryByTestId('block-actions')).toBeNull();
+    }
   });
 });

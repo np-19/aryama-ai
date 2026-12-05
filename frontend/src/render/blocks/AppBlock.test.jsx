@@ -72,23 +72,13 @@ describe('AppBlock', () => {
     expect(screen.getByTestId('app-frame')).toBeInTheDocument();
   });
 
-  it('uses the same iframe and sandbox token when expanding and closing', () => {
-    const { container } = render(<MessageContent content={APP} />);
-    const dialog = container.querySelector('dialog');
-    // jsdom does not implement the browser's modal dialog methods.
-    dialog.showModal = vi.fn(() => { dialog.open = true; });
-    dialog.close = vi.fn(() => { dialog.open = false; });
-    const frame = screen.getByTestId('app-frame');
-    const token = tokenOf(frame);
-
-    fireEvent.click(screen.getByRole('button', { name: 'Expand' }));
-    expect(screen.getByRole('dialog', { name: 'app: Tip calculator' })).toContainElement(frame);
-    expect(dialog.showModal).toHaveBeenCalledOnce();
-    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
-    expect(dialog.close).toHaveBeenCalledOnce();
+  it('runs in an inline sandbox and keeps the Reload and Code controls', () => {
+    render(<MessageContent content={APP} />);
+    expect(screen.getByTestId('app-frame')).toBeVisible();
     expect(screen.queryByRole('dialog')).toBeNull();
-    expect(screen.getByTestId('app-frame')).toBe(frame);
-    expect(tokenOf(frame)).toBe(token);
+    expect(screen.queryByRole('button', { name: 'Expand' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent.trim())).toEqual(['Reload', 'Code']);
   });
 
   it('sends aryama.reply as the next turn, only with the right token and source', () => {

@@ -1,15 +1,12 @@
-import { lazy, Suspense, useContext, useRef, useState } from 'react';
-import { ChevronDown, Download } from 'lucide-react';
+import { lazy, Suspense, useRef, useState } from 'react';
+import { ChevronDown } from 'lucide-react';
 import { BlockFrame } from '../BlockFrame';
-import { BlockExpandedContext } from '../blockContext';
-import { downloadBlob, downloadText } from '../exportImage';
 import { fileTree } from '../formats/files';
-import { zipBytes } from '../zip';
 import { cn } from '../../lib/cn';
 import { useWidth } from './useWidth';
 
 // ```files — a file tree beside the selected file's code (a row of file names
-// above it in narrow columns). FILE downloads the open file, ZIP all of them.
+// above it in narrow columns).
 
 const CodeView = lazy(() =>
   import('../../components/chat/CodeBlock').then((module) => ({ default: module.CodeView }))
@@ -69,11 +66,10 @@ function TreeRows({ nodes, depth, active, collapsed, onToggle, onOpen }) {
 }
 
 function FilesBody({ files, active, onOpen, wide }) {
-  const expanded = useContext(BlockExpandedContext);
   const [collapsed, setCollapsed] = useState({});
   const file = files[Math.min(active, files.length - 1)];
   const code = (
-    <div className={cn('min-w-0 overflow-auto bg-code-bg', expanded ? 'max-h-[70vh]' : 'max-h-[440px]')}>
+    <div className="min-w-0 overflow-auto bg-code-bg max-h-[440px]">
       <Suspense
         fallback={
           <pre className="m-0 px-3.5 py-3 font-mono text-small leading-[1.7] whitespace-pre text-code-ink">
@@ -141,36 +137,10 @@ export const FilesBlock = ({ model, source, streaming }) => {
   const width = useWidth(ref);
   const [active, setActive] = useState(0);
   const files = model.files || [];
-  const current = files[Math.min(active, Math.max(0, files.length - 1))];
   const lines = files.reduce((n, f) => n + (f.text ? f.text.split('\n').length : 0), 0);
   const status = files.length
     ? `${files.length} ${files.length === 1 ? 'file' : 'files'} · ${lines} lines`
     : undefined;
-
-  const actions = files.length
-    ? [
-        {
-          id: 'file',
-          label: files.length === 1 ? 'Download file' : 'Download current file',
-          icon: <Download />,
-          onClick: () => current && downloadText(current.text, current.path)
-        },
-        ...(files.length > 1
-          ? [
-              {
-                id: 'zip',
-                label: 'Download all (.zip)',
-                icon: <Download />,
-                onClick: () =>
-                  downloadBlob(
-                    new Blob([zipBytes(files)], { type: 'application/zip' }),
-                    `${(model.title || 'files').replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '') || 'files'}.zip`
-                  )
-              }
-            ]
-          : [])
-      ]
-    : [];
 
   return (
     <>
@@ -184,8 +154,6 @@ export const FilesBlock = ({ model, source, streaming }) => {
         streaming={streaming}
         empty={files.length === 0}
         emptyText="Waiting for files…"
-        expandable
-        actions={actions}
       >
         <FilesBody files={files} active={Math.min(active, Math.max(0, files.length - 1))} onOpen={setActive} wide={width >= TREE_MIN} />
       </BlockFrame>

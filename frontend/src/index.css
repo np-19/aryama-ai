@@ -800,11 +800,46 @@ input[type='search']::-webkit-search-decoration {
   padding: 16px 20px;
 }
 
-.ledger-block:not(.ledger-block--expanded):has(> .ledger-content > .block-body > [data-fold="hidden"]:only-child) > .ledger-head {
+/* Inline blocks share the transcript background and its text alignment. */
+.ledger-block:not([data-surface="framed"]) {
+  --surface: var(--canvas);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.ledger-block[data-surface="divided"] {
+  border-top: 1px solid var(--line);
+  padding-top: 0.65rem;
+}
+
+.ledger-block:not([data-surface="framed"]) > :is(.ledger-head, .ledger-content) {
+  padding-inline: 0;
   border-bottom: 0;
 }
 
-.ledger-block:not(.ledger-block--expanded):has(> .ledger-content > .block-body > [data-fold="hidden"]:only-child) > .ledger-content {
+.ledger-block:not([data-surface="framed"]) > .ledger-content {
+  padding-block: 0;
+}
+
+.ledger-block:not([data-surface="framed"]) > .ledger-head {
+  padding-block: 0 0.45rem;
+}
+
+.ledger-block:not([data-surface="framed"]) > .ledger-caption {
+  padding-block: 0.45rem 0;
+}
+
+.ledger-caption h3 {
+  font-size: 0.8125rem;
+}
+
+.ledger-block:has(> .ledger-content > .block-body > [data-fold="hidden"]:only-child) > .ledger-head {
+  border-bottom: 0;
+}
+
+.ledger-block:has(> .ledger-content > .block-body > [data-fold="hidden"]:only-child) > .ledger-content {
   padding-block: 0;
 }
 
@@ -931,29 +966,8 @@ input[type='search']::-webkit-search-decoration {
   outline-offset: 3px;
 }
 
-/* The expanded (EXPAND) view sits in a modal: no outer margin. */
-.ledger-block.ledger-block--expanded {
-  --surface: var(--panel);
-  margin-block: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-  padding: 0;
-}
-.ledger-block.ledger-block--expanded > .ledger-head {
-  padding: 0 0 12px;
-}
-.ledger-block.ledger-block--expanded > .ledger-content {
-  padding: 16px 0 0;
-}
-
-/* App-built blocks fold part of their body inline (collapsed steps, sources
-   past the first 5). The EXPAND view always shows everything. */
-.ledger-block:not(.ledger-block--expanded) [data-fold="hidden"] {
-  display: none;
-}
-.ledger-block--expanded [data-fold-control] {
+/* Keep folded tool details behind their inline toggle. */
+.ledger-block [data-fold="hidden"] {
   display: none;
 }
 

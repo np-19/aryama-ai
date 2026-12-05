@@ -1,7 +1,5 @@
 import { useRef, useState } from 'react';
-import { Download } from 'lucide-react';
 import { BlockFrame } from '../BlockFrame';
-import { downloadCsv } from '../exportImage';
 import { DataTable } from './DataTable';
 import { cellText } from './format';
 import { InlineText } from './InlineText';
@@ -11,8 +9,6 @@ import { useWidth } from './useWidth';
 // block lays out the facts and never marks a winner (the user decides).
 // Optional note below.
 
-// Only wide tables (name + 4 criteria or more) or horizontally overflowing ones gain from EXPAND.
-const WIDE_COLUMNS = 5;
 // Below this block width, three or more criteria read better stacked than scrolled.
 const STACK_BELOW = 460;
 
@@ -45,7 +41,6 @@ const CompareStack = ({ criteria, rows }) => (
 
 export const CompareBlock = ({ model, source, streaming }) => {
   const [sort, setSort] = useState(null);
-  const [overflowing, setOverflowing] = useState(false);
   const ref = useRef(null);
   const width = useWidth(ref);
   const rows = model.rows || [];
@@ -55,25 +50,12 @@ export const CompareBlock = ({ model, source, streaming }) => {
   return (
     <BlockFrame
       kind="compare"
-      expandable={columns.length >= WIDE_COLUMNS || overflowing}
       title={model.title}
       status={rows.length ? `${rows.length} options` : undefined}
       source={source}
       origin="model"
       streaming={streaming}
       empty={rows.length === 0}
-      actions={
-        rows.length
-          ? [
-              {
-                id: 'download',
-                label: 'Download CSV',
-                icon: <Download />,
-                onClick: () => downloadCsv(columns, rows, model.title)
-              }
-            ]
-          : []
-      }
     >
       <div ref={ref} className="min-w-0" />
       {rows.length && criteria.length >= 3 && width < STACK_BELOW ? (
@@ -84,7 +66,6 @@ export const CompareBlock = ({ model, source, streaming }) => {
           rows={rows}
           sort={sort}
           onSortChange={setSort}
-          onOverflowChange={setOverflowing}
         />
       ) : (
         <p className="py-2 font-mono text-block text-note">No rows.</p>

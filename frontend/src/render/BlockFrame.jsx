@@ -1,14 +1,12 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Check, ChevronDown, Copy, Maximize2, MoreHorizontal, X } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Check, ChevronDown, Copy, MoreHorizontal } from 'lucide-react';
 import { toast } from 'sonner';
-import { Modal } from '../components/ui/Modal';
 import { PlainButton } from '../components/ui/ListRow';
 import { useDismiss } from '../hooks/useDismiss';
 import { cn } from '../lib/cn';
-import { BlockExpandedContext } from './blockContext';
 
 // Chrome around every rich block: a unified soft card, the title + status,
-// always-visible header controls (view switch, ⋯ overflow menu, Expand), and
+// inline controls (view switch and overflow menu), and
 // the content. The raw text only shows when a block fails to render.
 //
 // Props:
@@ -18,28 +16,19 @@ import { BlockExpandedContext } from './blockContext';
 //   actions   [{id, label, icon, onClick, pressed, items}] overflow menu items
 //   source    the fence text, shown only as the fallback when rendering fails
 //   origin    'model' | 'app'
-//   expandable shows Expand (opt-in: only where a bigger view shows more)
 //   bare      no header actions at all; only `toggle` shows
 //   streaming hides actions, status reads "streaming" (or `liveStatus` when given)
 //   liveStatus status shown while streaming instead of "streaming" ('' shows none)
 //   toggle    {label, onClick, pressed} one action that is always visible, even on
-//             touch screens and while streaming (Steps/Hide); left out when expanded
+//             touch screens and while streaming (Steps/Hide)
 //   empty     with streaming, shows a one-line placeholder instead of children
 //   emptyText that placeholder (default "Waiting for rows…")
 //   error     render the source view with "Could not render this block"
-//   children  the block body (rendered again inside the Expand modal)
+//   children  the block body
 
-const FRAMED_KINDS = [
-  'ui',
-  'app',
-  'form',
-  'compare',
-  'chart',
-  'diagram',
-  'drawing',
-  'diff',
-  'files'
-];
+const FRAMED_KINDS = ['app', 'diff', 'files'];
+const CAPTION_KINDS = ['chart', 'diagram', 'drawing', 'timeline', 'compare', 'stats'];
+const DIVIDED_KINDS = ['ui', 'form', 'choices'];
 
 const ORIGIN_LABEL = {
   model: 'Written by the model',
@@ -62,7 +51,7 @@ const BlockIconButton = ({ label, title, pressed, onClick, className, children, 
   </PlainButton>
 );
 
-const BlockOverflowMenu = ({ items }) => {
+const BlockOverflowMenu = ({ items, above }) => {
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
   const menuRef = useRef(null);
@@ -118,7 +107,10 @@ const BlockOverflowMenu = ({ items }) => {
           role="menu"
           aria-label="More actions"
           onKeyDown={handleMenuKeyDown}
-          className="absolute right-0 top-full z-50 mt-1.5 min-w-[11rem] rounded-bench border border-(--block-border) bg-(--block-menu-bg) p-1 shadow-md"
+          className={cn(
+            'absolute right-0 z-50 min-w-[11rem] rounded-bench border border-(--block-border) bg-(--block-menu-bg) p-1 shadow-md',
+            above ? 'bottom-full mb-1.5' : 'top-full mt-1.5'
+          )}
         >
           {items.map((item) => (
             <PlainButton
@@ -218,7 +210,7 @@ export const SourcePanel = ({ source, origin = 'model', note }) => {
   );
 };
 
-const FrameBody = ({
+export const BlockFrame = ({
   kind,
   label,
   title,
@@ -228,7 +220,6 @@ const FrameBody = ({
   actions,
   source,
   origin,
-  expandable,
   bare,
   streaming,
   liveStatus,
@@ -237,10 +228,6 @@ const FrameBody = ({
   emptyText,
   error,
   errorNote,
-  expanded,
-  expandButtonRef,
-  onExpand,
-  onClose,
   surface,
   children
 }) => {
@@ -248,82 +235,81 @@ const FrameBody = ({
   const tone = error ? 'warn' : statusTone;
   const heading = title || label || null;
 
-  const activeSegmented = streaming || bare || error || (segmented?.expandedOnly && !expanded)
+  const activeSegmented = streaming || bare || error
     ? null
     : segmented;
   const overflowItems =
     streaming || bare || error
       ? []
       : (actions || []).flatMap((a) => (a.items?.length ? a.items : [a]));
-  const showExpand = Boolean(!streaming && !bare && !expanded && !error && expandable && onExpand);
-  const hasHeaderActions =
-    Boolean(activeSegmented) || overflowItems.length > 0 || showExpand || expanded;
-  const showToggle = Boolean(toggle && !expanded && !error);
+  const hasHeaderActions = Boolean(activeSegmented) || overflowItems.length > 0;
+  const showToggle = Boolean(toggle && !error);
   const showHeader = Boolean(heading || shownStatus || hasHeaderActions || showToggle);
+
+  const blockSurface = surface ?? (FRAMED_KINDS.includes(kind)
+    ? 'framed'
+    : DIVIDED_KINDS.includes(kind) ? 'divided' : 'inline');
+  const caption = !error && CAPTION_KINDS.includes(kind);
+
+  const blockHeading = showHeader ? (
+    <header className={cn(
+      'ledger-head flex items-center gap-x-3 gap-y-1 justify-between',
+      caption && 'ledger-caption flex-wrap'
+    )}>
+      <div className="flex min-w-0 flex-col gap-0.5">
+        {heading ? (
+          <h3 className="m-0 text-[15px] leading-snug font-semibold tracking-[-0.01em] break-words text-ink">
+            {heading}
+          </h3>
+        ) : null}
+        {shownStatus ? (
+          <span
+            data-testid="block-status"
+            className={cn(
+              'text-xs leading-snug font-normal',
+              tone === 'warn' ? 'text-warning' : 'text-muted'
+            )}
+          >
+            {shownStatus}
+          </span>
+        ) : null}
+      </div>
+      <div className="-mr-1 flex shrink-0 items-center gap-1">
+        {hasHeaderActions ? (
+          <div data-testid="block-actions" className="flex shrink-0 items-center gap-1">
+            {activeSegmented ? <BlockSegmentedSwitch {...activeSegmented} /> : null}
+            {overflowItems.length > 0 ? <BlockOverflowMenu items={overflowItems} above={caption} /> : null}
+
+          </div>
+        ) : null}
+        {showToggle ? (
+          <div className="shrink-0" data-testid="block-toggle">
+            <PlainButton
+              onClick={toggle.onClick}
+              aria-pressed={toggle.pressed === undefined ? undefined : Boolean(toggle.pressed)}
+              className="inline-flex items-center gap-1 rounded-bench px-2.5 py-1 text-xs font-medium text-muted transition-colors hover:bg-hover hover:text-ink"
+            >
+              {toggle.label}
+              <ChevronDown
+                className={cn('size-3.5 transition-transform', toggle.pressed && 'rotate-180')}
+                aria-hidden="true"
+              />
+            </PlainButton>
+          </div>
+        ) : null}
+      </div>
+    </header>
+  ) : null;
 
   return (
     <section
       data-kind={kind}
       data-origin={origin}
       data-streaming={streaming ? 'true' : undefined}
-      data-surface={surface ?? (FRAMED_KINDS.includes(kind) ? 'framed' : 'rail')}
-      className={cn('ledger-block group/blk', expanded && 'ledger-block--expanded')}
+      data-surface={blockSurface}
+      className="ledger-block group/blk"
     >
-      {showHeader ? (
-        <header className="ledger-head flex items-center justify-between gap-3">
-          <div className="flex min-w-0 flex-col gap-0.5">
-            {heading ? (
-              <h3 className="m-0 text-[15px] leading-snug font-semibold tracking-[-0.01em] break-words text-ink">
-                {heading}
-              </h3>
-            ) : null}
-            {shownStatus ? (
-              <span
-                data-testid="block-status"
-                className={cn(
-                  'text-xs leading-snug font-normal',
-                  tone === 'warn' ? 'text-warning' : 'text-muted'
-                )}
-              >
-                {shownStatus}
-              </span>
-            ) : null}
-          </div>
-          <div className="-mr-1 flex shrink-0 items-center gap-1">
-            {hasHeaderActions ? (
-              <div data-testid="block-actions" className="flex shrink-0 items-center gap-1">
-                {activeSegmented ? <BlockSegmentedSwitch {...activeSegmented} /> : null}
-                {overflowItems.length > 0 ? <BlockOverflowMenu items={overflowItems} /> : null}
-                {showExpand || (expanded && onClose) ? (
-                  <BlockIconButton
-                    ref={expandButtonRef}
-                    label={expanded ? 'Close' : 'Expand'}
-                    onClick={expanded ? onClose : onExpand}
-                    className={expanded ? 'ml-0.5' : undefined}
-                  >
-                    {expanded ? <X /> : <Maximize2 />}
-                  </BlockIconButton>
-                ) : null}
-              </div>
-            ) : null}
-            {showToggle ? (
-              <div className="shrink-0" data-testid="block-toggle">
-                <PlainButton
-                  onClick={toggle.onClick}
-                  aria-pressed={toggle.pressed === undefined ? undefined : Boolean(toggle.pressed)}
-                  className="inline-flex items-center gap-1 rounded-bench px-2.5 py-1 text-xs font-medium text-muted transition-colors hover:bg-hover hover:text-ink"
-                >
-                  {toggle.label}
-                  <ChevronDown
-                    className={cn('size-3.5 transition-transform', toggle.pressed && 'rotate-180')}
-                    aria-hidden="true"
-                  />
-                </PlainButton>
-              </div>
-            ) : null}
-          </div>
-        </header>
-      ) : null}
+      {!caption ? blockHeading : null}
 
       <div className="ledger-content min-w-0">
         {error ? null : streaming && empty ? (
@@ -332,9 +318,7 @@ const FrameBody = ({
             {emptyText || 'Waiting for rows…'}
           </p>
         ) : (
-          <BlockExpandedContext.Provider value={Boolean(expanded)}>
-            <div className={cn('min-w-0', !expanded && 'block-body')}>{children}</div>
-          </BlockExpandedContext.Provider>
+          <div className="min-w-0 block-body">{children}</div>
         )}
 
         {error ? (
@@ -345,93 +329,7 @@ const FrameBody = ({
           />
         ) : null}
       </div>
+      {caption ? blockHeading : null}
     </section>
-  );
-};
-
-// The browser promotes the same element to the top layer. Moving an iframe to
-// a different DOM parent, even with the same srcdoc, would restart its document.
-const PersistentBlockFrame = ({ ariaLabel, ...props }) => {
-  const [inlineHeight, setInlineHeight] = useState(null);
-  const open = inlineHeight !== null;
-  const dialogRef = useRef(null);
-  const toggleRef = useRef(null);
-  const restoreFocus = useRef(false);
-
-  useLayoutEffect(() => {
-    const dialog = dialogRef.current;
-    if (open && !dialog.open) {
-      dialog.showModal();
-      toggleRef.current?.focus({ preventScroll: true });
-      restoreFocus.current = true;
-    } else if (!open && restoreFocus.current) {
-      if (dialog.open) dialog.close();
-      (toggleRef.current || dialog.querySelector('button'))?.focus({ preventScroll: true });
-      restoreFocus.current = false;
-    }
-  }, [open]);
-
-  const close = () => setInlineHeight(null);
-  return (
-    <>
-      {open ? <div aria-hidden="true" className="my-(--flow-block)" style={{ height: inlineHeight }} /> : null}
-      <dialog
-        ref={dialogRef}
-        role={open ? undefined : 'presentation'}
-        aria-label={open ? ariaLabel : undefined}
-        style={open ? undefined : { display: 'contents' }}
-        onClose={(event) => { if (!event.currentTarget.open) close(); }}
-        onClick={(event) => {
-          if (!open || event.target !== event.currentTarget) return;
-          const { left, right, top, bottom } = event.currentTarget.getBoundingClientRect();
-          const { clientX, clientY } = event;
-          if (clientX < left || clientX > right || clientY < top || clientY > bottom) close();
-        }}
-        className={
-          open
-            ? 'fixed inset-0 m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-5xl overflow-auto border border-line-strong bg-panel px-6 pt-4 pb-6 text-ink backdrop:bg-scrim'
-            : undefined
-        }
-      >
-        <FrameBody
-          {...props}
-          expanded={open}
-          expandButtonRef={toggleRef}
-          onExpand={() => setInlineHeight(dialogRef.current.firstElementChild.getBoundingClientRect().height)}
-          onClose={close}
-        />
-      </dialog>
-    </>
-  );
-};
-
-// Stateless blocks keep their inline preview visible behind the expanded modal.
-const ExpandableBlockFrame = ({ ariaLabel, ...props }) => {
-  const [open, setOpen] = useState(false);
-  return (
-    <>
-      <FrameBody {...props} onExpand={() => setOpen(true)} />
-      {open ? (
-        <Modal
-          open={open}
-          onClose={() => setOpen(false)}
-          ariaLabel={ariaLabel}
-          className="max-w-5xl px-6 pt-4 pb-6"
-        >
-          <FrameBody {...props} expanded onClose={() => setOpen(false)} />
-        </Modal>
-      ) : null}
-    </>
-  );
-};
-
-export const BlockFrame = ({ preserveOnExpand = false, ...props }) => {
-  const { kind, label, title } = props;
-  const Frame = preserveOnExpand ? PersistentBlockFrame : ExpandableBlockFrame;
-  return (
-    <Frame
-      {...props}
-      ariaLabel={`${label || kind}${typeof title === 'string' && title ? `: ${title}` : ''}`}
-    />
   );
 };
