@@ -1,0 +1,319 @@
+import asyncio
+import json
+import base64
+from typing import AsyncGenerator, List, Optional, Dict, Any
+import httpx
+
+from app.providers.destinations import ProviderTransport
+from app.providers.error_logging import (
+    compatible_provider, log_provider_failure, provider_http_message, stream_error_reason,
+)
+from app.providers.base import BaseLLMProvider
+from app.providers.catalog import model_supports_tool_calls
+from app.providers.models import LLMMessage, LLMToolDeclaration, LLMChunk, LLMChunkType, Role
+
+# Thinking tokens Nemotron may spend in balanced mode before it must answer.
+NEMOTRON_BALANCED_BUDGET = 8192
+STREAM_PROGRESS_TIMEOUT_SECONDS = 60.0
+
+
+class OpenAICompatibleProvider(BaseLLMProvider):
+    """
+    Universal provider adapter for OpenAI-compatible chat completion APIs,
+    including NVIDIA NIM, Groq, Together, vLLM, and OpenAI.
+    """
+    def __init__(
+        self,
+        model_id: str,
+        model_name: str,
+        api_key: Optional[str] = None,
+        base_url: Optional[str] = None,
+        *,
+        enable_prompt_cache: bool = False,
+        custom_endpoint: bool = False,
+    ):
+        super().__init__(
+            model_id=model_id,
+            model_name=model_name,
+            api_key=api_key or "not-needed",
+            base_url=(base_url or "https://api.openai.com/v1").rstrip("/")
+        )
+        self.enable_prompt_cache = enable_prompt_cache
+        self.custom_endpoint = custom_endpoint
+
+    async def stream_chat(
+        self,
+        messages: List[LLMMessage],
+        system_instruction: str,
+        tools: Optional[List[LLMToolDeclaration]] = None,
+        temperature: float = 0.2
+    ) -> AsyncGenerator[LLMChunk, None]:
+        url = f"{self.base_url}/chat/completions"
+        provider = "custom" if self.custom_endpoint else compatible_provider(self.base_url)
+        diagnostic = {"model": self.model_name, "secret": self.api_key}
+        headers = {
+            "Authorization": f"Bearer {self.api_key}",
+            "Content-Type": "application/json",
+            "Accept": "text/event-stream"
+        }
+
+        openai_messages: List[Dict[str, Any]] = []
+        if system_instruction:
+            openai_messages.append({"role": "system", "content": system_instruction})
+
+        for msg in messages:
+            if msg.role == Role.USER:
+                att_list = list(msg.attachments or [])
+                if not att_list and msg.image_bytes and msg.image_mime:
+                    att_list = [{"bytes": msg.image_bytes, "mime_type": msg.image_mime}]
+                if att_list:
+                    content_parts = [{"type": "text", "text": msg.content}]
+                    for att in att_list:
+                        if att.get("bytes") and att.get("mime_type"):
+                            b64_data = base64.b64encode(att["bytes"]).decode("utf-8")
+                            content_parts.append({
+                                "type": "image_url",
+                                "image_url": {"url": f"data:{att['mime_type']};base64,{b64_data}"}
+                            })
+                    openai_messages.append({"role": "user", "content": content_parts})
+                else:
+                    openai_messages.append({"role": "user", "content": msg.content})
+            elif msg.role == Role.ASSISTANT:
+                assistant: Dict[str, Any] = {"role": "assistant", "content": msg.content}
+                if msg.tool_calls:
+                    assistant["tool_calls"] = [
+                        {
+                            "id": call["id"],
+                            "type": "function",
+                            "function": {
+                                "name": call["name"],
+                                "arguments": json.dumps(call["args"]),
+                            },
+                        }
+                        for call in msg.tool_calls
+                    ]
+                openai_messages.append(assistant)
+            elif msg.role == Role.TOOL:
+                openai_messages.append({
+                    "role": "tool",
+                    "tool_call_id": msg.tool_call_id or "call_0",
+                    "name": msg.name or "tool",
+                    "content": msg.content
+                })
+
+        payload: Dict[str, Any] = {
+            "model": self.model_name,
+            "messages": openai_messages,
+            "stream": True,
+            "stream_options": {"include_usage": True},
+            "temperature": temperature,
+            # No max_tokens: each provider applies its model's own output limit.
+        }
+
+        if self.enable_prompt_cache:
+            payload["cache"] = True
+
+        if self.supports_thinking:
+            # Nemotron on NVIDIA NIM. Balanced caps the thinking so a big request still
+            # gets an answer instead of thinking for minutes; deep leaves it uncapped.
+            if self.thinking == "fast":
+                payload["chat_template_kwargs"] = {"enable_thinking": False}
+            elif self.thinking == "balanced":
+                payload["chat_template_kwargs"] = {"reasoning_budget": NEMOTRON_BALANCED_BUDGET}
+
+        if tools and model_supports_tool_calls(self.model_name):
+            payload["tools"] = [t.to_openai_schema() for t in tools]
+            payload["tool_choice"] = "auto"
+
+        approx_input_chars = sum(
+            len(m["content"]) if isinstance(m.get("content"), str) else len(json.dumps(m.get("content", "")))
+            for m in openai_messages
+        )
+        output_chars = 0
+        last_usage: Optional[Dict[str, Any]] = None
+
+        # Accumulator for tool calls across streaming chunks
+        accumulated_tools: Dict[int, Dict[str, Any]] = {}
+        declared_names = {tool.name for tool in (tools or [])}
+        finish_reason: Optional[str] = None
+
+        try:
+            timeout = httpx.Timeout(STREAM_PROGRESS_TIMEOUT_SECONDS, connect=15.0)
+            clock = asyncio.get_running_loop()
+            async with httpx.AsyncClient(
+                timeout=timeout,
+                **({"transport": ProviderTransport(), "trust_env": False, "follow_redirects": False} if self.custom_endpoint else {}),
+            ) as client:
+                # Retry without an option the provider rejects (stream_options, or the
+                # thinking settings on a model that doesn't take them).
+                for attempt in range(3):
+
+                    async with client.stream("POST", url, headers=headers, json=payload) as response:
+                        if response.status_code != 200:
+                            if attempt < 2 and response.status_code == 400:
+                                err_text = (await response.aread()).decode("utf-8", errors="replace")
+                                if "stream_options" in err_text and "stream_options" in payload:
+                                    payload.pop("stream_options")
+                                    continue
+                                if "chat_template_kwargs" in payload and any(
+                                    word in err_text
+                                    for word in ("chat_template", "enable_thinking", "reasoning_budget")
+                                ):
+                                    payload.pop("chat_template_kwargs")
+                                    continue
+                            log_provider_failure(provider, "chat", status=response.status_code, **diagnostic)
+                            yield LLMChunk(
+                                type=LLMChunkType.ERROR,
+                                error=provider_http_message(response.status_code)
+                            )
+                            return
+
+                        # Keepalive lines can prevent a socket timeout without advancing the reply.
+                        lines = response.aiter_lines()
+                        deadline = clock.time() + STREAM_PROGRESS_TIMEOUT_SECONDS
+                        while True:
+                            async with asyncio.timeout_at(deadline):
+                                line = await anext(lines, None)
+                            if line is None:
+                                break
+                            line = line.strip()
+                            if not line:
+                                continue
+                            if line == "data: [DONE]":
+                                break
+                            if not line.startswith("data:"):
+                                continue
+
+                            raw_json = line[len("data:"):].strip()
+                            try:
+                                chunk = json.loads(raw_json)
+                            except Exception:
+                                continue
+
+                            if not isinstance(chunk, dict):
+                                continue
+
+                            if chunk.get("error"):
+                                log_provider_failure(provider, "chat", reason=stream_error_reason(chunk["error"]), **diagnostic)
+                                yield LLMChunk(
+                                    type=LLMChunkType.ERROR,
+                                    error="The provider interrupted the response.",
+                                )
+                                return
+
+                            usage_obj = chunk.get("usage")
+                            if isinstance(usage_obj, dict) and (
+                                usage_obj.get("prompt_tokens") is not None or usage_obj.get("total_tokens") is not None
+                            ):
+                                p_tok = int(usage_obj.get("prompt_tokens") or 0)
+                                c_tok = int(usage_obj.get("completion_tokens") or 0)
+                                details = usage_obj.get("prompt_tokens_details") or {}
+                                cached_tok = int(details.get("cached_tokens") or 0) if isinstance(details, dict) else 0
+                                t_tok = int(usage_obj.get("total_tokens") or (p_tok + c_tok))
+                                last_usage = {
+                                    "input_tokens": p_tok,
+                                    "output_tokens": c_tok,
+                                    "cached_tokens": cached_tok,
+                                    "total_tokens": t_tok,
+                                    "estimated": False,
+                                }
+                                deadline = clock.time() + STREAM_PROGRESS_TIMEOUT_SECONDS
+
+                            choices = chunk.get("choices") or []
+                            if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+                                continue
+
+                            if reason := choices[0].get("finish_reason"):
+                                if reason == "length":
+                                    finish_reason = "length"
+                                deadline = clock.time() + STREAM_PROGRESS_TIMEOUT_SECONDS
+                            delta = choices[0].get("delta") or {}
+                            if not isinstance(delta, dict):
+                                continue
+
+                            # 0. Reasoning (NIM/vLLM send reasoning_content, others reasoning)
+                            reasoning_token = delta.get("reasoning_content") or delta.get("reasoning")
+                            if isinstance(reasoning_token, str) and reasoning_token:
+                                output_chars += len(reasoning_token)
+                                yield LLMChunk(type=LLMChunkType.REASONING, text=reasoning_token)
+                                deadline = clock.time() + STREAM_PROGRESS_TIMEOUT_SECONDS
+
+                            # 1. Text token
+                            text_token = delta.get("content")
+                            if text_token:
+                                output_chars += len(text_token)
+                                yield LLMChunk(type=LLMChunkType.TOKEN, text=text_token)
+                                deadline = clock.time() + STREAM_PROGRESS_TIMEOUT_SECONDS
+
+                            # 2. Tool calls delta
+                            tool_calls_delta = delta.get("tool_calls") or []
+                            if not isinstance(tool_calls_delta, list):
+                                continue
+                            for tc in tool_calls_delta:
+                                if not isinstance(tc, dict):
+                                    continue
+                                raw_idx = tc.get("index")
+                                idx = 0 if raw_idx is None else raw_idx
+                                if idx not in accumulated_tools:
+                                    accumulated_tools[idx] = {
+                                        "id": tc.get("id") or f"call_{idx}",
+                                        "name": "",
+                                        "arguments": ""
+                                    }
+                                if tc.get("id"):
+                                    accumulated_tools[idx]["id"] = tc["id"]
+                                func = tc.get("function") or {}
+                                if not isinstance(func, dict):
+                                    continue
+                                name_part = func.get("name")
+                                if isinstance(name_part, str) and name_part:
+                                    current_name = accumulated_tools[idx]["name"]
+                                    # Some gateways repeat the full name with every arguments delta.
+                                    if name_part in declared_names and name_part.startswith(current_name):
+                                        accumulated_tools[idx]["name"] = name_part
+                                    elif name_part != current_name:
+                                        accumulated_tools[idx]["name"] += name_part
+                                if func.get("arguments"):
+                                    output_chars += len(func["arguments"])
+                                    accumulated_tools[idx]["arguments"] += func["arguments"]
+                                if func.get("name") or func.get("arguments"):
+                                    deadline = clock.time() + STREAM_PROGRESS_TIMEOUT_SECONDS
+                        break
+
+            # Emit accumulated tool calls once stream completes
+            for idx, call_data in sorted(accumulated_tools.items()):
+                name = call_data["name"]
+                args_str = call_data["arguments"]
+                try:
+                    args = json.loads(args_str) if args_str else {}
+                except Exception:
+                    args = {"raw_arguments": args_str}
+
+                yield LLMChunk(
+                    type=LLMChunkType.TOOL_CALL,
+                    tool_call={
+                        "id": call_data["id"],
+                        "name": name,
+                        "args": args
+                    }
+                )
+
+            if last_usage is None:
+                est_in = max(1, approx_input_chars // 4) if approx_input_chars else 0
+                est_out = max(1, output_chars // 4) if output_chars else 0
+                last_usage = {
+                    "input_tokens": est_in,
+                    "output_tokens": est_out,
+                    "cached_tokens": 0,
+                    "total_tokens": est_in + est_out,
+                    "estimated": True,
+                }
+            yield LLMChunk(type=LLMChunkType.USAGE, usage=last_usage)
+            yield LLMChunk(type=LLMChunkType.DONE, finish_reason=finish_reason)
+
+        except (TimeoutError, httpx.TimeoutException) as error:
+            log_provider_failure(provider, "chat", reason="timeout", error=error, **diagnostic)
+            yield LLMChunk(type=LLMChunkType.ERROR, error="The provider timed out before finishing the reply.")
+        except Exception as error:
+            log_provider_failure(provider, "chat", reason="request_failed", error=error, **diagnostic)
+            yield LLMChunk(type=LLMChunkType.ERROR, error="Could not complete the provider response.")

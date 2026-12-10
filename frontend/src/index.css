@@ -1,0 +1,746 @@
+@import "tailwindcss";
+
+@font-face {
+  font-family: "IBM Plex Sans";
+  src: url("/fonts/ibm-plex-sans-latin.woff2") format("woff2");
+  font-weight: 400 600;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "IBM Plex Sans";
+  src: url("/fonts/ibm-plex-sans-italic-latin.woff2") format("woff2");
+  font-weight: 400 500;
+  font-style: italic;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "IBM Plex Mono";
+  src: url("/fonts/ibm-plex-mono-400-latin.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "IBM Plex Mono";
+  src: url("/fonts/ibm-plex-mono-500-latin.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+@theme inline {
+  --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", "Cascadia Mono", Menlo, monospace;
+
+  /*
+   * Type scale. Every size is a base px value times --fs (the Text size setting,
+   * see [data-text-size] below), so the whole UI scales together. 11px floor at Small.
+   * Technical look comes from mono + tracking, not tiny type.
+   */
+  --text-tiny: calc(10.5px * var(--fs));
+  --text-caption: calc(11px * var(--fs));
+  --text-caption--line-height: 1.45;
+  --text-block: calc(12px * var(--fs));
+  --text-small: calc(12.5px * var(--fs));
+  --text-small--line-height: 1.5;
+  --text-aside: calc(13px * var(--fs));
+  --text-field: calc(14px * var(--fs));
+  --text-body: calc(14.5px * var(--fs));
+  --text-body--line-height: 1.6;
+  --text-title: calc(18px * var(--fs));
+  --text-title--line-height: 1.4;
+  --text-figure: calc(22px * var(--fs));
+  --text-heading: calc(24px * var(--fs));
+  --text-heading--line-height: 1.25;
+  --text-display: calc(32px * var(--fs));
+  --text-display--line-height: 1.1;
+
+  --color-canvas: var(--canvas);
+  --color-panel: var(--panel);
+  --color-raised: var(--raised);
+  --color-ink: var(--ink);
+  --color-ink-soft: var(--ink-soft);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+  --color-note: var(--note);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-inverse: var(--inverse);
+  --color-inverse-ink: var(--inverse-ink);
+  --color-hover: var(--hover);
+  --color-active: var(--active);
+  --color-scrim: var(--scrim);
+  --color-code-bg: var(--code-bg);
+  --color-code-panel: var(--code-panel);
+  --color-code-line: var(--code-line);
+  --color-code-ink: var(--code-ink);
+  --color-code-muted: var(--code-muted);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-danger: var(--danger);
+
+  --color-accent: var(--accent);
+  --color-accent-ink: var(--accent-ink);
+  --color-accent-tint: var(--accent-tint);
+
+  --radius-bench: 2px;
+}
+
+:root {
+  /* Vertical rhythm in replies: --flow between prose (paragraphs, lists),
+     --flow-block around anything framed (blocks, code, tables, quotes, images). */
+  --flow: 0.7rem;
+  --flow-block: 1.125rem;
+  --ok: var(--success);
+  --now: var(--warning);
+  --canvas: #f3f3ef;
+  --panel: #fafaf7;
+  --raised: #ffffff;
+  --ink: #151513;
+  --ink-soft: #373733;
+  --muted: #6a6a64;
+  --faint: #96968e;
+  --note: #6e6e69;
+  --line: #d9d9d2;
+  --line-strong: #8c8c86;
+  --inverse: #151513;
+  --inverse-ink: #f3f3ef;
+  --hover: rgb(21 21 19 / 0.055);
+  --active: rgb(21 21 19 / 0.1);
+  --scrim: rgb(21 21 19 / 0.45);
+  /* Code surfaces follow the theme: a white sheet with a warm header strip. */
+  --code-bg: #ffffff;
+  --code-panel: #fafaf7;
+  --code-line: #d9d9d2;
+  --code-ink: #151513;
+  --code-muted: #6a6a64;
+  --success: #059669;
+  --warning: #d97706;
+  --danger: #dc2626;
+}
+
+[data-theme="dark"] {
+  --canvas: #121210;
+  --panel: #171715;
+  --raised: #1c1c1a;
+  --ink: #ecece6;
+  --ink-soft: #c9c9c2;
+  --muted: #8e8e86;
+  --faint: #62625c;
+  --note: #84847f;
+  --line: #2a2a27;
+  --line-strong: #6a6a66;
+  --inverse: #ecece6;
+  --inverse-ink: #121210;
+  --hover: rgb(236 236 230 / 0.065);
+  --active: rgb(236 236 230 / 0.11);
+  --scrim: rgb(0 0 0 / 0.62);
+  --code-bg: #0c0c0b;
+  --code-panel: #151513;
+  --code-line: #292926;
+  --code-ink: #e8e8e2;
+  --code-muted: #8c8c84;
+  --success: #34d399;
+  --warning: #fbbf24;
+  --danger: #f87171;
+}
+
+/*
+ * Code colours: one per kind of token (lib/highlight.js and the .syn-* rules below).
+ */
+:root {
+  --syn-keyword: #7a5aa6;
+  --syn-string: #3f7240;
+  --syn-number: #8a5a12;
+  --syn-function: #3f659c;
+  --syn-type: #2f706c;
+  --syn-tag: #a64b58;
+}
+
+[data-theme="dark"] {
+  --syn-keyword: #b8a1da;
+  --syn-string: #8fba8c;
+  --syn-number: #d9b468;
+  --syn-function: #8aa8d6;
+  --syn-type: #7fbdb7;
+  --syn-tag: #e0959c;
+}
+
+.syn-comment {
+  color: var(--code-muted);
+  font-style: italic;
+}
+
+.syn-punctuation {
+  color: var(--code-muted);
+}
+
+.syn-keyword {
+  color: var(--syn-keyword);
+  font-weight: 500;
+}
+
+.syn-string {
+  color: var(--syn-string);
+}
+
+.syn-number {
+  color: var(--syn-number);
+}
+
+.syn-function {
+  color: var(--syn-function);
+}
+
+.syn-type {
+  color: var(--syn-type);
+}
+
+.syn-tag {
+  color: var(--syn-tag);
+}
+
+/*
+ * Text size setting: [data-text-size] on <html>. Small is the original scale.
+ */
+:root,
+[data-text-size="default"] {
+  --fs: 1.07;
+}
+
+[data-text-size="small"] {
+  --fs: 1;
+}
+
+[data-text-size="large"] {
+  --fs: 1.15;
+}
+
+/*
+ * App accent: links, send/primary buttons, focus rings, selected items.
+ * Two settings: the style ([data-app-palette] mono/soft/rich) and the hue
+ * ([data-accent]). Each hue gives a soft and a rich shade per theme; mono ignores
+ * the hue. Light shades carry white text, dark shades carry near-black text, and
+ * scripts/check-contrast.mjs checks every hue x style x theme.
+ */
+:root,
+[data-accent="blue"] {
+  --accent-soft: #4a6fa5;
+  --accent-rich: #2563eb;
+}
+
+[data-accent="teal"] {
+  --accent-soft: #3a7672;
+  --accent-rich: #0f766e;
+}
+
+[data-accent="green"] {
+  --accent-soft: #4a7a49;
+  --accent-rich: #15803d;
+}
+
+[data-accent="amber"] {
+  --accent-soft: #85641b;
+  --accent-rich: #92580a;
+}
+
+[data-accent="orange"] {
+  --accent-soft: #a65a2a;
+  --accent-rich: #c2410c;
+}
+
+[data-accent="rose"] {
+  --accent-soft: #a64b58;
+  --accent-rich: #be123c;
+}
+
+[data-accent="purple"] {
+  --accent-soft: #7a5aa6;
+  --accent-rich: #9333ea;
+}
+
+[data-theme="dark"][data-accent="blue"],
+[data-theme="dark"] [data-accent="blue"] {
+  --accent-soft: #8aa8d6;
+  --accent-rich: #60a5fa;
+}
+
+[data-theme="dark"][data-accent="teal"],
+[data-theme="dark"] [data-accent="teal"] {
+  --accent-soft: #7fbdb7;
+  --accent-rich: #2dd4bf;
+}
+
+[data-theme="dark"][data-accent="green"],
+[data-theme="dark"] [data-accent="green"] {
+  --accent-soft: #8fba8c;
+  --accent-rich: #4ade80;
+}
+
+[data-theme="dark"][data-accent="amber"],
+[data-theme="dark"] [data-accent="amber"] {
+  --accent-soft: #d9b468;
+  --accent-rich: #fbbf24;
+}
+
+[data-theme="dark"][data-accent="orange"],
+[data-theme="dark"] [data-accent="orange"] {
+  --accent-soft: #dc9a6c;
+  --accent-rich: #fb923c;
+}
+
+[data-theme="dark"][data-accent="rose"],
+[data-theme="dark"] [data-accent="rose"] {
+  --accent-soft: #e0959c;
+  --accent-rich: #fb7185;
+}
+
+[data-theme="dark"][data-accent="purple"],
+[data-theme="dark"] [data-accent="purple"] {
+  --accent-soft: #b8a1da;
+  --accent-rich: #c084fc;
+}
+
+:root,
+[data-app-palette="mono"] {
+  --accent: var(--ink);
+  --accent-ink: var(--inverse-ink);
+  --accent-tint: var(--hover);
+}
+
+[data-app-palette="soft"] {
+  --accent: var(--accent-soft);
+  --accent-ink: #ffffff;
+  --accent-tint: color-mix(in srgb, var(--accent-soft) 9%, transparent);
+}
+
+[data-app-palette="rich"] {
+  --accent: var(--accent-rich);
+  --accent-ink: #ffffff;
+  --accent-tint: color-mix(in srgb, var(--accent-rich) 8%, transparent);
+}
+
+[data-theme="dark"][data-app-palette="soft"],
+[data-theme="dark"] [data-app-palette="soft"] {
+  --accent-ink: #121210;
+  --accent-tint: color-mix(in srgb, var(--accent-soft) 10%, transparent);
+}
+
+[data-theme="dark"][data-app-palette="rich"],
+[data-theme="dark"] [data-app-palette="rich"] {
+  --accent-ink: #121210;
+  --accent-tint: color-mix(in srgb, var(--accent-rich) 10%, transparent);
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    margin: 0;
+    overflow: hidden;
+    background-color: var(--canvas);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    font-size: calc(14px * var(--fs));
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  * {
+    border-color: var(--line);
+  }
+
+  button,
+  [role="button"] {
+    cursor: pointer;
+  }
+
+  button:disabled,
+  input:disabled,
+  textarea:disabled {
+    cursor: not-allowed;
+  }
+
+  ::selection {
+    background: var(--ink);
+    color: var(--canvas);
+  }
+/* SVG text keeps its own fill when selected, so it gets a light tint, not the dark bar. */
+svg ::selection {
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+
+  :focus-visible {
+    outline: 1px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  input,
+  textarea,
+  select {
+    color: inherit;
+  }
+
+  input::placeholder,
+  textarea::placeholder {
+    color: var(--faint);
+  }
+
+  input:-webkit-autofill,
+  input:-webkit-autofill:hover,
+  input:-webkit-autofill:focus {
+    -webkit-text-fill-color: var(--ink);
+    box-shadow: 0 0 0 1000px var(--canvas) inset;
+  }
+}
+
+/* Scrollbars: a slim thumb with no track, arrows or corner box. It sits quiet until
+ * the pointer is over the scroller, then darkens, and thickens under the pointer.
+ * --scroll-thumb is the base colour; dark code surfaces set their own.
+ *
+ * Chromium ignores ::-webkit-scrollbar on any element that has the standard
+ * scrollbar-width/scrollbar-color set, so those two are given to Firefox only. */
+:root {
+  --scroll-thumb: var(--ink);
+}
+
+.bg-code-bg,
+.bg-code-panel {
+  --scroll-thumb: var(--code-ink);
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--scroll-thumb) 22%, transparent) transparent;
+  }
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+::-webkit-scrollbar-thumb {
+  min-height: 32px;
+  min-width: 32px;
+  border: 3px solid transparent;
+  border-radius: 5px;
+  background-clip: padding-box;
+  background-color: color-mix(in srgb, var(--scroll-thumb) 14%, transparent);
+}
+
+:hover::-webkit-scrollbar-thumb {
+  background-color: color-mix(in srgb, var(--scroll-thumb) 26%, transparent);
+}
+
+::-webkit-scrollbar-thumb:hover,
+::-webkit-scrollbar-thumb:active {
+  border-width: 2px;
+  background-color: color-mix(in srgb, var(--scroll-thumb) 42%, transparent);
+}
+
+/* Number fields: no OS spinner arrows (type the value; arrow keys still step). */
+input[type='number'] {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+input[type='number']::-webkit-inner-spin-button,
+input[type='number']::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+/* Search fields: no OS clear button (SearchField has its own Clear). */
+input[type='search']::-webkit-search-cancel-button,
+input[type='search']::-webkit-search-decoration {
+  -webkit-appearance: none;
+}
+
+.label {
+  font-family: var(--font-mono);
+  font-size: calc(11px * var(--fs));
+  line-height: 1;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.meta {
+  font-family: var(--font-mono);
+  font-size: calc(11px * var(--fs));
+  line-height: 1.45;
+  letter-spacing: 0.03em;
+  color: var(--muted);
+}
+
+.stream-caret {
+  display: inline-block;
+  width: 7px;
+  height: 1.05em;
+  margin-left: 3px;
+  vertical-align: text-bottom;
+  background: var(--ink);
+  animation: bench-blink 1s steps(1) infinite;
+}
+
+@keyframes bench-blink {
+  0%,
+  49% {
+    opacity: 1;
+  }
+  50%,
+  100% {
+    opacity: 0;
+  }
+}
+
+.md {
+  overflow-wrap: anywhere;
+  color: var(--ink-soft);
+  font-size: calc(14.5px * var(--fs));
+  line-height: 1.75;
+}
+
+:is(.md--streaming, .md--streaming > .live-markdown) > :last-child::after,
+:is(.md--streaming, .md--streaming > .live-markdown) > :is(ul, ol):last-child > li:last-child::after {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 1.05em;
+  margin-left: 3px;
+  vertical-align: text-bottom;
+  background: var(--ink);
+  animation: bench-blink 1s steps(1) infinite;
+}
+
+:is(.md--streaming, .md--streaming > .live-markdown) > :is(ul, ol, pre, div):last-child::after {
+  content: none;
+}
+
+.md > :first-child {
+  margin-top: 0;
+}
+
+.md > :last-child {
+  margin-bottom: 0;
+}
+
+.md p {
+  margin: var(--flow) 0;
+}
+
+.md h1,
+.md h2,
+.md h3,
+.md h4 {
+  margin: 1.5rem 0 0.6rem;
+  color: var(--ink);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.3;
+}
+
+.md h1 {
+  font-size: calc(21.6px * var(--fs));
+}
+
+.md h2 {
+  font-size: calc(18.4px * var(--fs));
+}
+
+.md h3,
+.md h4 {
+  font-size: calc(16px * var(--fs));
+}
+
+.md ul,
+.md ol {
+  margin: var(--flow) 0;
+  padding-left: 1.3rem;
+}
+
+.md ul {
+  list-style: square;
+}
+
+.md ol {
+  list-style: decimal;
+}
+
+.md li {
+  margin: 0.25rem 0;
+  padding-left: 0.15rem;
+}
+
+.md li::marker {
+  color: var(--faint);
+  font-family: var(--font-mono);
+}
+
+/* Task lists (remark-gfm classes): the box is the marker, so no bullet beside it. */
+.md .contains-task-list {
+  padding-left: 0;
+}
+
+.md .task-list-item {
+  list-style: none;
+  padding-left: 0;
+}
+
+.md a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+  text-underline-offset: 3px;
+}
+
+.md a:hover {
+  text-decoration-color: var(--accent);
+}
+
+.md strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.md blockquote {
+  margin: var(--flow-block) 0;
+  border-left: 2px solid var(--line-strong);
+  padding-left: 1rem;
+  color: var(--muted);
+  font-style: italic;
+}
+
+.md hr {
+  margin: 1.6rem 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
+.md table {
+  width: 100%;
+  margin: var(--flow-block) 0;
+  border-collapse: collapse;
+  font-size: calc(12.5px * var(--fs));
+}
+
+.md th {
+  border-bottom: 1px solid var(--line-strong);
+  padding: 0.5rem 0.75rem;
+  text-align: left;
+  font-family: var(--font-mono);
+  font-size: calc(11px * var(--fs));
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.md td {
+  border-bottom: 1px solid var(--line);
+  padding: 0.55rem 0.75rem;
+  vertical-align: top;
+}
+
+.md tr:last-child td {
+  border-bottom: 0;
+}
+
+.md img {
+  max-width: 100%;
+  border: 1px solid var(--line);
+}
+
+/* Task-list boxes in replies: 16px, 2px radius, `ok` fill and a tick. */
+.md input[type="checkbox"] {
+  appearance: none;
+  display: inline-grid;
+  place-content: center;
+  width: 16px;
+  height: 16px;
+  margin: 0 0.5em 0 0;
+  vertical-align: -3px;
+  border: 1px solid var(--line-strong);
+  border-radius: 2px;
+  background: var(--raised);
+  opacity: 1;
+}
+
+.md input[type="checkbox"]::before {
+  content: "";
+  width: 12px;
+  height: 12px;
+  background: var(--canvas);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / contain no-repeat;
+  opacity: 0;
+}
+
+.md input[type="checkbox"]:checked {
+  border-color: var(--ok);
+  background: var(--ok);
+}
+
+.md input[type="checkbox"]:checked::before {
+  opacity: 1;
+}
+
+[data-sonner-toast] {
+  border-radius: 2px !important;
+  box-shadow: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Fold toggles in replies (the tool steps list). */
+[data-fold="hidden"] {
+  display: none;
+}
+
+/* KaTeX (lib/math.js): long display equations scroll instead of overflowing. */
+.md .katex-display {
+  margin-block: 0.9em;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-block: 2px;
+}
+.md .katex {
+  font-size: 1.08em;
+}

@@ -1,0 +1,200 @@
+import logging
+from typing import Optional, Dict, Any, List
+from datetime import datetime, timezone
+import motor.motor_asyncio
+from app.core.config import settings
+
+logger = logging.getLogger("mongo")
+
+client: Optional[motor.motor_asyncio.AsyncIOMotorClient] = None
+db: Optional[motor.motor_asyncio.AsyncIOMotorDatabase] = None
+
+def get_mongo_client() -> motor.motor_asyncio.AsyncIOMotorClient:
+    global client
+    if client is None:
+        client = motor.motor_asyncio.AsyncIOMotorClient(settings.MONGODB_URL)
+    return client
+
+def get_guest_db() -> motor.motor_asyncio.AsyncIOMotorDatabase:
+    global db
+    if db is None:
+        client = get_mongo_client()
+        db = client[settings.MONGODB_DB]
+    return db
+
+async def init_mongo_db() -> None:
+    """
+    Initializes Mongo connection and ensures the 48-hour TTL index on guest_sessions.
+    """
+    try:
+        guest_db = get_guest_db()
+        collection = guest_db["guest_sessions"]
+        
+        # 48-hour TTL index on updated_at
+        # 48 hours = 48 * 3600 = 172800 seconds
+        await collection.create_index("updated_at", expireAfterSeconds=172800)
+        logger.info("MongoDB guest_sessions TTL index ensured (48h retention).")
+    except Exception as e:
+        logger.warning(f"Could not initialize MongoDB TTL index: {e}")
+
+async def get_guest_session(session_id: str) -> Optional[Dict[str, Any]]:
+    guest_db = get_guest_db()
+    return await guest_db["guest_sessions"].find_one({"_id": session_id})
+
+async def create_or_update_guest_session(
+    session_id: str,
+    title: str,
+    messages: Optional[List[Dict[str, Any]]] = None,
+    model: Optional[str] = None
+) -> Dict[str, Any]:
+    guest_db = get_guest_db()
+    now = datetime.now(timezone.utc)
+    
+    update_data: Dict[str, Any] = {
+        "$set": {
+            "title": title,
+            "updated_at": now
+        },
+        "$setOnInsert": {
+            "created_at": now
+        }
+    }
+    
+    if model:
+        update_data["$set"]["model"] = model
+
+    if messages is not None:
+        update_data["$set"]["messages"] = messages
+    else:
+        update_data["$setOnInsert"]["messages"] = []
+        
+    await guest_db["guest_sessions"].update_one(
+        {"_id": session_id},
+        update_data,
+        upsert=True
+    )
+    return await get_guest_session(session_id)
+
+async def append_guest_turn(
+    session_id: str,
+    user_message: Dict[str, Any],
+    model_message: Optional[Dict[str, Any]] = None,
+    title: Optional[str] = None,
+    model: Optional[str] = None,
+    create: bool = True
+) -> None:
+    guest_db = get_guest_db()
+    now = datetime.now(timezone.utc)
+    
+    set_fields: Dict[str, Any] = {"updated_at": now}
+    if title:
+        set_fields["title"] = title
+    if model:
+        set_fields["model"] = model
+
+    msgs_to_push = [user_message]
+    if model_message:
+        msgs_to_push.append(model_message)
+
+    await guest_db["guest_sessions"].update_one(
+        {"_id": session_id},
+        {
+            "$push": {
+                "messages": {
+                    "$each": msgs_to_push
+                }
+            },
+            "$set": set_fields,
+            "$setOnInsert": {
+                "created_at": now,
+                "title": title or "New Chat"
+            }
+        },
+        # create=False only appends to a chat that still exists (a reply finishing
+        # after its chat was deleted must not bring it back).
+        upsert=create
+    )
+
+async def append_guest_message(
+    session_id: str,
+    message: Dict[str, Any],
+    title: Optional[str] = None,
+    model: Optional[str] = None,
+    create: bool = True
+) -> None:
+    guest_db = get_guest_db()
+    now = datetime.now(timezone.utc)
+    
+    set_fields: Dict[str, Any] = {"updated_at": now}
+    if title:
+        set_fields["title"] = title
+    if model:
+        set_fields["model"] = model
+
+    await guest_db["guest_sessions"].update_one(
+        {"_id": session_id},
+        {
+            "$push": {"messages": message},
+            "$set": set_fields,
+            "$setOnInsert": {
+                "created_at": now,
+                "title": title or "New Chat"
+            }
+        },
+        # create=False only appends to a chat that still exists (a reply finishing
+        # after its chat was deleted must not bring it back).
+        upsert=create
+    )
+
+async def truncate_guest_session_messages(session_id: str, message_id: str) -> Optional[Dict[str, Any]]:
+    guest_db = get_guest_db()
+    doc = await guest_db["guest_sessions"].find_one({"_id": session_id})
+    if not doc:
+        return None
+    msgs = doc.get("messages", [])
+    cut_idx = next((idx for idx, m in enumerate(msgs) if m.get("id") == message_id), None)
+    if cut_idx is not None:
+        now = datetime.now(timezone.utc)
+        await guest_db["guest_sessions"].update_one(
+            {"_id": session_id},
+            {"$set": {"messages": msgs[:cut_idx], "updated_at": now}}
+        )
+        doc["messages"] = msgs[:cut_idx]
+    return doc
+
+async def replace_latest_guest_reply(session_id: str, message_id: str, content: str, metadata: Dict[str, Any]) -> bool:
+    """Replace the same reply only while it is still the last message."""
+    guest_db = get_guest_db()
+    res = await guest_db["guest_sessions"].update_one(
+        {
+            "_id": session_id,
+            "messages": {"$elemMatch": {"id": message_id, "role": {"$in": ["model", "assistant"]}}},
+            "$expr": {"$eq": [{"$arrayElemAt": ["$messages.id", -1]}, message_id]},
+        },
+        {"$set": {
+            "messages.$.content": content,
+            "messages.$.metadata": metadata,
+            "updated_at": datetime.now(timezone.utc),
+        }},
+    )
+    return res.matched_count > 0
+
+
+async def discard_trailing_guest_user_message(session_id: str) -> bool:
+    """Remove the session's last message if it is an unanswered user message (Stop before any text)."""
+    guest_db = get_guest_db()
+    doc = await guest_db["guest_sessions"].find_one({"_id": session_id}, {"messages": 1})
+    msgs = (doc or {}).get("messages") or []
+    if not msgs or msgs[-1].get("role") != "user":
+        return False
+    # Guard on the length so a reply appended in the meantime is never popped instead.
+    res = await guest_db["guest_sessions"].update_one(
+        {"_id": session_id, "messages": {"$size": len(msgs)}},
+        {"$pop": {"messages": 1}, "$set": {"updated_at": datetime.now(timezone.utc)}},
+    )
+    return res.modified_count > 0
+
+async def delete_guest_session(session_id: str) -> bool:
+    guest_db = get_guest_db()
+    res = await guest_db["guest_sessions"].delete_one({"_id": session_id})
+    return res.deleted_count > 0
