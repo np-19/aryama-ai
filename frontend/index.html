@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#f3f3ef" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#121210" media="(prefers-color-scheme: dark)" />
+    <meta
+      name="description"
+      content="Aryama AI is a precise workspace for an autonomous agent with tools, documents, and persistent memory."
+    />
+    <link rel="icon" type="image/svg+xml" href="/bench.svg" />
+    <link
+      rel="preload"
+      href="/fonts/ibm-plex-sans-latin.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <link
+      rel="preload"
+      href="/fonts/ibm-plex-mono-400-latin.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <script>
+      (function () {
+        try {
+          var mode = localStorage.getItem('bench.theme') || 'system';
+          var dark =
+            mode === 'dark' ||
+            (mode === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+          document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+          document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
+          var palettes = ['mono', 'soft', 'rich'];
+          var app = localStorage.getItem('bench.appPalette');
+          document.documentElement.dataset.appPalette = palettes.indexOf(app) >= 0 ? app : 'soft';
+          var accents = ['blue', 'teal', 'green', 'amber', 'orange', 'rose', 'purple'];
+          var accent = localStorage.getItem('bench.accent');
+          document.documentElement.dataset.accent = accents.indexOf(accent) >= 0 ? accent : 'blue';
+          var sizes = ['small', 'default', 'large'];
+          var size = localStorage.getItem('bench.textSize');
+          document.documentElement.dataset.textSize = sizes.indexOf(size) >= 0 ? size : 'default';
+        } catch (error) {
+          document.documentElement.dataset.theme = 'light';
+          document.documentElement.dataset.appPalette = 'soft';
+          document.documentElement.dataset.accent = 'blue';
+          document.documentElement.dataset.textSize = 'default';
+        }
+      })();
+    </script>
+    <title>Aryama AI — Agent Workspace</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>
