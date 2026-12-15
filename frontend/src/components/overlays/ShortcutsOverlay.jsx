@@ -1,18 +1,20 @@
+import { Keyboard } from 'lucide-react';
 import { Modal } from '../ui/Modal';
+import { DialogHeader } from '../ui/DialogHeader';
 import { Kbd } from '../ui/Kbd';
 import { useUIStore } from '../../store/useUIStore';
 import { useAuthStore } from '../../store/useAuthStore';
 import { keys } from '../../lib/keys';
-import { IconButton } from '../ui/IconButton';
 
 const GROUPS = [
   {
     label: 'Navigation',
     items: [
-      { keys: keys('mod', 'K'), label: 'Search chats and commands' },
+      { keys: keys('mod', 'K'), label: 'Search Spaces, chats, and commands' },
       { keys: keys('mod', 'B'), label: 'Toggle sidebar' },
       { keys: keys('mod', 'J'), label: 'Toggle inspector' },
-      { keys: keys('mod', 'shift', 'O'), label: 'New chat' }
+      { keys: keys('mod', 'shift', 'O'), label: 'Quick Chat' },
+      { keys: keys('mod', 'shift', 'M'), label: 'Switch model' }
     ]
   },
   {
@@ -53,32 +55,19 @@ export const ShortcutsOverlay = () => {
       onClose={closeShortcuts}
       ariaLabel="Keyboard shortcuts"
       align="top"
-      className="max-w-lg p-0"
+      className="workspace-shortcuts"
     >
-      <div className="flex items-center justify-between border-b border-line px-4 py-3">
-        <div>
-          <p className="label">Reference</p>
-          <h2 className="mt-1 text-title font-semibold tracking-[-0.02em]">
-            Keyboard shortcuts
-          </h2>
-        </div>
-        <IconButton
-          onClick={closeShortcuts}
-          label="Close shortcuts"
-        >
-          ✕
-        </IconButton>
-      </div>
+      <DialogHeader title="Keyboard shortcuts" icon={Keyboard} closeLabel="Close shortcuts" onClose={closeShortcuts} />
 
-      <div className="max-h-[70vh] overflow-y-auto p-4">
+      <div className="workspace-shortcuts-body">
         {groups.map((group) => (
           <section key={group.label} className="mb-5 last:mb-0">
-            <p className="label border-b border-line pb-1.5">{group.label}</p>
+            <h3>{group.label}</h3>
             <dl className="mt-2 space-y-1.5">
               {group.items.map((item) => (
                 <div
                   key={item.label}
-                  className="flex items-center justify-between gap-4 py-0.5"
+                  className="workspace-shortcut-row"
                 >
                   <dt className="text-small text-muted">{item.label}</dt>
                   <dd className="flex shrink-0 items-center gap-1">
@@ -93,9 +82,7 @@ export const ShortcutsOverlay = () => {
         ))}
       </div>
 
-      <div className="border-t border-line px-4 py-2 font-mono text-caption uppercase tracking-[0.12em] text-note">
-        Esc to close
-      </div>
+      <footer className="workspace-dialog-footer"><span><Kbd>Esc</Kbd> Close</span></footer>
     </Modal>
   );
 };

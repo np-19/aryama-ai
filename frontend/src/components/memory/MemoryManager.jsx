@@ -8,7 +8,6 @@ import {
   Clock,
   Lock,
   Pencil,
-  Plus,
   Search,
   Trash2,
   Unlock
@@ -150,7 +149,7 @@ export const MemoryManager = ({ active = true, spaceId = null, spaceName = null 
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+      <div className="memory-toolbar flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <SegmentedControl
           ariaLabel="Memory view"
           value={subTab}
@@ -172,13 +171,12 @@ export const MemoryManager = ({ active = true, spaceId = null, spaceName = null 
           className="shrink-0 self-start sm:self-auto"
           onClick={() => setShowForm((v) => !v)}
         >
-          {showForm ? null : <Plus className="size-3.5" />}
           {showForm ? 'Cancel' : 'Add fact'}
         </Button>
       </div>
 
       {showForm && (
-        <form onSubmit={handleSubmit} noValidate className="space-y-3 border border-line bg-raised p-3.5">
+        <form onSubmit={handleSubmit} noValidate className="space-y-3 rounded-surface border border-line bg-raised p-3.5">
           <FieldLabel htmlFor={`memory-fact-input-${spaceId || 'global'}`}>
             {isSpaceMode ? `New fact for ${spaceName || 'this Space'}` : 'New fact or preference'}
           </FieldLabel>
@@ -226,7 +224,7 @@ export const MemoryManager = ({ active = true, spaceId = null, spaceName = null 
             >
               {formLocked ? (
                 <>
-                  <Lock className="size-3 text-warning" />
+                  <Lock className="size-3 text-accent" />
                   <span>Locked: Aryama won't change it</span>
                 </>
               ) : (
@@ -255,9 +253,14 @@ export const MemoryManager = ({ active = true, spaceId = null, spaceName = null 
               <Skeleton className="h-16" />
               <Skeleton className="h-16" />
             </div>
+          ) : conflictsQuery.isError && !conflictsQuery.data ? (
+            <div className="memory-empty py-3" role="alert">
+              <p className="text-small text-muted">Could not load memory conflicts.</p>
+              <Button className="mt-2" variant="outline" onClick={() => conflictsQuery.refetch()}>Retry</Button>
+            </div>
           ) : conflicts.length === 0 ? (
-            <div className="border border-dashed border-line p-6 text-center">
-              <CheckCircle className="mx-auto size-5 text-success" />
+            <div className="memory-empty py-6 text-center">
+              <CheckCircle className="mx-auto size-5 text-accent" />
               <p className="mt-2 text-small font-medium text-ink">No unresolved conflicts</p>
               <p className="mt-1 text-small text-note">
                 When a chat suggests changing a locked fact, it shows up here for you to review.
@@ -266,9 +269,9 @@ export const MemoryManager = ({ active = true, spaceId = null, spaceName = null 
           ) : (
             <div className="space-y-2.5">
               {conflicts.map((c) => (
-                <div key={c.id} className="space-y-2 border border-line bg-raised p-3.5">
+                <div key={c.id} className="space-y-2 rounded-surface border border-line bg-raised p-3.5">
                   <div className="flex items-center justify-between">
-                    <span className="inline-flex items-center gap-1 text-small font-medium text-warning">
+                    <span className="inline-flex items-center gap-1 text-small font-medium text-ink">
                       <AlertTriangle className="size-3.5" />
                       Conflict in {c.proposed_category || c.existing_category || 'rule'}
                     </span>
@@ -278,12 +281,12 @@ export const MemoryManager = ({ active = true, spaceId = null, spaceName = null 
                   </div>
 
                   <div className="grid grid-cols-1 gap-2 text-small sm:grid-cols-2">
-                    <div className="border border-line bg-panel p-2">
-                      <span className="label block text-warning">Current (locked)</span>
+                    <div className="rounded-bench border border-line bg-panel p-2">
+                      <span className="label block text-muted">Current (locked)</span>
                       <p className="mt-1 text-ink">{c.existing_fact}</p>
                     </div>
-                    <div className="border border-line bg-panel p-2">
-                      <span className="label block text-success">Suggested</span>
+                    <div className="rounded-bench border border-line bg-panel p-2">
+                      <span className="label block text-accent">Suggested</span>
                       <p className="mt-1 text-ink">{c.proposed_fact}</p>
                     </div>
                   </div>
@@ -320,32 +323,31 @@ export const MemoryManager = ({ active = true, spaceId = null, spaceName = null 
       ) : (
         <>
           <SearchField
+            className="memory-search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder={
               isSpaceMode ? `Search ${spaceName || 'Space'} facts…` : 'Search facts or categories…'
             }
             aria-label="Search memories"
-            trailing={
-              search && (
-                <Button variant="ghost" size="mini" mono onClick={() => setSearch('')}>
-                  Clear
-                </Button>
-              )
-            }
           />
 
           {memoriesQuery.isLoading ? (
             <div className="space-y-2">
               {[0, 1, 2].map((i) => (
-                <div key={i} className="space-y-2 border border-line bg-raised p-3">
+                <div key={i} className="space-y-2 rounded-surface border border-line bg-raised p-3">
                   <Skeleton className="h-3 w-1/4" />
                   <Skeleton className="h-4 w-3/4" />
                 </div>
               ))}
             </div>
+          ) : memoriesQuery.isError && !memoriesQuery.data ? (
+            <div className="memory-empty py-3" role="alert">
+              <p className="text-small text-muted">Could not load saved facts.</p>
+              <Button className="mt-2" variant="outline" onClick={() => memoriesQuery.refetch()}>Retry</Button>
+            </div>
           ) : filteredMemories.length === 0 ? (
-            <div className="border border-dashed border-line p-6 text-center">
+            <div className="memory-empty py-6 text-center">
               <p className="text-small text-muted">
                 {search
                   ? 'No memories match your search.'
@@ -360,21 +362,21 @@ export const MemoryManager = ({ active = true, spaceId = null, spaceName = null 
               </p>
             </div>
           ) : (
-            <div className="divide-y divide-line border border-line">
+            <div className="divide-y divide-line overflow-hidden rounded-surface border border-line">
               {filteredMemories.map((m) => {
                 const isEditing = editingId === m.id;
 
                 return (
                   <div
                     key={m.id}
-                    className="group flex items-start justify-between gap-3 bg-panel p-3 transition-colors hover:bg-hover"
+                    className="memory-fact group flex items-start justify-between gap-3 bg-panel p-3 transition-colors hover:bg-hover"
                   >
                     <div className="min-w-0 flex-1 space-y-1">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <Tag>{m.category || 'general'}</Tag>
 
                         {m.is_locked ? (
-                          <span className="inline-flex items-center gap-0.5 text-warning" title="Locked memory">
+                          <span className="inline-flex items-center gap-0.5 text-accent" title="Locked memory">
                             <Lock className="size-2.5" />
                             <span className="font-mono text-caption uppercase tracking-wider">Locked</span>
                           </span>
@@ -385,7 +387,7 @@ export const MemoryManager = ({ active = true, spaceId = null, spaceName = null 
                         </span>
 
                         {m.evidence_count > 1 ? (
-                          <span className="font-mono text-caption text-success">
+                          <span className="font-mono text-caption text-accent">
                             ✓ {m.evidence_count} confirmations
                           </span>
                         ) : null}
@@ -451,13 +453,13 @@ export const MemoryManager = ({ active = true, spaceId = null, spaceName = null 
                     </div>
 
                     {!isEditing && (
-                      <div className="flex shrink-0 items-center gap-1 opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100">
+                      <div className="memory-actions flex shrink-0 items-center gap-1 opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100">
                         <IconButton size="sm"
                           onClick={() => updateMemory.mutate({ id: m.id, is_locked: !m.is_locked })}
                           title={m.is_locked ? 'Unlock: let Aryama refine it' : "Lock: Aryama won't change it"}
                           label={m.is_locked ? 'Unlock memory' : 'Lock memory'}
                         >
-                          {m.is_locked ? <Lock className="size-3.5 text-warning" /> : <Unlock />}
+                          {m.is_locked ? <Lock className="size-3.5 text-accent" /> : <Unlock />}
                         </IconButton>
 
                         {isSpaceMode && (

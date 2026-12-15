@@ -2,14 +2,14 @@ import { createElement, forwardRef } from 'react';
 import { cn } from '../../lib/cn';
 
 // The one clickable list row: sidebar chats, menu items, inspector rows, palette results.
-// selected: 2px accent left rule + accent tint. active: keyboard highlight (listboxes).
+// selected: accent tint. active: keyboard highlight (listboxes).
 // density: compact 28px · default 32px · roomy (two-line cards).
 // as="div" for a row that holds its own buttons (pair with PlainButton inside).
 
 const DENSITY = {
-  compact: 'min-h-7 gap-2 px-2 py-1',
-  default: 'min-h-8 gap-2 px-2.5 py-1.5',
-  roomy: 'gap-3 px-2 py-3 sm:gap-4'
+  compact: 'min-h-8 gap-2 px-3 py-1.5',
+  default: 'min-h-9 gap-2 px-3 py-2',
+  roomy: 'gap-3 px-3 py-3 sm:gap-4'
 };
 
 export const ListRow = forwardRef(function ListRow(
@@ -21,12 +21,11 @@ export const ListRow = forwardRef(function ListRow(
     {
       ref,
       ...(as === 'button' ? { type: 'button' } : null),
+      'data-selected': selected || undefined,
+      'data-highlighted': active || undefined,
       className: cn(
-        'group flex w-full min-w-0 items-center border-l-2 text-left transition-colors',
+        'ui-row group flex w-full min-w-0 items-center text-left text-muted',
         DENSITY[density] || DENSITY.default,
-        selected
-          ? 'border-accent bg-accent-tint text-ink'
-          : cn('border-transparent text-muted hover:bg-hover hover:text-ink', active && 'bg-hover text-ink'),
         className
       ),
       ...props

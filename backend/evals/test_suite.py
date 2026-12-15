@@ -482,17 +482,3 @@ async def test_chat_stream_empty_prompt_validation():
     finally:
         if guest_sid:
             await delete_guest_session(guest_sid)
-
-
-def test_guest_cannot_create_temporary_chat():
-    """Temporary/incognito chat is account-scoped; guests are always forced off."""
-    from app.api.chat import resolve_is_temporary
-
-    class _User:
-        id = "test-user"
-
-    assert resolve_is_temporary(True, None) is False
-    assert resolve_is_temporary(False, None) is False
-    assert resolve_is_temporary(None, None) is False
-    assert resolve_is_temporary(True, _User()) is True
-    assert resolve_is_temporary(False, _User()) is False

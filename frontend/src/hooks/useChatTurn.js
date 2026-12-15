@@ -1,20 +1,24 @@
+import { selectedModelForSpace } from './useComposerModel';
+import { useAuthStore } from '../store/useAuthStore';
+import { usePreferencesStore } from '../store/usePreferencesStore';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router';
+import { useLocation, useNavigate } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { useChatStore } from '../store/useChatStore';
 import { streamChatResponse } from '../lib/stream';
 import { normalizeTurnUsage } from '../lib/inspector';
-import { createId } from '../lib/messages';
+import { createId, normalizeHistory } from '../lib/messages';
 import { writeTurnToCache } from '../lib/sessionCache';
-import { withTemporary } from '../lib/temporaryChat';
+import { useShowVersion } from './useSessions';
 
 /**
  * Owns the streaming turn lifecycle for a chat view: optimistic messages,
  * SSE handling, abort, edit/regenerate/retry, and query-cache synchronization.
  */
-export const useChatTurn = ({ sessionId, activeSpaceId, authenticated }) => {
+export const useChatTurn = ({ sessionId, activeSpaceId, authenticated, history }) => {
   const navigate = useNavigate();
+  const location = useLocation();
   const queryClient = useQueryClient();
 
   const startTurn = useChatStore((state) => state.startTurn);
@@ -28,69 +32,66 @@ export const useChatTurn = ({ sessionId, activeSpaceId, authenticated }) => {
   const getTurnSnapshot = useChatStore((state) => state.getTurnSnapshot);
   const setPrompt = useChatStore((state) => state.setPrompt);
 
-  const [messages, setMessages] = useState(() => {
-    const store = useChatStore.getState();
-    if (store.isStreaming && store.activePrompt) {
-      return [
-        {
-          id: createId(),
-          role: 'user',
-          content: store.activePrompt,
-          attachments: store.activeAttachments || [],
-          tools: [],
-          images: [],
-          createdAt: new Date().toISOString()
-        }
-      ];
-    }
-    return [];
-  });
+  const [messages, setMessages] = useState([]);
   const [turnError, setTurnError] = useState(null);
 
-  const previousSessionRef = useRef(sessionId);
+  const previousPath = useRef(location.pathname);
   const activeTurnRef = useRef(null);
   const failedTurnRef = useRef(null);
+  const acknowledgedPath = useRef(null);
+  const stoppedPrompt = useRef(null);
+  const { mutate: showVersion, isPending: switchingVersion } = useShowVersion();
+
+  const handleShowVersion = useCallback((messageId) => {
+    if (useChatStore.getState().isStreaming) return;
+    stoppedPrompt.current = null;
+    showVersion({ sessionId, messageId });
+  }, [sessionId, showVersion]);
 
   useEffect(() => {
-    if (previousSessionRef.current === sessionId) return;
+    if (previousPath.current === location.pathname) return;
+    previousPath.current = location.pathname;
 
+    const openingSavedChat = acknowledgedPath.current === location.pathname;
+    acknowledgedPath.current = null;
+    if (openingSavedChat) return;
+
+    activeTurnRef.current = null;
+    failedTurnRef.current = null;
+    stoppedPrompt.current = null;
     const store = useChatStore.getState();
-    const createdDuringStream =
-      store.isStreaming &&
-      (!previousSessionRef.current || store.activeSessionId === sessionId);
-
-    if (!createdDuringStream) {
-      if (store.isStreaming) {
-        activeTurnRef.current = null;
-        store.abortStream();
-        store.resetTurn();
-      }
-      setMessages([]);
-      setTurnError(null);
-      failedTurnRef.current = null;
+    if (store.isStreaming) {
+      store.abortStream();
+      store.resetTurn();
     }
+    setMessages([]);
+    setTurnError(null);
+  }, [location.pathname]);
 
-    previousSessionRef.current = sessionId;
-  }, [sessionId]);
+  useEffect(() => () => {
+    activeTurnRef.current = null;
+    const store = useChatStore.getState();
+    if (store.isStreaming) {
+      store.abortStream();
+      store.resetTurn();
+    }
+  }, []);
 
-  useEffect(
-    () => () => {
-      const store = useChatStore.getState();
-      const isNavigatingToActiveSession =
-        store.isStreaming &&
-        store.activeSessionId &&
-        typeof window !== 'undefined' &&
-        window.location.pathname.includes(store.activeSessionId);
-      if (!isNavigatingToActiveSession) {
-        activeTurnRef.current = null;
-        if (store.isStreaming) {
-          store.abortStream();
-          store.resetTurn();
-        }
-      }
-    },
-    []
-  );
+  useEffect(() => {
+    if (!history || useChatStore.getState().isStreaming) return;
+    const normalized = normalizeHistory(history);
+    if (stoppedPrompt.current) {
+      const promptIndex = normalized.findIndex((message) => message.id === stoppedPrompt.current);
+      const reply = promptIndex >= 0 ? normalized[promptIndex + 1] : null;
+      // A request started mid-stream can return before the stopped reply is persisted.
+      if (reply?.stopReason !== 'stopped') return;
+      stoppedPrompt.current = null;
+    }
+    if (normalized.length > 0) {
+      setMessages(normalized);
+      setTurnError(null);
+    }
+  }, [history, location.pathname]);
 
   const runTurn = useCallback(
     async (
@@ -98,7 +99,6 @@ export const useChatTurn = ({ sessionId, activeSpaceId, authenticated }) => {
       attachmentsOrFile = [],
       turnId,
       userMsgId,
-      overrideSpaceId = null,
       options = {}
     ) => {
       const {
@@ -108,14 +108,20 @@ export const useChatTurn = ({ sessionId, activeSpaceId, authenticated }) => {
         earlier = null
       } = options;
       const previousReply = skipSaveUserMessage ? earlier?.at(-1) : null;
-      const activeModel = useChatStore.getState().selectedModel ?? (
+      const chatSettings = useChatStore.getState();
+      const accountId = authenticated ? useAuthStore.getState().user?.id : null;
+      const models = queryClient.getQueryData(['models', accountId ?? 'guest']);
+      const explicitModel = selectedModelForSpace(chatSettings, activeSpaceId);
+      const activeModel = (explicitModel && (!models || models.some((model) => model.id === explicitModel))
+        ? explicitModel : null) ?? (
         previousReply?.model?.startsWith('connected:') ? previousReply.model : null
       );
+      const thinking = chatSettings.thinkingOverride ?? (authenticated ? null : chatSettings.thinkingMode);
       let effectiveModel = activeModel;
       let currentSessionId = sessionId;
       let resolvedUserMsgId = userMsgId;
       let resolvedModelMsgId = null;
-      const targetSpaceId = overrideSpaceId || activeSpaceId;
+      const targetSpaceId = activeSpaceId;
       let completed = false;
       let duration = null;
       let stopReason = null;
@@ -147,21 +153,20 @@ export const useChatTurn = ({ sessionId, activeSpaceId, authenticated }) => {
       }));
 
       const controller = new AbortController();
+      acknowledgedPath.current = null;
+      stoppedPrompt.current = null;
+      activeTurnRef.current = turnId;
       startTurn(text, attachmentMetas);
       setAbortController(controller);
 
       try {
-        // Guests can never run a temporary chat; the backend also forces false.
-        const isTemporary = authenticated && useChatStore.getState().isTemporaryChat;
         const result = await streamChatResponse({
           prompt: text,
           sessionId: currentSessionId,
           spaceId: currentSessionId ? null : targetSpaceId,
           model: activeModel,
-          thinking: useChatStore.getState().thinkingMode,
+          thinking,
           attachments: normalizedAttachments,
-          isTemporary,
-          temporaryPersonalized: useChatStore.getState().temporaryPersonalized,
           truncateFromMessageId,
           skipSaveUserMessage,
           signal: controller.signal,
@@ -170,6 +175,11 @@ export const useChatTurn = ({ sessionId, activeSpaceId, authenticated }) => {
 
             if (event.type === 'session_init') {
               currentSessionId = event.session_id;
+              if (accountId && event.preferences) {
+                usePreferencesStore.getState().applyChatPreferences(accountId, event.preferences);
+              } else if (!authenticated && !skipSaveUserMessage) {
+                useChatStore.getState().saveGuestChoices(activeModel, thinking);
+              }
               const savedAttachments = Array.isArray(event.attachments) ? event.attachments : null;
               if (savedAttachments) attachmentMetas = savedAttachments;
               if (event.user_message_id && (event.user_message_id !== resolvedUserMsgId || savedAttachments)) {
@@ -187,9 +197,10 @@ export const useChatTurn = ({ sessionId, activeSpaceId, authenticated }) => {
               useChatStore.getState().setActiveSessionId(event.session_id);
               if (!sessionId) {
                 const targetPath = authenticated
-                  ? withTemporary(`/c/${event.session_id}`, isTemporary)
+                  ? `/c/${event.session_id}`
                   : `/uc/${event.session_id}`;
-                navigate(targetPath, { replace: true });
+                acknowledgedPath.current = targetPath;
+                navigate(targetPath, { state: { spaceId: targetSpaceId } });
                 queryClient.invalidateQueries({ queryKey: ['sessions'] });
               }
             } else if (event.type === 'init') {
@@ -313,6 +324,7 @@ export const useChatTurn = ({ sessionId, activeSpaceId, authenticated }) => {
           } else if (controller.signal.aborted && (snapshot?.content.trim() || skipSaveUserMessage)) {
             // Stopped after text arrived (or while regenerating an existing message):
             // keep what came so far, marked stopped. The backend saves the same reply.
+            stoppedPrompt.current = resolvedUserMsgId;
             failedTurnRef.current = null;
             setMessages((previous) => [
               ...previous,
@@ -454,8 +466,7 @@ export const useChatTurn = ({ sessionId, activeSpaceId, authenticated }) => {
       ]);
 
       const turnId = createId();
-      activeTurnRef.current = turnId;
-      void runTurn(text, attachmentsOrFile, turnId, userMsgId, null, {
+      void runTurn(text, attachmentsOrFile, turnId, userMsgId, {
         truncateFromMessageId
       });
       return true;
@@ -489,8 +500,7 @@ export const useChatTurn = ({ sessionId, activeSpaceId, authenticated }) => {
       ]);
 
       const turnId = createId();
-      activeTurnRef.current = turnId;
-      void runTurn(trimmed, [], turnId, newUserMsgId, null, {
+      void runTurn(trimmed, [], turnId, newUserMsgId, {
         truncateFromMessageId: messageId,
         skipSaveUserMessage: false,
         earlier: authenticated && messages[targetIdx + 1] ? messages : null
@@ -516,13 +526,11 @@ export const useChatTurn = ({ sessionId, activeSpaceId, authenticated }) => {
     }
 
     const turnId = createId();
-    activeTurnRef.current = turnId;
     void runTurn(
       lastUserMessage.rawContent || lastUserMessage.content,
       [],
       turnId,
       lastUserMessage.id,
-      null,
       {
         truncateFromMessageId: isLastModel ? lastMsg.id : null,
         skipSaveUserMessage: true,
@@ -565,15 +573,13 @@ export const useChatTurn = ({ sessionId, activeSpaceId, authenticated }) => {
 
   return {
     messages,
-    setMessages,
     turnError,
     setTurnError,
-    failedTurnRef,
-    lastUserMessage,
-    runTurn,
     handleSend,
     handleEditPrompt,
     handleRegenerate,
-    handleRetry
+    handleRetry,
+    handleShowVersion,
+    switchingVersion
   };
 };

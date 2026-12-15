@@ -1,9 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, Route, Routes } from 'react-router';
+import { MemoryRouter, Outlet, Route, Routes } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ChatView } from './ChatView';
+import { useWorkspaceRoute } from '../../hooks/useWorkspaceRoute';
+
+const Workspace = () => <Outlet context={useWorkspaceRoute()} />;
 import { useAuthStore } from '../../store/useAuthStore';
 import { useChatStore } from '../../store/useChatStore';
 
@@ -32,7 +35,7 @@ describe('Versions of a prompt or reply', () => {
     Element.prototype.scrollTo ??= () => {};
     Element.prototype.scrollIntoView ??= () => {};
     useAuthStore.setState({ token: 'tok', user: { email: 'a@b.c' }, status: 'authenticated' });
-    useChatStore.setState({ isStreaming: false, prompt: '', isTemporaryChat: false });
+    useChatStore.setState({ isStreaming: false, prompt: '' });
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
       const u = String(url);
       calls.push(`${init?.method || 'GET'} ${u}`);
@@ -59,7 +62,9 @@ describe('Versions of a prompt or reply', () => {
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
         <MemoryRouter initialEntries={['/c/abc']}>
           <Routes>
-            <Route path="/c/:sessionId" element={<ChatView />} />
+            <Route element={<Workspace />}>
+              <Route path="/c/:sessionId" element={<ChatView />} />
+            </Route>
           </Routes>
         </MemoryRouter>
       </QueryClientProvider>

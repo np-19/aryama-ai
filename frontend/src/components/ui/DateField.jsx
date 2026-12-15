@@ -12,8 +12,8 @@ import { IconButton } from './IconButton';
 // Focus stays on the trigger while the calendar is open; arrows move a day or a week,
 // PageUp/PageDown a month, Home/End the week's ends, Enter picks, Escape closes.
 
-const STATE = 'border-line enabled:hover:border-line-strong focus:border-accent aria-expanded:border-accent';
-const INVALID = 'border-dashed border-ink';
+const STATE = '';
+const INVALID = '';
 const SIZES = { sm: 'h-7 px-2 text-small', md: 'h-8 px-2.5 text-small', lg: 'h-10 px-3 text-body' };
 const WEEKDAYS = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
 

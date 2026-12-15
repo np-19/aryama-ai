@@ -5,29 +5,33 @@ const createId = () =>
     ? crypto.randomUUID()
     : `tool-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 
-export const useChatStore = create((set, get) => ({
-  selectedModel:
-    typeof window !== 'undefined'
-      ? localStorage.getItem('bench.selectedModel')
-      : null,
-  setSelectedModel: (model) => {
-    if (typeof window !== 'undefined') {
-      if (model && !model.startsWith('connected:')) localStorage.setItem('bench.selectedModel', model);
-      else localStorage.removeItem('bench.selectedModel');
-    }
-    set({ selectedModel: model });
-  },
+function readGuestChoices() {
+  try {
+    return {
+      selectedModel: localStorage.getItem('bench.selectedModel'),
+      thinkingMode: localStorage.getItem('bench.thinkingMode') || 'balanced',
+    };
+  } catch {
+    return { selectedModel: null, thinkingMode: 'balanced' };
+  }
+}
 
-  // How hard reasoning models think: fast | balanced | deep. Ignored by other models.
-  thinkingMode:
-    typeof window !== 'undefined'
-      ? localStorage.getItem('bench.thinkingMode') || 'balanced'
-      : 'balanced',
-  setThinkingMode: (thinkingMode) => {
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('bench.thinkingMode', thinkingMode);
+export const useChatStore = create((set, get) => ({
+  ...readGuestChoices(),
+  selectedModelSpaceId: undefined,
+  thinkingOverride: null,
+  setSelectedModel: (selectedModel, selectedModelSpaceId) => set({ selectedModel, selectedModelSpaceId }),
+  setThinkingMode: (thinkingOverride) => set({ thinkingOverride }),
+  restoreGuestChoices: () => set({
+    ...readGuestChoices(), selectedModelSpaceId: undefined, thinkingOverride: null,
+  }),
+  saveGuestChoices: (model, thinking) => {
+    try {
+      if (model && !model.startsWith('connected:')) localStorage.setItem('bench.selectedModel', model);
+      if (thinking) localStorage.setItem('bench.thinkingMode', thinking);
+    } catch {
+      // Guest chat can still work without browser storage.
     }
-    set({ thinkingMode });
   },
 
   prompt: '',
@@ -65,25 +69,6 @@ export const useChatStore = create((set, get) => ({
   currentMemoriesUsed: [],
   activeSessionId: null,
   setActiveSessionId: (activeSessionId) => set({ activeSessionId }),
-  // Starts from the URL so a temporary link doesn't flash the normal screen first;
-  // AppShell keeps it in sync (and turns it off for guests).
-  isTemporaryChat:
-    typeof window !== 'undefined' &&
-    new URLSearchParams(window.location.search).get('temporary-chat') === 'true',
-  setIsTemporaryChat: (isTemporaryChat) => set({ isTemporaryChat }),
-  // Personalized temporary chats read memory (never write it). Default on, as in ChatGPT.
-  temporaryPersonalized:
-    typeof window !== 'undefined'
-      ? localStorage.getItem('bench.temporaryPersonalized') !== 'false'
-      : true,
-  setTemporaryPersonalized: (temporaryPersonalized) => {
-    try {
-      localStorage.setItem('bench.temporaryPersonalized', String(Boolean(temporaryPersonalized)));
-    } catch {
-      /* ignore */
-    }
-    set({ temporaryPersonalized: Boolean(temporaryPersonalized) });
-  },
   setCurrentMemoriesUsed: (currentMemoriesUsed) => set({ currentMemoriesUsed }),
   currentUsage: null,
   abortController: null,

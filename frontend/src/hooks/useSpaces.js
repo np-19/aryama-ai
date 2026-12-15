@@ -16,13 +16,13 @@ export const useSpaces = () => {
   });
 };
 
-export const useSpaceDetail = (spaceId) => {
+export const useSpaceDetail = (spaceId, { enabled = true } = {}) => {
   const authenticated = useAuthStore(isAuthenticated);
 
   return useQuery({
     queryKey: ['space', spaceId],
     queryFn: () => apiRequest(`/api/spaces/${spaceId}`),
-    enabled: authenticated && Boolean(spaceId),
+    enabled: authenticated && enabled && Boolean(spaceId),
     staleTime: 20 * 1000,
     retry: (count, error) => error?.status !== 401 && error?.status !== 404 && count < 1
   });
@@ -32,10 +32,10 @@ export const useCreateSpace = () => {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: ({ name, description = '', system_instruction = '' }) =>
+    mutationFn: ({ name, icon, description = '', system_instruction = '' }) =>
       apiRequest('/api/spaces', {
         method: 'POST',
-        body: { name, description, system_instruction }
+        body: { name, icon, description, system_instruction }
       }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['spaces'] });
@@ -52,7 +52,13 @@ export const useUpdateSpace = (spaceId) => {
         method: 'PATCH',
         body: payload
       }),
-    onSuccess: () => {
+    onSuccess: (updated) => {
+      queryClient.setQueryData(['spaces'], (spaces) =>
+        spaces?.map((space) => space.id === spaceId ? { ...space, ...updated } : space)
+      );
+      queryClient.setQueryData(['space', spaceId], (detail) =>
+        detail && { ...detail, space: { ...detail.space, ...updated } }
+      );
       queryClient.invalidateQueries({ queryKey: ['spaces'] });
       queryClient.invalidateQueries({ queryKey: ['space', spaceId] });
       queryClient.invalidateQueries({ queryKey: ['sessions'] });

@@ -1,9 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, Route, Routes } from 'react-router';
+import { Link, MemoryRouter, Outlet, Route, Routes } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ChatView } from './ChatView';
+import { useWorkspaceRoute } from '../../hooks/useWorkspaceRoute';
+
+const Workspace = () => (
+  <>
+    <Link to="/c/other">Open another chat</Link>
+    <Outlet context={useWorkspaceRoute()} />
+  </>
+);
 import { useAuthStore } from '../../store/useAuthStore';
 import { useChatStore } from '../../store/useChatStore';
 
@@ -33,8 +41,10 @@ const renderAt = (path) =>
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <MemoryRouter initialEntries={[path]}>
         <Routes>
-          <Route path="/" element={<ChatView />} />
-          <Route path="/c/:sessionId" element={<ChatView />} />
+          <Route element={<Workspace />}>
+            <Route path="/" element={<ChatView />} />
+            <Route path="/c/:sessionId" element={<ChatView />} />
+          </Route>
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>
@@ -50,7 +60,7 @@ describe('Stop generation', () => {
     Element.prototype.scrollTo ??= () => {};
     Element.prototype.scrollIntoView ??= () => {};
     useAuthStore.setState({ token: 'tok', user: { email: 'a@b.c' }, status: 'authenticated' });
-    useChatStore.setState({ isStreaming: false, prompt: '', isTemporaryChat: false });
+    useChatStore.setState({ isStreaming: false, prompt: '' });
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
       const u = String(url);
       if (u.includes('/api/chat/stream')) {
@@ -110,6 +120,22 @@ describe('Stop generation', () => {
       expect(screen.getByText(/Partial reply/)).toBeInTheDocument();
     });
   }
+
+  it('aborts the active turn when navigating to a different chat', async () => {
+    newChat = false;
+    const user = userEvent.setup();
+    renderAt('/c/abc');
+    await screen.findByText('Earlier answer');
+    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Leave this turn');
+    await user.click(screen.getByRole('button', { name: 'Send message' }));
+    await screen.findByText('Partial reply');
+
+    await user.click(screen.getByRole('link', { name: 'Open another chat' }));
+
+    expect(streamSignal.aborted).toBe(true);
+    expect(screen.queryByText('Partial reply')).toBeNull();
+    expect(screen.queryByText('Leave this turn')).toBeNull();
+  });
 
   it('does not resend the message when stopped before any text', async () => {
     token = '';

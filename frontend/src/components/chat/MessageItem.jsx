@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Check, Copy, FileText, Pencil, RotateCw, UserRound, X } from 'lucide-react';
+import { Check, Copy, FileText, Pencil, RotateCw } from 'lucide-react';
 import { toast } from 'sonner';
-import { BenchMark } from '../ui/BenchMark';
 import { Button } from '../ui/Button';
 import { PlainButton } from '../ui/ListRow';
 import { Textarea } from '../ui/Field';
@@ -19,9 +18,17 @@ import { cn } from '../../lib/cn';
 import { Tag } from '../ui/Tag';
 
 const ActionButton = ({ icon, label, onClick, disabled }) => (
-  <Button variant="ghost" size="mini" mono onClick={onClick} disabled={disabled}>
+  <Button
+    variant="ghost"
+    size="mini"
+    aria-label={label}
+    title={label}
+    className="message-action rounded-lg text-muted hover:text-ink"
+    onClick={onClick}
+    disabled={disabled}
+  >
     {icon}
-    {label}
+    <span className="message-action-label">{label}</span>
   </Button>
 );
 
@@ -30,6 +37,7 @@ const STOP_LABELS = {
   length: 'Cut off at length limit',
   repetition: 'Cut off: repeating'
 };
+const EMPTY_ITEMS = [];
 
 async function getAttachmentSource(path, signal) {
   const response = await apiRequest(path, { signal, rawResponse: true });
@@ -90,10 +98,10 @@ function MessageAttachment({ attachment, onPreview }) {
     return (
       <PlainButton
         onClick={openPreview}
-        className="flex items-center gap-2 border border-line bg-panel p-1 pr-2 text-left transition-colors hover:border-ink"
+        className="chat-air-att-pill p-1 pr-3 text-left"
         title={`Preview ${name}`}
       >
-        <img src={previewUrl} alt="" className="size-8 shrink-0 border border-line object-cover" />
+        <img src={previewUrl} alt="" className="size-7 shrink-0 rounded-full object-cover" />
         <span className="max-w-[160px] truncate font-mono text-caption text-ink">{name}</span>
       </PlainButton>
     );
@@ -119,12 +127,12 @@ function MessageAttachment({ attachment, onPreview }) {
   return (
     <Chip
       {...(path && { onClick: download, disabled: downloading })}
-      className={cn('flex items-center gap-2 border border-line bg-panel px-2.5 py-1.5', path && 'hover:border-ink')}
+      className="chat-air-att-pill"
       title={path ? `Download ${name}` : name}
     >
       <FileText className="size-3.5 shrink-0 text-muted" />
       <span className="max-w-[180px] truncate font-mono text-caption text-ink">{name}</span>
-      {attachment.size ? <span className="meta text-caption text-note">{formatBytes(attachment.size)}</span> : null}
+      {attachment.size ? <span className="meta text-caption text-faint">{formatBytes(attachment.size)}</span> : null}
     </Chip>
   );
 }
@@ -149,8 +157,8 @@ export const MessageItem = ({
   const reasoningEndedAt = useChatStore((state) => state.reasoningEndedAt);
   const isUser = message.role === 'user';
   const isStreaming = Boolean(message.isStreaming);
-  const tools = message.tools || [];
-  const images = message.images || [];
+  const tools = message.tools || EMPTY_ITEMS;
+  const images = message.images || EMPTY_ITEMS;
   const attachments = message.attachments || [];
   const usage = message.usage || null;
   const visibleTools = tools.filter((tool) => !isUtilityTool(tool.name));
@@ -181,94 +189,45 @@ export const MessageItem = ({
     }
   };
 
-  return (
-    <article className="group border-t border-line py-5 first:border-t-0 sm:py-6">
-      <header className="mb-3 flex items-center justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-2">
-          <span
-            className={cn(
-              'flex size-5 shrink-0 items-center justify-center border',
-              isUser
-                ? 'border-line-strong bg-raised text-muted'
-                : 'border-ink bg-inverse text-inverse-ink'
-            )}
-          >
-            {isUser ? (
-              <UserRound className="size-3" />
-            ) : (
-              <BenchMark className="size-3" />
-            )}
-          </span>
-          <span className="font-mono text-caption font-medium uppercase tracking-[0.14em] text-ink">
-            {isUser ? 'You' : 'Aryama'}
-          </span>
-          {!isUser && message.model && showModel && (
-            <>
-              <span className="text-caption text-note select-none">|</span>
-              <span className="font-mono text-caption tracking-wide text-muted">
-                {formatModelLabel(message.model)}
-              </span>
-            </>
-          )}
-          {!isUser && !isStreaming && tools.length > 0 && <SourcesButton tools={tools} />}
-          {message.createdAt && (
-            <span className="flex items-center gap-2 transition-opacity md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100">
-              <span className="text-caption text-note select-none">|</span>
-              <time dateTime={message.createdAt} className="font-mono text-caption text-note">
-                {formatTime(message.createdAt)}
-              </time>
-            </span>
-          )}
-          {message.interrupted && (
-            <Tag tone="dashed">
-              {STOP_LABELS[message.stopReason] || 'Interrupted'}
-            </Tag>
-          )}
-        </div>
-
-        {!isStreaming && !editing && (
-          <div className="flex shrink-0 items-center gap-1 opacity-100 transition-opacity md:opacity-0 md:group-focus-within:opacity-100 md:group-hover:opacity-100">
-            <ActionButton
-              icon={copied ? <Check className="size-3" /> : <Copy className="size-3" />}
-              label={copied ? 'Copied' : 'Copy'}
-              onClick={copyMessage}
-            />
-            {isUser && onEditPrompt && (
-              <ActionButton icon={<Pencil className="size-3" />} label="Edit" onClick={startEdit} />
-            )}
-            {!isUser && onRegenerate && (
-              <ActionButton
-                icon={<RotateCw className="size-3" />}
-                label="Regenerate"
-                onClick={onRegenerate}
+  if (isUser) {
+    return (
+      <article className="group chat-air-message chat-air-message--user flex flex-col items-end">
+        {attachments.length > 0 && (
+          <div className="mb-2 flex max-w-[min(84%,56ch)] flex-wrap justify-end gap-1.5">
+            {attachments.map((attachment, idx) => (
+              <MessageAttachment
+                key={attachment.id || `${attachment.filename || attachment.name}-${idx}`}
+                attachment={attachment}
+                onPreview={setLightboxUrl}
               />
-            )}
+            ))}
           </div>
         )}
-      </header>
 
-      {isUser ? (
-        <div className="border border-line bg-raised px-4 py-3 text-body leading-7 text-ink">
-          {attachments.length > 0 && (
-            <div className="mb-2.5 flex flex-wrap gap-2">
-              {attachments.map((attachment, idx) => (
-                <MessageAttachment
-                  key={attachment.id || `${attachment.filename || attachment.name}-${idx}`}
-                  attachment={attachment}
-                  onPreview={setLightboxUrl}
-                />
-              ))}
-            </div>
+        <div
+          className={cn(
+            'chat-air-user-bubble text-body leading-7 [overflow-wrap:anywhere]',
+            editing && 'chat-air-user-bubble--editing'
           )}
-
+        >
           {editing ? (
-            <div className="space-y-2.5">
+            <div className="space-y-3">
               <Textarea
-                rows={3}
+                variant="bare"
+                rows={1}
                 autoFocus
                 aria-label="Edit message"
                 value={editDraft}
-                onChange={(e) => setEditDraft(e.target.value)}
+                ref={(el) => {
+                  if (!el) return;
+                  el.style.height = 'auto';
+                  el.style.height = `${Math.min(el.scrollHeight, 240)}px`;
+                }}
+                onChange={(e) => {
+                  setEditDraft(e.target.value);
+                  e.target.style.height = 'auto';
+                  e.target.style.height = `${Math.min(e.target.scrollHeight, 240)}px`;
+                }}
                 onKeyDown={(e) => {
                   if (e.key === 'Escape') {
                     e.preventDefault();
@@ -278,32 +237,32 @@ export const MessageItem = ({
                     submitEdit();
                   }
                 }}
-                className="resize-y p-2.5 text-body leading-6"
+                className="w-full max-h-60 resize-none overflow-y-auto border-0 bg-transparent px-0.5 py-0.5 text-body leading-7 focus:outline-none focus-visible:outline-none"
               />
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="meta text-caption text-note">
                   {onShowVersion
                     ? 'The current version and its replies are kept'
                     : 'Editing replaces turns after this message'}
                 </span>
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-2">
                   <Button
                     type="button"
-                    size="xs"
+                    size="sm"
                     variant="ghost"
+                    className="rounded-full bg-surface-tertiary/70 px-3.5 hover:bg-surface-tertiary"
                     onClick={() => setEditing(false)}
                   >
-                    <X className="size-3" />
                     Cancel
                   </Button>
                   <Button
                     type="button"
-                    size="xs"
+                    size="sm"
                     variant="primary"
+                    className="rounded-full px-4"
                     onClick={submitEdit}
                     disabled={!editDraft.trim()}
                   >
-                    <Check className="size-3" />
                     Save and send
                   </Button>
                 </div>
@@ -313,91 +272,168 @@ export const MessageItem = ({
             <p className="whitespace-pre-wrap">{message.content}</p>
           )}
         </div>
-      ) : (
-        <div className="min-w-0">
-          {showReasoning && (
-            <ThinkingTrace
-              text={streamingReasoning}
-              startedAt={reasoningStartedAt}
-              endedAt={reasoningEndedAt}
-            />
-          )}
 
-          {tools.length > 0 && <StepsBlock tools={tools} isStreaming={isStreaming} />}
+        {!editing && (
+          <div className="mt-1.5 flex flex-wrap items-center justify-end gap-1.5 opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100">
+            {onShowVersion && (
+              <VersionSwitcher message={message} onShow={onShowVersion} disabled={versionsLocked} compact />
+            )}
+            {message.createdAt && (
+              <time dateTime={message.createdAt} className="px-1 font-mono text-caption tabular-nums text-faint">
+                {formatTime(message.createdAt)}
+              </time>
+            )}
+            {!isStreaming && (
+              <>
+                <ActionButton
+                  icon={copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+                  label={copied ? 'Copied' : 'Copy'}
+                  onClick={copyMessage}
+                />
+                {onEditPrompt && (
+                  <ActionButton icon={<Pencil className="size-3.5" />} label="Edit" onClick={startEdit} />
+                )}
+              </>
+            )}
+          </div>
+        )}
+      </article>
+    );
+  }
 
-          {images.length > 0 && (
-            // Shown at their own size (up to the column) next to each other,
-            // not letterboxed in a fixed 16:10 box.
-            <div className="my-4 flex flex-wrap items-start gap-3">
-              {images.map((image, index) => {
-                const url = assetUrl(image);
-                return (
+  return (
+    <article className="group chat-air-message chat-air-message--model">
+      <div className="min-w-0 max-w-[68ch]">
+        {showReasoning && (
+          <ThinkingTrace
+            text={streamingReasoning}
+            startedAt={reasoningStartedAt}
+            endedAt={reasoningEndedAt}
+          />
+        )}
+
+        {tools.length > 0 && <StepsBlock tools={tools} isStreaming={isStreaming} />}
+
+        {images.length > 0 && (
+          // Shown at their own size (up to the column) next to each other,
+          // not letterboxed in a fixed 16:10 box.
+          <div className="my-4 flex flex-wrap items-start gap-3">
+            {images.map((image, index) => {
+              const url = assetUrl(image);
+              const description = `Generated image ${index + 1}`;
+              return (
+                <PlainButton
+                  key={`${url}-${index}`}
+                  aria-label={`Preview ${description.toLowerCase()}`}
+                  onClick={() => setLightboxUrl(url)}
+                  className="max-w-full cursor-zoom-in rounded-2xl"
+                >
                   <img
-                    key={`${url}-${index}`}
                     src={url}
-                    alt={`Generated image ${index + 1}`}
+                    alt={description}
                     loading="lazy"
-                    onClick={() => setLightboxUrl(url)}
-                    className="block h-auto max-h-[28rem] w-auto max-w-full cursor-zoom-in border border-line bg-raised"
+                    className="block h-auto max-h-[28rem] w-auto max-w-full rounded-2xl bg-surface-secondary"
                   />
-                );
-              })}
-            </div>
-          )}
+                </PlainButton>
+              );
+            })}
+          </div>
+        )}
 
-          {message.content ? (
-            <>
-              <MessageContent
-                content={message.content}
-                tools={tools}
-                shownImages={images}
-                isStreaming={isStreaming}
-                showCaret={isStreaming}
-              />
-            </>
-          ) : thinkingNow ? null : isStreaming ? (
-            <div className="flex items-center gap-2 py-1 font-mono text-caption uppercase tracking-[0.12em] text-muted">
-              <span className="size-1.5 animate-pulse bg-ink" />
+        {message.content ? (
+          <MessageContent
+            content={message.content}
+            tools={tools}
+            shownImages={images}
+            isStreaming={isStreaming}
+            showCaret={isStreaming}
+          />
+        ) : thinkingNow ? null : isStreaming ? (
+          <div className="flex items-center gap-2 py-1 text-small text-muted">
+            <span className="size-1.5 animate-pulse rounded-full bg-accent" />
+            <span>
               {runningTool
                 ? toolRunningText(runningTool.name)
                 : activeAttachments.length > 0
                   ? `Reading ${activeAttachments.length} ${activeAttachments.length === 1 ? 'file' : 'files'}`
-                  : 'Generating'}
-            </div>
-          ) : (
-            <p className="font-mono text-caption uppercase tracking-[0.1em] text-note">
-              No content
-            </p>
-          )}
+                  : 'Thinking…'}
+            </span>
+          </div>
+        ) : (
+          <p className="font-mono text-caption text-note">
+            No content
+          </p>
+        )}
 
-          {showTurnTokens && usage && !isStreaming && (
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2 font-mono text-caption text-muted">
-              <span title="Input and output tokens summed across all model calls for this reply">
-                Turn total {usage.estimated ? '~' : ''}{usage.totalTokens.toLocaleString()} tokens
-                {' · '}{usage.inputTokens.toLocaleString()} in · {usage.outputTokens.toLocaleString()} out
-                {usage.llmCalls > 1 ? ' · ' + usage.llmCalls + ' model calls' : ''}
-              </span>
-              {usage.contextTokens > 0 && (
-                <Button
-                  variant="ghost"
-                  size="mini"
-                  mono
-                  onClick={() => openSettings('usage')}
-                  title="Context used by the last model call. Open usage settings."
-                  className="-mr-1.5"
-                >
-                  Context {(usage.contextEstimated ?? usage.estimated) ? '~' : ''}
-                  {usage.contextTokens.toLocaleString()}
-                </Button>
+        {!isStreaming && (
+          <footer className="chat-air-footer">
+            <div className="flex flex-wrap items-center gap-1">
+              <ActionButton
+                icon={copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+                label={copied ? 'Copied' : 'Copy'}
+                onClick={copyMessage}
+              />
+              {onRegenerate && (
+                <ActionButton
+                  icon={<RotateCw className="size-3.5" />}
+                  label="Regenerate"
+                  onClick={onRegenerate}
+                />
+              )}
+              {tools.length > 0 && <SourcesButton tools={tools} />}
+              {onShowVersion && (
+                <VersionSwitcher message={message} onShow={onShowVersion} disabled={versionsLocked} compact />
+              )}
+              {message.interrupted && (
+                <Tag tone="strong" className="min-w-0 max-w-full [overflow-wrap:anywhere]">
+                  {STOP_LABELS[message.stopReason] || 'Interrupted'}
+                </Tag>
               )}
             </div>
-          )}
-        </div>
-      )}
 
-      {onShowVersion && !editing && (
-        <VersionSwitcher message={message} onShow={onShowVersion} disabled={versionsLocked} />
-      )}
+            {(message.createdAt || (message.model && showModel)) && (
+              <div className="flex items-center gap-2 font-mono text-caption tabular-nums text-faint">
+                {message.model && showModel && (
+                  <span className="min-w-0 [overflow-wrap:anywhere]">
+                    {formatModelLabel(message.model)}
+                  </span>
+                )}
+                {message.model && showModel && message.createdAt && (
+                  <span aria-hidden="true" className="select-none">·</span>
+                )}
+                {message.createdAt && (
+                  <time dateTime={message.createdAt}>
+                    {formatTime(message.createdAt)}
+                  </time>
+                )}
+              </div>
+            )}
+          </footer>
+        )}
+
+        {showTurnTokens && usage && !isStreaming && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-line/60 pt-2 font-mono text-caption text-muted">
+            <span title="Input and output tokens summed across all model calls for this reply">
+              Turn total {usage.estimated ? '~' : ''}{usage.totalTokens.toLocaleString()} tokens
+              {' · '}{usage.inputTokens.toLocaleString()} in · {usage.outputTokens.toLocaleString()} out
+              {usage.llmCalls > 1 ? ' · ' + usage.llmCalls + ' model calls' : ''}
+            </span>
+            {usage.contextTokens > 0 && (
+              <Button
+                variant="ghost"
+                size="mini"
+                mono
+                onClick={() => openSettings('usage')}
+                title="Context used by the last model call. Open usage settings."
+                className="-mr-1.5"
+              >
+                Context {(usage.contextEstimated ?? usage.estimated) ? '~' : ''}
+                {usage.contextTokens.toLocaleString()}
+              </Button>
+            )}
+          </div>
+        )}
+      </div>
     </article>
   );
 };

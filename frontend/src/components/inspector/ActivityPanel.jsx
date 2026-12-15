@@ -1,39 +1,18 @@
-import { ArrowLeft } from 'lucide-react';
+import { Activity, ArrowLeft } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { useUIStore } from '../../store/useUIStore';
-import { useChatStore } from '../../store/useChatStore';
-import { useSessionDetail } from '../../hooks/useSessions';
-import { useActiveSession } from '../../hooks/useActiveSession';
-import { useInspectorTimeline } from '../../hooks/useInspectorTimeline';
 import { formatDuration } from '../../lib/format';
 import { isUtilityTool, toolLabel, toolShort } from '../../lib/constants';
 import { Tag } from '../ui/Tag';
 import { CopyTextBlock, StatusBadge, StatusDot, TimelineRow, TurnTimeline } from './TurnTimeline';
 
-export const ActivityPanel = () => {
-  const { sessionId, enabled } = useActiveSession();
-  const sessionQuery = useSessionDetail(sessionId, { enabled });
+export const ActivityPanel = ({ turns }) => {
   const activeTool = useUIStore((state) => state.activeTool);
   const setActiveTool = useUIStore((state) => state.setActiveTool);
   const clearActiveTool = useUIStore((state) => state.clearActiveTool);
-  const currentTools = useChatStore((state) => state.currentTools);
-  const currentImages = useChatStore((state) => state.currentImages);
-  const isStreaming = useChatStore((state) => state.isStreaming);
-  const activePrompt = useChatStore((state) => state.activePrompt);
-  const activeAttachments = useChatStore((state) => state.activeAttachments);
-
-  const { turns } = useInspectorTimeline({
-    messages: sessionQuery.data?.messages || [],
-    isStreaming,
-    activePrompt,
-    currentTools,
-    currentImages,
-    activeAttachments
-  });
-
   if (activeTool) {
     return (
-      <div className="space-y-4 p-3">
+      <div className="space-y-4 p-4">
         <Button
           variant="ghost"
           size="sm"
@@ -55,7 +34,7 @@ export const ActivityPanel = () => {
                 <Tag tone="subtle">Utility</Tag>
               )}
             </div>
-            <h3 className="mt-1 font-mono text-body font-semibold tracking-[-0.01em]">
+            <h3 className="mt-1 break-words text-body font-semibold tracking-[-0.01em]">
               {activeTool.name}
             </h3>
             <p className="mt-0.5 text-small text-muted">
@@ -79,19 +58,10 @@ export const ActivityPanel = () => {
 
   if (turns.length === 0) {
     return (
-      <div className="p-5">
-        <p className="label">No tool activity yet</p>
-        <p className="mt-2 text-small leading-6 text-muted">
-          Run a task or question. Any tools used during each conversation turn
-          (including utility tools like Clock & Calculator) will appear here
-          with their arguments and execution traces.
-        </p>
-        <div className="mt-5 border border-line bg-raised p-3">
-          <p className="label">Available tools</p>
-          <p className="mt-2 font-mono text-caption leading-6 text-muted">
-            TIME · CALC · WEB · READ · CODE · RAG · HIST · MEM
-          </p>
-        </div>
+      <div className="inspector-empty">
+        <Activity aria-hidden="true" className="size-5 text-muted" />
+        <h3 className="mt-3 text-body font-semibold">No activity yet</h3>
+        <p className="mt-1 text-small text-muted">Tool calls and their results appear here as you chat.</p>
       </div>
     );
   }

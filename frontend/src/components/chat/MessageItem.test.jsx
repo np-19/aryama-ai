@@ -2,11 +2,12 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MessageItem } from './MessageItem';
+import { Lightbox } from '../overlays/Lightbox';
 import { useUIStore } from '../../store/useUIStore';
 
 afterEach(() => {
   vi.restoreAllMocks();
-  useUIStore.setState({ showTurnTokens: false });
+  useUIStore.setState({ showTurnTokens: false, lightboxUrl: null });
 });
 
 it('shows exact total and context counts independently', () => {
@@ -50,4 +51,30 @@ it('renders a fenced block as code, never as a diagram', () => {
   expect(container.querySelector('pre')).toHaveTextContent('graph TD');
   expect(container.querySelector('[data-streamdown="mermaid"]')).toBeNull();
   expect(container.querySelector('.mermaid-view')).toBeNull();
+});
+
+it('previews an embedded image by keyboard and preserves its separate linked destination', async () => {
+  const user = userEvent.setup();
+  const renderReply = () => (
+    <>
+      <MessageItem message={{
+        id: 'reply',
+        role: 'model',
+        content: '[![Research sketch](/aryama.svg)](/s/research)'
+      }} />
+      <Lightbox />
+    </>
+  );
+  const { rerender } = render(renderReply());
+
+  const thumbnail = screen.getByRole('button', { name: 'Preview image: Research sketch' });
+  expect(thumbnail.closest('a')).toBeNull();
+  expect(screen.getByRole('link', { name: 'Open image link' })).toHaveAttribute('href', '/s/research');
+  thumbnail.focus();
+  await user.keyboard('{Enter}');
+  expect(screen.getByRole('link', { name: 'Open original' })).toHaveAttribute('href', '/aryama.svg');
+  rerender(renderReply());
+  expect(screen.getByRole('button', { name: 'Preview image: Research sketch' })).toBe(thumbnail);
+  await user.keyboard('{Escape}');
+  expect(thumbnail).toHaveFocus();
 });

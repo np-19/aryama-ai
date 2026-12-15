@@ -1,22 +1,20 @@
-import { useNavigate, useParams } from 'react-router';
+import { useMatch, useNavigate } from 'react-router';
 import { AlertCircle, LogIn, Trash2, X } from 'lucide-react';
 import { Modal } from '../ui/Modal';
 import { Button } from '../ui/Button';
 import { useUIStore } from '../../store/useUIStore';
-import { clearGuestSessionId } from '../../lib/api';
+import { clearGuestSessionId, getGuestSessionId } from '../../lib/api';
 import { IconButton } from '../ui/IconButton';
+import { QUICK_CHAT_PATH } from '../../lib/constants';
 
 export const UnsavedChatModal = () => {
   const navigate = useNavigate();
-  const { sessionId } = useParams();
+  const activeSessionId = useMatch('/uc/:sessionId')?.params.sessionId;
+  const quickPage = useMatch(QUICK_CHAT_PATH);
   const open = useUIStore((state) => state.unsavedChatModalOpen);
-  const context = useUIStore((state) => state.unsavedChatModalContext);
   const setOpen = useUIStore((state) => state.setUnsavedChatModalOpen);
-  const requestComposerFocus = useUIStore((state) => state.requestComposerFocus);
 
-  if (!open) return null;
-
-  const isHome = context === 'home';
+  const sessionId = activeSessionId || (quickPage ? getGuestSessionId() : null);
 
   const handleClear = () => {
     clearGuestSessionId();
@@ -26,8 +24,8 @@ export const UnsavedChatModal = () => {
       /* ignore */
     }
     setOpen(false);
-    navigate('/', { replace: true });
-    requestComposerFocus();
+    useUIStore.getState().requestComposerFocus();
+    navigate(QUICK_CHAT_PATH, { replace: true });
   };
 
   const handleSignIn = () => {
@@ -51,14 +49,14 @@ export const UnsavedChatModal = () => {
     <Modal
       open={open}
       onClose={() => setOpen(false)}
-      ariaLabel={isHome ? 'Return to homepage confirmation' : 'Start new chat confirmation'}
+      ariaLabel="Start new chat confirmation"
       className="w-full max-w-md border border-line bg-panel p-6"
     >
       <div className="flex items-start justify-between gap-4">
         <div className="flex items-center gap-2 text-ink">
           <AlertCircle className="h-5 w-5 text-note" />
           <h2 className="text-title font-semibold tracking-[-0.015em]">
-            {isHome ? 'Leave current chat?' : 'Start new chat?'}
+            Start new chat?
           </h2>
         </div>
         <IconButton
@@ -70,9 +68,7 @@ export const UnsavedChatModal = () => {
       </div>
 
       <p className="mt-3 text-small leading-relaxed text-muted">
-        {isHome
-          ? 'Your current chat is in guest mode and not saved to an account. Returning to the homepage will clear this conversation.'
-          : 'Your current chat is in guest mode and not saved to an account. Starting a new chat will clear this conversation.'}
+        Starting a new guest chat removes your current chat from Quick Chat on this browser.
       </p>
 
       <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
@@ -82,7 +78,7 @@ export const UnsavedChatModal = () => {
           className="w-full sm:w-auto"
         >
           <Trash2 className="size-3.5" />
-          {isHome ? 'Discard and go home' : 'Discard chat'}
+          Discard chat
         </Button>
         <Button
           variant="primary"

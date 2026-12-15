@@ -14,15 +14,6 @@ const SIZES = {
   lg: 'size-8 [&>svg]:size-4'
 };
 
-const VARIANTS = {
-  ghost: 'border-transparent text-muted hover:bg-hover hover:text-ink aria-expanded:bg-hover aria-expanded:text-ink',
-  outline: 'border-line text-muted hover:border-line-strong hover:text-ink',
-  primary: 'border-accent bg-accent text-accent-ink hover:opacity-90',
-  danger: 'border-transparent text-muted hover:bg-hover hover:text-danger'
-};
-
-const PRESSED = 'border-accent bg-accent text-accent-ink';
-
 export const IconButton = forwardRef(function IconButton(
   { label, title, size = 'md', variant = 'ghost', pressed, className, children, type = 'button', ...props },
   ref
@@ -32,12 +23,12 @@ export const IconButton = forwardRef(function IconButton(
       ref={ref}
       type={type}
       aria-label={label}
+      data-variant={pressed ? 'primary' : variant}
       title={title ?? label}
       aria-pressed={pressed === undefined ? undefined : Boolean(pressed)}
       className={cn(
-        'inline-flex shrink-0 items-center justify-center rounded-bench border transition-colors disabled:pointer-events-none disabled:opacity-40 [&>svg]:shrink-0',
+        'ui-action ui-icon-button inline-flex shrink-0 items-center justify-center [&>svg]:shrink-0',
         SIZES[size] || SIZES.md,
-        pressed ? PRESSED : VARIANTS[variant] || VARIANTS.ghost,
         className
       )}
       {...props}

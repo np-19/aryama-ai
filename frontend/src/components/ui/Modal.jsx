@@ -1,8 +1,9 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion as Motion } from 'framer-motion';
 import { cn } from '../../lib/cn';
-import { MOTION_TRANSITION, fadeScale, useMotionSafe } from '../../lib/motion';
+import { dialogMotion, drawerMotion, scrimMotion, usePrefersReducedMotion } from '../../lib/motion';
+import { MotionSurface } from './MotionSurface';
 
 const FOCUSABLE =
   'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -10,15 +11,21 @@ const FOCUSABLE =
 export const Modal = ({
   open,
   onClose,
+  onEscape = onClose,
   children,
   ariaLabel,
   className,
-  backdropClassName,
+  scrimClassName = 'bg-scrim',
   align = 'center',
   initialFocusRef
 }) => {
   const panelRef = useRef(null);
-  const reducedMotion = useMotionSafe();
+  const reducedMotion = usePrefersReducedMotion();
+  const escapeRef = useRef(onEscape);
+
+  useLayoutEffect(() => {
+    escapeRef.current = onEscape;
+  }, [onEscape]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -27,20 +34,24 @@ export const Modal = ({
     const panel = panelRef.current;
     const focusTarget = initialFocusRef?.current || panel?.querySelector(FOCUSABLE) || panel;
 
-    const focusTimer = window.setTimeout(() => focusTarget?.focus?.(), 0);
+    const focusTimer = window.setTimeout(() => {
+      if (initialFocusRef?.current || !panel?.contains(document.activeElement)) {
+        focusTarget?.focus({ preventScroll: true });
+      }
+    }, 0);
 
     const handleKeyDown = (event) => {
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
-        onClose();
+        escapeRef.current();
         return;
       }
 
       if (event.key !== 'Tab' || !panel) return;
 
       const nodes = Array.from(panel.querySelectorAll(FOCUSABLE)).filter(
-        (element) => element.offsetParent !== null
+        (element) => element.offsetParent !== null && element.tabIndex >= 0
       );
 
       if (nodes.length === 0) {
@@ -65,31 +76,45 @@ export const Modal = ({
     return () => {
       window.clearTimeout(focusTimer);
       document.removeEventListener('keydown', handleKeyDown, true);
-      previousFocus?.focus?.();
+      if (document.activeElement === document.body || panel?.contains(document.activeElement)) {
+        previousFocus?.focus?.({ preventScroll: true });
+      }
     };
-  }, [open, onClose, initialFocusRef]);
+  }, [open, initialFocusRef]);
 
-  const panelVariants = fadeScale(reducedMotion, { scale: 0.99, y: 4 });
+  const fullscreen = align === 'fullscreen';
+  const panelVariants = align === 'left'
+    ? drawerMotion(reducedMotion, '-100%')
+    : align === 'right'
+      ? drawerMotion(reducedMotion, '100%')
+      : dialogMotion(reducedMotion, fullscreen);
 
   return createPortal(
     <AnimatePresence>
       {open && (
-        <Motion.div
-          key="modal-backdrop"
-          data-modal-open="true"
+        <MotionSurface
+          key="modal"
+          modal
           className={cn(
-            'fixed inset-0 z-[80] flex justify-center overflow-y-auto p-4',
-            align === 'top' ? 'items-start pt-[12vh]' : 'items-center',
-            backdropClassName || 'bg-scrim'
+            'fixed inset-0 z-[80] flex',
+            fullscreen ? 'overflow-hidden' : 'overflow-y-auto',
+            align === 'left' && 'items-stretch justify-start',
+            align === 'right' && 'items-stretch justify-end',
+            align === 'top' && 'items-start justify-center p-4 pt-[12vh]',
+            align === 'center' && 'items-center justify-center p-4'
           )}
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: reducedMotion ? 0 : 0.16 }}
+          initial="initial"
+          animate="animate"
+          exit="exit"
           onMouseDown={(event) => {
             if (event.target === event.currentTarget) onClose();
           }}
         >
+          <Motion.div
+            aria-hidden="true"
+            className={cn('pointer-events-none fixed inset-0', scrimClassName)}
+            variants={scrimMotion(reducedMotion)}
+          />
           <Motion.div
             ref={panelRef}
             role="dialog"
@@ -97,18 +122,16 @@ export const Modal = ({
             aria-label={ariaLabel}
             tabIndex={-1}
             variants={panelVariants}
-            initial="initial"
-            animate="animate"
-            exit="exit"
-            transition={MOTION_TRANSITION}
             className={cn(
-              'relative my-auto w-full border border-line-strong bg-panel shadow-none outline-none',
+              'w-full border border-line bg-panel outline-none',
+              fullscreen ? 'absolute inset-0' : 'relative my-auto',
+              (align === 'center' || align === 'top') && 'rounded-surface shadow-surface',
               className
             )}
           >
             {children}
           </Motion.div>
-        </Motion.div>
+        </MotionSurface>
       )}
     </AnimatePresence>,
     document.body

@@ -1,60 +1,129 @@
-import { render, screen, within } from '@testing-library/react';
+import { render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it } from 'vitest';
-import { ColoursSection, TextSizeSection } from './SettingsModal';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { MemoryRouter } from 'react-router';
+import { ColoursSection, SettingsModal, TextSizeSection } from './SettingsModal';
+import { usePalette } from '../../hooks/usePalette';
 import { useUIStore } from '../../store/useUIStore';
+import { useAuthStore } from '../../store/useAuthStore';
+import { usePreferencesStore } from '../../store/usePreferencesStore';
+import { DEFAULT_PALETTE } from '../../lib/palette';
 
-describe('Settings → Colours', () => {
+describe('Settings appearance', () => {
   beforeEach(() => {
     localStorage.clear();
-    useUIStore.setState({ appPalette: 'soft', accent: 'blue', textSize: 'default' });
+    useUIStore.setState({ appPalette: DEFAULT_PALETTE, accent: 'blue', textSize: 'default' });
   });
 
-  it('picks an accent hue; the hue row is disabled for mono', async () => {
+  it('allows choosing a hue in Soft and disables hues in B&W and Mono', async () => {
     const user = userEvent.setup();
     render(<ColoursSection />);
-    const hues = screen.getByRole('group', { name: 'Accent hue' });
-    expect(within(hues).getAllByRole('button')).toHaveLength(7);
-    expect(within(hues).getByRole('button', { name: 'blue' })).toHaveAttribute('aria-pressed', 'true');
+    const styles = within(screen.getByRole('group', { name: 'App accent' }));
+    const hues = within(screen.getByRole('group', { name: 'Accent hue' }));
+    const green = hues.getByRole('button', { name: 'green' });
+    expect(green).toBeDisabled();
 
-    await user.click(within(hues).getByRole('button', { name: 'green' }));
+    await user.click(styles.getByRole('button', { name: 'Mono' }));
+    expect(green).toBeDisabled();
+    expect(screen.getByText(/Mono has no hue/)).toBeInTheDocument();
+
+    await user.click(styles.getByRole('button', { name: 'Soft' }));
+    expect(hues.getAllByRole('button')).toHaveLength(7);
+    expect(hues.getByRole('button', { name: 'blue' })).toHaveAttribute('aria-pressed', 'true');
+    await user.click(green);
     expect(useUIStore.getState().accent).toBe('green');
     expect(localStorage.getItem('bench.accent')).toBe('green');
-    // Each swatch previews its hue in the current style.
-    expect(within(hues).getByRole('button', { name: 'green' })).toHaveAttribute('data-app-palette', 'soft');
 
-    await user.click(within(screen.getByRole('group', { name: 'App accent' })).getByRole('button', { name: 'mono' }));
-    expect(within(hues).getByRole('button', { name: 'teal' })).toBeDisabled();
-    expect(screen.getByText(/Mono uses ink/)).toBeInTheDocument();
+    await user.click(styles.getByRole('button', { name: 'B&W' }));
+    expect(green).toBeDisabled();
+    expect(green).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByText(/B&W has no hue/)).toBeInTheDocument();
   });
 
-  it('sets the text size', async () => {
+  it('sets and persists the text size', async () => {
     const user = userEvent.setup();
     render(<TextSizeSection />);
-    const group = screen.getByRole('group', { name: 'Text size' });
-    expect(within(group).getByRole('button', { name: 'default' })).toHaveAttribute('aria-pressed', 'true');
-    await user.click(within(group).getByRole('button', { name: 'large' }));
+    const sizes = within(screen.getByRole('group', { name: 'Text size' }));
+    expect(sizes.getByRole('button', { name: 'Default' })).toHaveAttribute('aria-pressed', 'true');
+    await user.click(sizes.getByRole('button', { name: 'Large' }));
     expect(useUIStore.getState().textSize).toBe('large');
     expect(localStorage.getItem('bench.textSize')).toBe('large');
   });
 
-  it('shows Soft selected by default', () => {
+  it('shows B&W selected by default', () => {
     render(<ColoursSection />);
-    const group = screen.getByRole('group', { name: 'App accent' });
-    expect(within(group).getByRole('button', { name: 'soft' })).toHaveAttribute('aria-pressed', 'true');
-    expect(within(group).getByRole('button', { name: 'mono' })).toHaveAttribute('aria-pressed', 'false');
+    const styles = within(screen.getByRole('group', { name: 'App accent' }));
+    expect(styles.getByRole('button', { name: 'B&W' })).toHaveAttribute('aria-pressed', 'true');
+    expect(styles.getByRole('button', { name: 'Mono' })).toHaveAttribute('aria-pressed', 'false');
+    expect(styles.getByRole('button', { name: 'Soft' })).toHaveAttribute('aria-pressed', 'false');
   });
 
-  it('switches the app palette and persists it', async () => {
+  it('updates the workspace accent when Rich is selected', async () => {
     const user = userEvent.setup();
-    const { container } = render(<ColoursSection />);
+    renderHook(() => usePalette());
+    render(<ColoursSection />);
+    await user.click(within(screen.getByRole('group', { name: 'App accent' })).getByRole('button', { name: 'Rich' }));
+    expect(useUIStore.getState().appPalette).toBe('rich');
+    expect(localStorage.getItem('bench.appPalette')).toBe('rich');
+    expect(document.documentElement.dataset.appPalette).toBe('rich');
+  });
 
-    await user.click(within(screen.getByRole('group', { name: 'App accent' })).getByRole('button', { name: 'mono' }));
+  it('prompts for confirmation when closing Settings with unapplied changes', async () => {
+    const user = userEvent.setup();
+    const save = vi.fn().mockResolvedValue(undefined);
+    useAuthStore.setState({ status: 'authenticated', token: 'tok', user: { id: 'u1', email: 'a@b.c' } });
+    usePreferencesStore.setState({
+      accountId: 'u1',
+      status: 'ready',
+      data: { theme_mode: 'system', app_palette: 'bw', accent: 'blue', text_size: 'default' },
+      save
+    });
+    useUIStore.setState({
+      settingsOpen: true,
+      settingsTab: 'general',
+      themeMode: 'system',
+      appPalette: 'bw',
+      accent: 'blue',
+      textSize: 'default'
+    });
+
+    render(
+      <MemoryRouter>
+        <SettingsModal />
+      </MemoryRouter>
+    );
+
+    // Preview a change without clicking Apply
+    await user.click(within(screen.getByRole('group', { name: 'App accent' })).getByRole('button', { name: 'Mono' }));
     expect(useUIStore.getState().appPalette).toBe('mono');
-    expect(localStorage.getItem('bench.appPalette')).toBe('mono');
 
-    // The swatch strip previews the selected palette via its own data attribute.
-    expect(container.querySelector('[data-app-palette="mono"]')).not.toBeNull();
-    expect(container.querySelector('[data-app-palette="mono"]').children).toHaveLength(5);
+    // Attempt to close Settings -> opens confirmation modal instead of closing
+    await user.click(screen.getByRole('button', { name: 'Close settings' }));
+    const confirmDialog = await screen.findByRole('dialog', { name: 'Unsaved settings' });
+    expect(confirmDialog).toBeInTheDocument();
+    expect(useUIStore.getState().settingsOpen).toBe(true);
+
+    // Keep editing closes only the confirmation dialog
+    await user.click(within(confirmDialog).getByRole('button', { name: 'Keep editing' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Unsaved settings' })).toBeNull());
+    expect(useUIStore.getState().settingsOpen).toBe(true);
+    expect(useUIStore.getState().appPalette).toBe('mono');
+
+    // Discard reverts the preview and closes Settings
+    await user.click(screen.getByRole('button', { name: 'Close settings' }));
+    const confirmAgain = await screen.findByRole('dialog', { name: 'Unsaved settings' });
+    await user.click(within(confirmAgain).getByRole('button', { name: 'Discard' }));
+    expect(useUIStore.getState().settingsOpen).toBe(false);
+    expect(useUIStore.getState().appPalette).toBe('bw');
+    expect(save).not.toHaveBeenCalled();
+
+    // Reopen, preview again, and Apply & close
+    useUIStore.setState({ settingsOpen: true });
+    await user.click(within(screen.getByRole('group', { name: 'App accent' })).getByRole('button', { name: 'Rich' }));
+    await user.click(screen.getByRole('button', { name: 'Close settings' }));
+    const confirmApply = await screen.findByRole('dialog', { name: 'Unsaved settings' });
+    await user.click(within(confirmApply).getByRole('button', { name: 'Apply & close' }));
+    await waitFor(() => expect(save).toHaveBeenCalledWith({ app_palette: 'rich' }));
+    expect(useUIStore.getState().settingsOpen).toBe(false);
   });
 });

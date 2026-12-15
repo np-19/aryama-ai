@@ -180,19 +180,40 @@ async def replace_latest_guest_reply(session_id: str, message_id: str, content: 
     return res.matched_count > 0
 
 
-async def discard_trailing_guest_user_message(session_id: str) -> bool:
-    """Remove the session's last message if it is an unanswered user message (Stop before any text)."""
-    guest_db = get_guest_db()
-    doc = await guest_db["guest_sessions"].find_one({"_id": session_id}, {"messages": 1})
-    msgs = (doc or {}).get("messages") or []
-    if not msgs or msgs[-1].get("role") != "user":
-        return False
-    # Guard on the length so a reply appended in the meantime is never popped instead.
-    res = await guest_db["guest_sessions"].update_one(
-        {"_id": session_id, "messages": {"$size": len(msgs)}},
+def _trailing_guest_prompt(session_id: str, prompt_id: str) -> Dict[str, Any]:
+    return {
+        "_id": session_id,
+        "$expr": {
+            "$let": {
+                "vars": {"last": {"$arrayElemAt": ["$messages", -1]}},
+                "in": {
+                    "$and": [
+                        {"$eq": ["$$last.id", {"$literal": prompt_id}]},
+                        {"$eq": ["$$last.role", "user"]},
+                    ],
+                },
+            },
+        },
+    }
+
+
+async def append_guest_reply(session_id: str, prompt_id: str, reply: Dict[str, Any]) -> bool:
+    """Attach the reply only while its own prompt is the last message."""
+    result = await get_guest_db()["guest_sessions"].update_one(
+        _trailing_guest_prompt(session_id, prompt_id),
+        {"$push": {"messages": reply}, "$set": {"updated_at": datetime.now(timezone.utc)}},
+    )
+    return result.modified_count > 0
+
+
+async def discard_trailing_guest_user_message(session_id: str, prompt_id: str) -> bool:
+    """Atomically undo the exact prompt that was stopped before its reply."""
+    result = await get_guest_db()["guest_sessions"].update_one(
+        _trailing_guest_prompt(session_id, prompt_id),
         {"$pop": {"messages": 1}, "$set": {"updated_at": datetime.now(timezone.utc)}},
     )
-    return res.modified_count > 0
+    return result.modified_count > 0
+
 
 async def delete_guest_session(session_id: str) -> bool:
     guest_db = get_guest_db()

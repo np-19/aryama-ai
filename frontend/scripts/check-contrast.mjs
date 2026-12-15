@@ -2,7 +2,7 @@
 /**
  * Guards the text-token contrast budget. Run with `npm run check:contrast`.
  * Fails if any text token, or the app accent in any palette (as text on every
- * surface, and under --accent-ink), drops below its WCAG AA target in either theme.
+ * surface, and under --accent-ink), drops below its WCAG AA target in any theme.
  */
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -57,7 +57,7 @@ const THEMES = [
   { name: 'dark', tokens: { ...block(':root'), ...block('[data-theme="dark"]') }, paletteScope: '[data-theme="dark"] ' }
 ];
 
-const SURFACES = ['canvas', 'panel', 'raised'];
+const SURFACES = ['canvas', 'panel', 'raised', 'featured'];
 
 // token -> minimum ratio on every surface
 const BUDGET = {
@@ -105,7 +105,7 @@ for (const theme of THEMES) {
 }
 
 // App accent: used as link text on every surface, and as a fill under --accent-ink.
-const APP_PALETTES = ['mono', 'soft', 'rich'];
+const APP_PALETTES = ['bw', 'mono', 'soft', 'rich'];
 const check = (label, foreground, background, minimum) => {
   if (!foreground || !background) {
     console.error(`✗ ${label}: unresolved colour`);
@@ -125,14 +125,15 @@ for (const theme of THEMES) {
     const selector = `[data-app-palette="${palette}"]`;
     // Dark palettes inherit light values unless the dark rule overrides them (mono uses var() refs).
     const darkRule = theme.paletteScope ? RULES.get(`${theme.paletteScope}${selector}`) || {} : {};
-    // Mono ignores the hue; soft and rich are checked for every hue.
-    for (const hue of palette === 'mono' ? ['blue'] : ACCENTS) {
+    // B&W and Mono ignore the hue; soft and rich are checked for every hue.
+    const isNeutral = palette === 'bw' || palette === 'mono';
+    for (const hue of isNeutral ? ['blue'] : ACCENTS) {
       const hueSelector = `[data-accent="${hue}"]`;
       const darkHue = theme.paletteScope ? RULES.get(`${theme.paletteScope}${hueSelector}`) || {} : {};
       const tokens = { ...theme.tokens, ...block(hueSelector), ...darkHue, ...block(selector), ...darkRule };
       const accent = resolve(tokens, 'accent');
       const accentInk = resolve(tokens, 'accent-ink');
-      const name = palette === 'mono' ? `${theme.name} mono` : `${theme.name} ${palette} ${hue}`;
+      const name = isNeutral ? `${theme.name} ${palette}` : `${theme.name} ${palette} ${hue}`;
       for (const surface of SURFACES) {
         check(`${name} --accent on ${surface}`, accent, resolve(tokens, surface), 4.5);
       }

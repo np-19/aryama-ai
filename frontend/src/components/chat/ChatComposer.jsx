@@ -1,15 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { ArrowUp, FileText, Paperclip, Square, X } from 'lucide-react';
+import { CircleStop, FileText, Paperclip, Send, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { useChatStore } from '../../store/useChatStore';
 import { useUIStore } from '../../store/useUIStore';
 import { useAuthStore } from '../../store/useAuthStore';
-import { useModels } from '../../hooks/useModels';
-import { useActiveSession } from '../../hooks/useActiveSession';
-import { useSaveTemporaryChat } from '../../hooks/useSessions';
+import { useComposerModel } from '../../hooks/useComposerModel';
 import { ChatColumn } from '../layout/ChatColumn';
 import { Button } from '../ui/Button';
+import { Textarea } from '../ui/Field';
 import { IconButton } from '../ui/IconButton';
 import { ModelSelector } from './ModelSelector';
 import { ContextUsage } from './ContextUsage';
@@ -27,23 +26,23 @@ const makeAttachmentId = () =>
     ? crypto.randomUUID()
     : `att-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 
-// variant: 'docked' sits at the bottom of the chat; 'centered' sits mid-screen (empty temporary chat).
+// variant: 'docked' anchors at the bottom of a view; 'centered' sits inline on empty/start pages.
 export const ChatComposer = ({
   onSend,
+  spaceId,
+  spaceModelId,
   placeholder,
   isEmpty = false,
   variant = 'docked',
-  messages
+  messages,
+  columnWide = false,
+  columnClassName
 }) => {
   const navigate = useNavigate();
   const textareaRef = useRef(null);
   const fileInputRef = useRef(null);
   const dragDepthRef = useRef(0);
   const [isDragging, setIsDragging] = useState(false);
-  // Once the text wraps past one line, it takes the full width and the tools move
-  // to a row below, instead of leaving a dead column above the model and send
-  // buttons. It stays stacked until the box is emptied, so it never flickers.
-  const [stacked, setStacked] = useState(false);
 
   const prompt = useChatStore((state) => state.prompt);
   const setPrompt = useChatStore((state) => state.setPrompt);
@@ -53,17 +52,9 @@ export const ChatComposer = ({
   const clearAttachments = useChatStore((state) => state.clearAttachments);
   const isStreaming = useChatStore((state) => state.isStreaming);
   const abortStream = useChatStore((state) => state.abortStream);
-  const selectedModelId = useChatStore((state) => state.selectedModel);
-  const isTemporaryChat = useChatStore((state) => state.isTemporaryChat);
-  const { data: models } = useModels();
-  const { sessionId } = useActiveSession();
-  const saveTemporaryChat = useSaveTemporaryChat();
-  const contextUsage = useContextUsage(messages);
+  const { activeModel } = useComposerModel(spaceId, spaceModelId);
+  const contextUsage = useContextUsage(messages, activeModel);
 
-  const activeModel =
-    models?.find((m) => m.id === selectedModelId) ||
-    models?.find((m) => m.is_default) ||
-    models?.[0];
   const supportsVision = activeModel?.supports_vision ?? true;
 
   const authenticated = useAuthStore(
@@ -72,20 +63,12 @@ export const ChatComposer = ({
   const focusRequested = useUIStore((state) => state.composerFocusRequested);
   const consumeComposerFocus = useUIStore((state) => state.consumeComposerFocus);
 
-  const resizeTextarea = () => {
+  useLayoutEffect(() => {
     const textarea = textareaRef.current;
     if (!textarea) return;
     textarea.style.height = 'auto';
     textarea.style.height = `${Math.min(textarea.scrollHeight, 200)}px`;
-    // One line is 36px (24px line + 12px padding).
-    if (!prompt) setStacked(false);
-    else if (textarea.scrollHeight > 44) setStacked(true);
-  };
-
-  useLayoutEffect(() => {
-    resizeTextarea();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- re-measure when the text or the layout changes
-  }, [prompt, stacked]);
+  }, [prompt]);
 
   useEffect(() => {
     if (!focusRequested) return undefined;
@@ -199,8 +182,11 @@ export const ChatComposer = ({
       setPrompt('');
       clearAttachments();
       requestAnimationFrame(() => {
-        resizeTextarea();
-        textareaRef.current?.focus();
+        const textarea = textareaRef.current;
+        if (textarea) {
+          textarea.style.height = 'auto';
+          textarea.focus();
+        }
       });
     }
   };
@@ -214,26 +200,9 @@ export const ChatComposer = ({
   };
 
   const canSend = Boolean(prompt.trim() || attachments.length > 0);
-  // The empty temporary screen says so in its heading; the marker is for a running chat.
-  const showTemporary = authenticated && isTemporaryChat && !isEmpty;
   const showHint = isEmpty && variant === 'docked';
-
-  const saveChat = () => {
-    if (!sessionId) return;
-    saveTemporaryChat.mutate(sessionId, {
-      onSuccess: (result) => {
-        // The URL loses ?temporary-chat, so AppShell switches the chat back to normal.
-        navigate(`/c/${sessionId}`, { replace: true });
-        toast.success(
-          result?.memory_jobs > 0
-            ? "Chat saved. Aryama will remember what's useful from it."
-            : 'Chat saved to your history.'
-        );
-      },
-      onError: (err) => toast.error(err?.message || 'Could not save the chat.')
-    });
-  };
   const showGuestCount = !authenticated && prompt.length > 2000;
+  const centered = variant === 'centered';
 
   const handleDragEnter = (event) => {
     event.preventDefault();
@@ -260,52 +229,54 @@ export const ChatComposer = ({
   };
 
   return (
-    <div className={cn('shrink-0', variant === 'docked' && 'border-t border-line bg-canvas py-3')}>
+    <div
+      className={cn(
+        'shrink-0',
+        !centered && 'composer-dock'
+      )}
+    >
       <ChatColumn
         as="form"
+        aria-label="Message composer"
+        wide={columnWide}
         onSubmit={handleSubmit}
         onDragEnter={handleDragEnter}
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
         className={cn(
-          'relative border bg-raised transition-colors',
-          isDragging
-            ? 'border-ink border-dashed bg-hover'
-            : 'border-line-strong focus-within:border-accent'
+          'composer-form',
+          isDragging && 'composer-dragging',
+          columnClassName
         )}
       >
         {isDragging && (
-          <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-canvas/85">
-            <p className="font-mono text-caption uppercase tracking-[0.14em] text-ink">
+          <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-surface bg-canvas/90">
+            <p className="text-small font-semibold text-ink">
               Drop files to attach
             </p>
           </div>
         )}
+
         {attachments.length > 0 && (
-          <div className="border-b border-line p-2">
-            <div className="flex flex-wrap gap-2">
+          <div className="composer-attachments">
+            <ul aria-label="Attached files" className="composer-file-list">
               {attachments.map((att) => (
-                <div
-                  key={att.id}
-                  className="flex max-w-[230px] items-center gap-2 border border-line bg-panel p-1.5 pr-1"
-                >
+                <li key={att.id} className="composer-file">
                   {att.isImage && att.previewUrl ? (
                     <img
                       src={att.previewUrl}
                       alt=""
-                      className="size-8 shrink-0 border border-line object-cover"
+                      className="size-8 shrink-0 rounded-sm object-cover"
                     />
                   ) : (
-                    <div className="flex size-8 shrink-0 items-center justify-center border border-line bg-raised text-muted">
-                      <FileText className="size-4" />
-                    </div>
+                    <FileText aria-hidden="true" className="size-4 shrink-0 text-muted" />
                   )}
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-small text-ink" title={att.name}>
                       {att.name}
                     </p>
-                    <p className="meta text-caption uppercase tracking-[0.08em] text-note">
+                    <p className="text-caption tabular-nums text-note">
                       {formatBytes(att.size)}
                     </p>
                   </div>
@@ -317,24 +288,18 @@ export const ChatComposer = ({
                   >
                     <X />
                   </IconButton>
-                </div>
+                </li>
               ))}
-            </div>
+            </ul>
             {attachments.length > 1 && (
-              <p className="mt-1.5 font-mono text-caption uppercase tracking-[0.1em] text-note">
+              <p className="px-3 pb-1 text-caption tabular-nums text-note">
                 {attachments.length} / {MAX_UPLOAD_FILES} files attached
               </p>
             )}
           </div>
         )}
 
-        <div
-          data-stacked={stacked ? 'true' : undefined}
-          className={cn(
-            'flex flex-wrap items-end gap-x-2 gap-y-1 px-2.5 py-2',
-            !stacked && 'sm:flex-nowrap'
-          )}
-        >
+        <div className="composer-row">
           <input
             ref={fileInputRef}
             type="file"
@@ -347,18 +312,8 @@ export const ChatComposer = ({
             }}
           />
 
-          <IconButton
-            size="lg"
-            label="Attach files"
-            title={`Attach up to ${MAX_UPLOAD_FILES} images or documents`}
-            onClick={() => fileInputRef.current?.click()}
-            disabled={isStreaming}
-          >
-            <Paperclip />
-          </IconButton>
-
-          {/* eslint-disable-next-line no-restricted-syntax -- borderless auto-growing input inside the composer frame */}
-          <textarea
+          <Textarea
+            variant="bare"
             ref={textareaRef}
             rows={1}
             value={prompt}
@@ -379,70 +334,71 @@ export const ChatComposer = ({
                 attachFiles(pastedFiles);
               }
             }}
-            placeholder={placeholder || 'Ask anything or describe a task…'}
+            placeholder={placeholder || 'Ask anything…'}
             aria-label="Message"
-            className={cn(
-              'order-first max-h-[200px] min-h-[36px] w-full resize-none bg-transparent py-1.5 text-body leading-6 text-ink outline-none placeholder:text-note',
-              stacked ? 'px-1.5' : 'sm:order-none sm:w-auto sm:flex-1'
-            )}
+            className="composer-input"
           />
 
-          <div className={cn('ml-auto', !stacked && 'sm:ml-0')}>
-            <ModelSelector />
-          </div>
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-label="Attach files"
+            title={`Attach up to ${MAX_UPLOAD_FILES} images or documents`}
+            onClick={() => fileInputRef.current?.click()}
+            disabled={isStreaming}
+            className="composer-attach"
+          >
+            <Paperclip aria-hidden="true" />
+          </Button>
 
-          {isStreaming ? (
-            // Separate keys keep Send and Stop as different elements, and preventDefault
-            // cancels the click's default action: stopping can restore the prompt and
-            // re-render this spot as the submit button before the click finishes, which
-            // would otherwise submit the form and resend the message.
-            <IconButton
-              key="stop"
-              size="lg"
-              variant="primary"
-              label="Stop generation"
-              onClick={(event) => {
-                event.preventDefault();
-                abortStream();
-              }}
-            >
-              <Square className="fill-current" />
-            </IconButton>
-          ) : (
-            <IconButton
-              key="send"
-              type="submit"
-              size="lg"
-              variant={canSend ? 'primary' : 'outline'}
-              label="Send message"
-              disabled={!canSend}
-            >
-              <ArrowUp className="stroke-[2.5]" />
-            </IconButton>
-          )}
+          <ModelSelector spaceId={spaceId} spaceModelId={spaceModelId} />
+
+          <div className="shrink-0">
+            {isStreaming ? (
+              // Separate keys keep Send and Stop distinct so stopping mid-click never submits.
+              <Button
+                key="stop"
+                size="sm"
+                variant="quiet"
+                className="composer-submit"
+                aria-label="Stop generation"
+                onClick={(event) => {
+                  event.preventDefault();
+                  abortStream();
+                }}
+              >
+                <CircleStop aria-hidden="true" />
+                <span className="composer-control-label">Stop</span>
+              </Button>
+            ) : (
+              <Button
+                key="send"
+                type="submit"
+                size="sm"
+                variant={canSend ? 'primary' : 'ghost'}
+                className="composer-submit"
+                aria-label="Send message"
+                disabled={!canSend}
+              >
+                <Send aria-hidden="true" />
+                <span className="composer-control-label">Send</span>
+              </Button>
+            )}
+          </div>
         </div>
       </ChatColumn>
 
-      {(showTemporary || showGuestCount || showHint || contextUsage) && (
-        <ChatColumn className="mt-2 flex items-center justify-between gap-3 px-1 font-mono text-caption uppercase tracking-[0.12em] text-note">
+      {(showGuestCount || showHint || contextUsage) && (
+        <ChatColumn
+          wide={columnWide}
+          className={cn(
+            'mt-1.5 flex items-center justify-between gap-3 px-1 text-caption text-note',
+            !showGuestCount && !contextUsage && 'hidden sm:flex',
+            columnClassName
+          )}
+        >
           <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-            {showTemporary && (
-              <span className="flex items-center gap-2 text-accent">
-                Temporary chat · not in your history
-                {sessionId && (
-                  <Button
-                    variant="link"
-                    size="inline"
-                    mono
-                    onClick={saveChat}
-                    disabled={isStreaming || saveTemporaryChat.isPending}
-                  >
-                    {saveTemporaryChat.isPending ? 'Saving…' : 'Save chat'}
-                  </Button>
-                )}
-              </span>
-            )}
-            {showHint && <span>Enter to send · Shift+Enter for a new line</span>}
+            {showHint && <span className="hidden sm:inline">Enter to send · Shift+Enter for a new line</span>}
             {showGuestCount && (
               <span className={prompt.length > GUEST_MAX_CHARS ? 'text-danger' : 'text-muted'}>
                 {prompt.length.toLocaleString()} / {GUEST_MAX_CHARS.toLocaleString()} characters

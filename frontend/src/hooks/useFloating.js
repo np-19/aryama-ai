@@ -21,15 +21,18 @@ export function useAnchoredPosition(anchorRef, open, { width, gap = 4, height = 
       const below = vh - r.bottom - gap - EDGE;
       const above = r.top - gap - EDGE;
       const up = below < height && above > below;
-      const panelWidth = Math.max(width || 0, r.width);
+      const maxWidth = vw - EDGE * 2;
+      const panelWidth = Math.min(Math.max(width || 0, r.width), maxWidth);
       const next = {
-        minWidth: r.width,
-        maxWidth: vw - EDGE * 2,
+        minWidth: Math.min(r.width, maxWidth),
+        maxWidth,
         maxHeight: Math.max(120, up ? above : below)
       };
       if (up) next.bottom = vh - r.top + gap;
       else next.top = r.bottom + gap;
-      if (r.left + panelWidth > vw - EDGE) next.right = Math.max(EDGE, vw - r.right);
+      if (r.left + panelWidth > vw - EDGE) {
+        next.right = Math.min(vw - EDGE - panelWidth, Math.max(EDGE, vw - r.right));
+      }
       else next.left = Math.max(EDGE, r.left);
       setPos(next);
     };

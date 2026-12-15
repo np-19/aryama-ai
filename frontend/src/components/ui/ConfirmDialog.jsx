@@ -1,3 +1,4 @@
+import { Trash2 } from 'lucide-react';
 import { Modal } from './Modal';
 import { Button } from './Button';
 
@@ -14,17 +15,19 @@ export const ConfirmDialog = ({
   onConfirm,
   onClose
 }) => (
-  <Modal open={open} onClose={onClose} ariaLabel={title} className="max-w-sm p-5">
-    <p className="label">Can't be undone</p>
-    <h3 className="mt-2 text-title font-semibold text-ink">{title}</h3>
-    {description ? (
-      <p className="mt-1.5 text-small leading-5 text-muted">{description}</p>
-    ) : null}
-    <div className="mt-5 flex justify-end gap-2">
-      <Button variant="ghost" size="sm" onClick={onClose}>
+  <Modal open={open} onClose={onClose} ariaLabel={title} className="max-w-sm">
+    <header className="workspace-dialog-header py-2">
+      <Trash2 aria-hidden="true" className="size-4 shrink-0 text-danger" />
+      <h2 className="break-words">{title}</h2>
+    </header>
+    <p className="px-4 py-4 text-body text-muted">
+      {description && <>{description} </>}This can’t be undone.
+    </p>
+    <div className="workspace-dialog-footer justify-end!">
+      <Button variant="outline" size="lg" onClick={onClose}>
         Cancel
       </Button>
-      <Button variant="danger" size="sm" onClick={onConfirm} disabled={busy}>
+      <Button variant="danger" size="lg" onClick={onConfirm} disabled={busy}>
         {busy ? 'Deleting…' : confirmLabel}
       </Button>
     </div>

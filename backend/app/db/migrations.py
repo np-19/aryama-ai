@@ -18,6 +18,24 @@ async def ensure_memory_v2_schema(conn) -> None:
     await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector;"))
 
     # 2. Add columns to users
+    await conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS name VARCHAR(120) NOT NULL DEFAULT '';"))
+    await conn.execute(text("""
+        UPDATE users
+        SET name = LEFT(
+            INITCAP(
+                TRIM(
+                    REGEXP_REPLACE(
+                        SPLIT_PART(email, '@', 1),
+                        '[._+-]+',
+                        ' ',
+                        'g'
+                    )
+                )
+            ),
+            120
+        )
+        WHERE TRIM(COALESCE(name, '')) = '' AND email IS NOT NULL AND email <> '';
+    """))
     await conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS memory_enabled BOOLEAN NOT NULL DEFAULT TRUE;"))
     await conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS compiled_memory_profile TEXT NOT NULL DEFAULT '';"))
     await conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS profile_dirty BOOLEAN NOT NULL DEFAULT FALSE;"))
@@ -27,8 +45,8 @@ async def ensure_memory_v2_schema(conn) -> None:
     await conn.execute(text("ALTER TABLE spaces ADD COLUMN IF NOT EXISTS compiled_space_profile TEXT NOT NULL DEFAULT '';"))
     await conn.execute(text("ALTER TABLE spaces ADD COLUMN IF NOT EXISTS profile_dirty BOOLEAN NOT NULL DEFAULT FALSE;"))
 
-    # 4. Add columns to sessions
-    await conn.execute(text("ALTER TABLE sessions ADD COLUMN IF NOT EXISTS is_temporary BOOLEAN NOT NULL DEFAULT FALSE;"))
+    # 4. Add/clean columns on sessions
+    await conn.execute(text("ALTER TABLE sessions DROP COLUMN IF EXISTS is_temporary;"))
     await conn.execute(text("ALTER TABLE sessions ADD COLUMN IF NOT EXISTS last_summarized_turn_seq INT NOT NULL DEFAULT 0;"))
     await conn.execute(text("ALTER TABLE sessions ADD COLUMN IF NOT EXISTS context_summary TEXT NOT NULL DEFAULT '';"))
     await conn.execute(text("ALTER TABLE sessions ADD COLUMN IF NOT EXISTS context_summary_until TIMESTAMPTZ;"))
@@ -184,6 +202,8 @@ async def ensure_memory_v2_schema(conn) -> None:
 
     # 11. Create indexes
     indexes = [
+        "CREATE INDEX IF NOT EXISTS ix_sessions_user_updated_id ON sessions (user_id, updated_at DESC, id DESC);",
+        "CREATE INDEX IF NOT EXISTS ix_sessions_user_space_updated_id ON sessions (user_id, space_id, updated_at DESC, id DESC);",
         "CREATE INDEX IF NOT EXISTS idx_messages_fts ON messages USING GIN (search_vector);",
         "CREATE INDEX IF NOT EXISTS idx_messages_parent ON messages (parent_id);",
         "CREATE INDEX IF NOT EXISTS idx_messages_user_session_seq ON messages (user_id, session_id, turn_seq);",

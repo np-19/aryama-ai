@@ -20,6 +20,7 @@ from app.providers.base import BaseLLMProvider
 from app.providers.models import LLMChunk, LLMChunkType
 
 AGENT = "app.orchestrator.agent.AgentOrchestrator"
+TURN = "app.services.chat_turns.ChatTurnPersistence"
 EMPTY_MEMORY = {"memory_enabled": True, "core_profile": "", "space_profile": "", "recent_digest": "", "references": []}
 EMPTY_SCOPE = {"space_name": None, "space_instruction": "", "space_files": [], "session_files": [],
                "always_search_kb": True, "strict_kb_only": False}
@@ -92,7 +93,7 @@ async def run(history, *, summary=("", None), window_share=None):
         patch("app.orchestrator.agent.LLMProviderRegistry.get_provider", return_value=provider),
         patch(f"{AGENT}._build_memory_context", AsyncMock(side_effect=lambda: dict(EMPTY_MEMORY, references=[]))),
         patch(f"{AGENT}._fetch_space_and_session_context", AsyncMock(side_effect=lambda: dict(EMPTY_SCOPE))),
-        patch(f"{AGENT}._persist_turn", AsyncMock(return_value=None)),
+        patch(f"{TURN}.save_reply", AsyncMock(return_value=None)),
         patch(f"{AGENT}._load_context_summary", AsyncMock(return_value=summary)),
         patch(f"{AGENT}._save_context_summary", save),
         patch("app.orchestrator.agent.AuditLogger.log_call", AsyncMock(return_value=None)),

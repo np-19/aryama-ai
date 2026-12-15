@@ -189,12 +189,13 @@ describe('MessageItem with tool blocks', () => {
     ...extra
   });
 
-  it('puts steps before the reply and sources in the header, never after the reply', () => {
+  it('puts steps before the reply and sources in the reply footer', () => {
     const { container } = render(<MessageItem message={message()} />);
     const kinds = [...container.querySelectorAll('section[data-kind]')].map((s) => s.dataset.kind);
     expect(kinds).toEqual(['steps']);
     const html = container.innerHTML;
-    expect(html.indexOf('data-testid="sources-button"')).toBeLessThan(html.indexOf('Here is what I found.'));
+    expect(html.indexOf('data-testid="steps"')).toBeLessThan(html.indexOf('Here is what I found.'));
+    expect(html.indexOf('data-testid="sources-button"')).toBeGreaterThan(html.indexOf('Here is what I found.'));
   });
 
   it('shows only steps while the reply streams', () => {

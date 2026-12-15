@@ -1,9 +1,12 @@
+import { useAccountPreferences } from './hooks/useAccountPreferences';
 import { lazy, Suspense, useEffect } from 'react';
 import { Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router';
 import { Toaster } from 'sonner';
 import { AppShell } from './components/layout/AppShell';
 import { BootScreen } from './components/layout/BootScreen';
+import { QuickChatHistory } from './components/chat/QuickChatHistory';
 import { ChatView } from './components/chat/ChatView';
+import { GuestSpaces, SpacesHome } from './components/spaces/SpacesHome';
 import { UnsavedChatModal } from './components/chat/UnsavedChatModal';
 import { Brand } from './components/ui/Brand';
 import { Button } from './components/ui/Button';
@@ -13,11 +16,16 @@ import { useAuthBootstrap } from './hooks/useAuth';
 import { useTheme } from './hooks/useTheme';
 import { usePalette } from './hooks/usePalette';
 import { useAuthStore } from './store/useAuthStore';
+import { QUICK_CHAT_PATH, safeReturnPath } from './lib/constants';
 
 // Secondary routes and overlays are split out of the initial bundle.
 const SpaceView = lazy(() =>
   import('./components/spaces/SpaceView').then((module) => ({ default: module.SpaceView }))
 );
+const SpaceRoute = () => {
+  const { spaceId } = useParams();
+  return <SpaceView key={spaceId} />;
+};
 const Login = lazy(() =>
   import('./components/auth/Login').then((module) => ({ default: module.Login }))
 );
@@ -60,14 +68,7 @@ const GuestOnly = ({ children }) => {
   if (!authenticated) return children;
 
   const claimId = location.state?.claimSessionId;
-  const stateFrom = location.state?.from;
-  const from =
-    claimId
-      ? `/c/${claimId}`
-      : typeof stateFrom === 'string' &&
-        (stateFrom.startsWith('/c/') || stateFrom.startsWith('/uc/') || stateFrom === '/')
-        ? stateFrom
-        : '/';
+  const from = claimId ? `/c/${claimId}` : safeReturnPath(location.state?.from);
   return <Navigate to={from} replace />;
 };
 
@@ -79,43 +80,38 @@ const LegacySessionRedirect = () => {
   return <Navigate to={authenticated ? `/c/${sessionId}` : `/uc/${sessionId}`} replace />;
 };
 
-const NotFound = () => {
+const NotFound = ({ authenticated }) => {
   const navigate = useNavigate();
 
   return (
     <div className="flex min-h-[100dvh] flex-col bg-canvas text-ink">
-      <header className="flex h-12 items-center border-b border-line px-4">
+      <header className="workspace-topbar">
         <Brand />
       </header>
       <main className="flex flex-1 items-center justify-center px-5">
-        <div className="w-full max-w-md border border-line bg-panel p-6">
-          <p className="label">Error / 404</p>
-          <h1 className="mt-3 text-heading font-semibold tracking-[-0.025em]">
-            Nothing is mounted here.
+        <div className="workspace-card motion-content w-full max-w-md p-6">
+          <h1 className="text-heading font-semibold tracking-[-0.025em]">
+            Page not found
           </h1>
           <p className="mt-2 text-small leading-6 text-muted">
-            The route does not exist. Return to the workspace and continue from a
-            session.
+            Check the address or return to {authenticated ? 'your Spaces' : 'Quick Chat'}.
           </p>
           <Button
             variant="primary"
             className="mt-5 w-full"
-            onClick={() => navigate('/', { replace: true })}
+            onClick={() => navigate(authenticated ? '/' : QUICK_CHAT_PATH, { replace: true })}
           >
-            Return to workspace
+            {authenticated ? 'Back to Spaces' : 'Back to Quick Chat'}
           </Button>
         </div>
       </main>
-      <footer className="flex h-10 items-center justify-between border-t border-line px-4 font-mono text-caption uppercase tracking-[0.14em] text-note">
-        <span>Aryama / Agent workspace</span>
-        <span>404</span>
-      </footer>
     </div>
   );
 };
 
 export function App() {
   useAuthBootstrap();
+  useAccountPreferences();
   const resolvedTheme = useTheme();
   usePalette();
 
@@ -135,6 +131,7 @@ export function App() {
   }, [status, token]);
 
   if (status === 'checking') return <BootScreen />;
+  const authenticated = status === 'authenticated' && Boolean(token);
 
   return (
     <>
@@ -142,35 +139,23 @@ export function App() {
         <Suspense fallback={<RouteFallback />}>
           <Routes>
             <Route path="/" element={<AppShell />}>
-              <Route index element={<ChatView />} />
-              <Route path="s/:spaceId" element={<SpaceView />} />
-              <Route path="s/:spaceId/chat" element={<ChatView />} />
+              <Route index element={authenticated ? <SpacesHome /> : <Navigate to={QUICK_CHAT_PATH} replace />} />
+              <Route path="spaces" element={authenticated ? <Navigate to="/" replace /> : <GuestSpaces />} />
+              <Route path={QUICK_CHAT_PATH} element={<QuickChatHistory />} />
+              <Route path={`${QUICK_CHAT_PATH}/history`} element={<Navigate to={QUICK_CHAT_PATH} replace />} />
+              <Route path="s/:spaceId" element={authenticated ? <SpaceRoute /> : <GuestSpaces />} />
               <Route path="c/:sessionId" element={<ChatView />} />
               <Route path="uc/:sessionId" element={<ChatView />} />
             </Route>
+
+            <Route path="/login" element={<GuestOnly><Login /></GuestOnly>} />
+            <Route path="/register" element={<GuestOnly><Register /></GuestOnly>} />
 
             {/* Legacy redirects */}
             <Route path="/app" element={<Navigate to="/" replace />} />
             <Route path="/app/:sessionId" element={<LegacySessionRedirect />} />
 
-            <Route
-              path="/login"
-              element={
-                <GuestOnly>
-                  <Login />
-                </GuestOnly>
-              }
-            />
-            <Route
-              path="/register"
-              element={
-                <GuestOnly>
-                  <Register />
-                </GuestOnly>
-              }
-            />
-
-            <Route path="*" element={<NotFound />} />
+            <Route path="*" element={<NotFound authenticated={authenticated} />} />
           </Routes>
         </Suspense>
 
@@ -196,7 +181,7 @@ export function App() {
             background: 'var(--panel)',
             color: 'var(--ink)',
             border: '1px solid var(--line-strong)',
-            borderRadius: '2px',
+            borderRadius: 'var(--radius-surface)',
             boxShadow: 'none',
             fontFamily: 'var(--font-sans)',
             fontSize: 'calc(12.5px * var(--fs))'

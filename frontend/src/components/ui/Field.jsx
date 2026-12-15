@@ -2,11 +2,10 @@ import { forwardRef } from 'react';
 import { Search } from 'lucide-react';
 import { cn } from '../../lib/cn';
 
-// Shared text fields: one background, one border, and the accent on focus.
-const FIELD =
-  'w-full rounded-bench border bg-raised text-ink outline-none transition-colors placeholder:text-note disabled:opacity-50';
-const STATE = 'border-line hover:border-line-strong focus:border-accent';
-const INVALID = 'border-dashed border-ink';
+// Shared text fields use a flat underline.
+const FIELD = 'ui-field-text ui-input-field w-full disabled:opacity-50';
+const STATE = '';
+const INVALID = '';
 
 // sm: inline edits inside list rows · md: default · lg: standalone forms (auth)
 const INPUT_SIZES = {
@@ -38,7 +37,7 @@ export const SearchField = forwardRef(function SearchField(
   return (
     <div
       className={cn(
-        'flex h-8 w-full items-center gap-2 rounded-bench border border-line bg-raised px-2.5 transition-colors focus-within:border-accent hover:border-line-strong',
+        'ui-search-field flex min-h-9 w-full items-center gap-2',
         className
       )}
     >
@@ -47,8 +46,8 @@ export const SearchField = forwardRef(function SearchField(
         ref={ref}
         type="text"
         className={cn(
-          'min-w-0 flex-1 bg-transparent text-small text-ink outline-none placeholder:text-note',
-          inputClassName
+          'ui-field-text min-w-0 flex-1 bg-transparent',
+          inputClassName || 'text-small'
         )}
         {...props}
       />
@@ -57,13 +56,27 @@ export const SearchField = forwardRef(function SearchField(
   );
 });
 
-export const Textarea = forwardRef(function Textarea({ className, ...props }, ref) {
+export const Textarea = forwardRef(function Textarea({ className, variant = 'field', ...props }, ref) {
   return (
     <textarea
       ref={ref}
-      className={cn(FIELD, STATE, 'resize-none px-2.5 py-2 text-small leading-5', className)}
+      data-variant={variant}
+      className={cn(
+        'resize-none',
+        variant === 'bare' ? 'ui-field-text bg-transparent' : cn(FIELD, STATE, 'px-2.5 py-2 text-small leading-5'),
+        className
+      )}
       {...props}
     />
+  );
+});
+
+export const Checkbox = forwardRef(function Checkbox({ children, className, ...props }, ref) {
+  return (
+    <label className={cn('inline-flex items-center gap-1.5', className)}>
+      <input ref={ref} type="checkbox" className="ui-checkbox" {...props} />
+      {children}
+    </label>
   );
 });
 

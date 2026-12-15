@@ -33,7 +33,7 @@ export class ErrorBoundary extends Component {
     if (compact) {
       return (
         <div className="flex h-full min-h-[200px] items-center justify-center p-5">
-          <div className="w-full max-w-sm border border-line bg-panel p-4">
+          <div className="workspace-card w-full max-w-sm p-4">
             <p className="label">Panel error</p>
             <p className="mt-2 text-small leading-5 text-muted">
               This panel stopped rendering. The rest of the workspace is unaffected.
@@ -57,7 +57,7 @@ export class ErrorBoundary extends Component {
           <Brand asLink={true} onClick={() => window.location.assign('/')} />
         </header>
         <main className="flex flex-1 items-center justify-center px-5">
-          <div className="w-full max-w-md border border-line bg-panel p-6">
+          <div className="workspace-card w-full max-w-md p-6">
             <p className="label">Runtime error</p>
             <h1 className="mt-3 text-heading font-semibold tracking-[-0.02em]">
               The workspace stopped rendering.

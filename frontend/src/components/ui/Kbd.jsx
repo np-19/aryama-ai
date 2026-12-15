@@ -11,7 +11,7 @@ const TONES = {
 export const Kbd = ({ children, className, tone = 'default' }) => (
   <kbd
     className={cn(
-      'inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-bench border px-1 font-mono text-caption leading-none',
+      'inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-sm border px-1 font-mono text-caption leading-none',
       TONES[tone] || TONES.default,
       className
     )}

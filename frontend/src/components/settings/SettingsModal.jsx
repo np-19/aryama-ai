@@ -1,301 +1,212 @@
-import { IntegrationsPanel } from './IntegrationsPanel';
+import { useLayoutEffect, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
+import { accountAppearance, appearanceFields, usePreferencesStore } from '../../store/usePreferencesStore';
 import { useNavigate } from 'react-router';
-import { LogOut, Settings as SettingsIcon, X } from 'lucide-react';
+import {
+  Activity, AlertTriangle, Bookmark, Keyboard, LogOut, Plug, Cog as SettingsIcon, SlidersHorizontal, UserRound
+} from 'lucide-react';
 import { toast } from 'sonner';
-import { Modal } from '../ui/Modal';
+import { IntegrationsPanel } from './IntegrationsPanel';
+import { SettingsRow } from './SettingsRow';
+import { TabbedSettingsDialog } from './TabbedSettingsDialog';
 import { Button } from '../ui/Button';
+import { Kbd } from '../ui/Kbd';
+import { Modal } from '../ui/Modal';
 import { Skeleton } from '../ui/Skeleton';
+import { SegmentedControl } from '../ui/SegmentedControl';
+import { Swatch } from '../ui/Swatch';
 import { ThemeSwitch } from '../ui/ThemeSwitch';
 import { ToggleSwitch } from '../ui/ToggleSwitch';
 import { MemoryManager } from '../memory/MemoryManager';
 import { useUIStore } from '../../store/useUIStore';
 import { useAuthStore } from '../../store/useAuthStore';
 import { useLogout } from '../../hooks/useAuth';
-import {
-  useMemorySettings,
-  useUpdateMemorySettings
-} from '../../hooks/useMemories';
+import { useMemorySettings, useUpdateMemorySettings } from '../../hooks/useMemories';
 import { useAccountUsage } from '../../hooks/useUsage';
-import { formatModelLabel, formatTokens, initialsFor } from '../../lib/format';
-import { ACCENTS, PALETTES, TEXT_SIZES } from '../../lib/palette';
+import { formatModelLabel, formatTokens, initialsFor, pluralize } from '../../lib/format';
+import { ACCENTS, PALETTES, PALETTE_LABELS, TEXT_SIZES } from '../../lib/palette';
 import { shortcut } from '../../lib/keys';
-import { IconButton } from '../ui/IconButton';
-import { Tabs } from '../ui/Tabs';
-import { SegmentedControl } from '../ui/SegmentedControl';
-import { Swatch } from '../ui/Swatch';
+import { QUICK_CHAT_PATH } from '../../lib/constants';
 
 const TABS = [
-  { id: 'general', label: 'General' },
-  { id: 'usage', label: 'Usage' },
-  { id: 'account', label: 'Account' },
-  { id: 'memory', label: 'Memory' },
-  { id: 'integrations', label: 'Integrations' }
+  { id: 'general', label: 'General', icon: SlidersHorizontal, description: 'Personalize how Aryama looks and works.' },
+  { id: 'usage', label: 'Usage', icon: Activity, description: 'See token usage across your saved chats.' },
+  { id: 'account', label: 'Account', icon: UserRound, description: 'View the account you’re using and manage this session.' },
+  { id: 'memory', label: 'Memory', icon: Bookmark, description: 'Manage the facts and preferences Aryama remembers across chats.' },
+  { id: 'integrations', label: 'Integrations', icon: Plug, description: 'Choose your default model and connect your own providers.' }
 ];
-const tabDomId = (id) => `settings-tab-${id}`;
 
-const SectionHeading = ({ children }) => (
-  <h3 className="text-body font-semibold tracking-[-0.01em] text-ink">{children}</h3>
-);
+const choiceOptions = (values) => values.map((value) => ({
+  value,
+  label: value[0].toUpperCase() + value.slice(1)
+}));
 
-// How the accent is used: fill, tint, text, text on accent, focus ring.
-const AccentSwatches = ({ palette }) => (
-  <span data-app-palette={palette} className="flex items-center gap-1" aria-hidden="true">
-    <span className="size-3.5 bg-accent" />
-    <span className="size-3.5 border border-line bg-accent-tint" />
-    <span className="flex size-3.5 items-center justify-center font-mono text-tiny font-medium leading-none text-accent">
-      Aa
-    </span>
-    <span className="flex size-3.5 items-center justify-center bg-accent font-mono text-tiny font-medium leading-none text-accent-ink">
-      A
-    </span>
-    <span className="size-3.5 outline-1 -outline-offset-1 outline-accent outline-dashed" />
-  </span>
-);
+const TEXT_SIZE_OPTIONS = choiceOptions(TEXT_SIZES);
+const ACCENT_STYLE_OPTIONS = PALETTES.map((value) => ({
+  value,
+  label: PALETTE_LABELS[value]
+}));
 
-const PaletteRow = ({ id, label, value, onChange, swatches, options = PALETTES }) => (
-  <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-    <span id={id} className="w-28 shrink-0 text-small font-medium text-ink">
-      {label}
-    </span>
-    <SegmentedControl
-      options={options.map((palette) => ({ value: palette, label: palette }))}
-      value={value}
-      onChange={onChange}
-      ariaLabelledBy={id}
-      className="min-w-[204px]"
-    />
-    {swatches}
-  </div>
-);
-
-// One square per hue, filled with that hue in the chosen style. Mono ignores the hue,
-// so the row is disabled then (previewed in soft so the hues stay recognisable).
-const AccentHueRow = ({ style, value, onChange }) => {
-  const isMono = style === 'mono';
-  return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-      <span id="settings-accent-hue" className="w-28 shrink-0 text-small font-medium text-ink">
-        Accent hue
-      </span>
-      <div className="flex flex-wrap items-center gap-1.5" role="group" aria-labelledby="settings-accent-hue">
-        {ACCENTS.map((hue) => {
-          const active = value === hue;
-          return (
-            <Swatch
-              key={hue}
-              label={hue}
-              pressed={active}
-              disabled={isMono}
-              onClick={() => onChange(hue)}
-              data-accent={hue}
-              data-app-palette={isMono ? 'soft' : style}
-            />
-          );
-        })}
-      </div>
-      {isMono ? (
-        <span className="font-mono text-caption text-note">Mono uses ink. Pick soft or rich for a hue.</span>
-      ) : null}
-    </div>
-  );
-};
-
-export const TextSizeSection = () => {
+export const TextSizeSection = ({ onPreview } = {}) => {
   const textSize = useUIStore((state) => state.textSize);
   const setTextSize = useUIStore((state) => state.setTextSize);
   return (
-    <div className="border-t border-line pt-5">
-      <SectionHeading>Text</SectionHeading>
-      <p className="mt-1 text-small text-muted">Scales every font size in the app.</p>
-      <div className="mt-3">
-        <PaletteRow
-          id="settings-text-size"
-          label="Text size"
-          value={textSize}
-          onChange={setTextSize}
-          options={TEXT_SIZES}
-        />
-      </div>
-    </div>
+    <SettingsRow title="Text size" description="Adjust text throughout the workspace.">
+      <SegmentedControl ariaLabel="Text size" options={TEXT_SIZE_OPTIONS} value={textSize} onChange={onPreview ? (value) => onPreview('textSize', value) : setTextSize} />
+    </SettingsRow>
   );
 };
 
-export const ColoursSection = () => {
+export const ColoursSection = ({ onPreview } = {}) => {
   const appPalette = useUIStore((state) => state.appPalette);
   const setAppPalette = useUIStore((state) => state.setAppPalette);
   const accent = useUIStore((state) => state.accent);
   const setAccent = useUIStore((state) => state.setAccent);
+  const isNeutral = appPalette === 'bw' || appPalette === 'mono';
 
   return (
-    <div className="border-t border-line pt-5">
-      <SectionHeading>Colours</SectionHeading>
-      <p className="mt-1 text-small text-muted">
-        The accent marks links, buttons, focus and selection. Text and surfaces stay monochrome.
-      </p>
-      <div className="mt-3 space-y-2.5">
-        <PaletteRow
-          id="settings-app-palette"
-          label="App accent"
-          value={appPalette}
-          onChange={setAppPalette}
-          swatches={<AccentSwatches palette={appPalette} />}
-        />
-        <AccentHueRow style={appPalette} value={accent} onChange={setAccent} />
-      </div>
-    </div>
+    <>
+      <SettingsRow title="App accent" description="Used for active items, buttons, links, user messages and focus.">
+        <SegmentedControl ariaLabel="App accent" options={ACCENT_STYLE_OPTIONS} value={appPalette} onChange={onPreview ? (value) => onPreview('appPalette', value) : setAppPalette} />
+      </SettingsRow>
+      <SettingsRow
+        title="Accent hue"
+        description={isNeutral ? `${PALETTE_LABELS[appPalette]} has no hue. Pick Soft or Rich for a colour.` : 'Choose the colour for your accent.'}
+      >
+        <div className="settings-hues" role="group" aria-label="Accent hue">
+          {ACCENTS.map((hue) => (
+            <Swatch key={hue} label={hue} pressed={accent === hue} disabled={isNeutral}
+              onClick={() => onPreview ? onPreview('accent', hue) : setAccent(hue)} data-accent={hue} data-app-palette={isNeutral ? 'soft' : appPalette} />
+          ))}
+        </div>
+      </SettingsRow>
+    </>
   );
 };
 
-const GeneralPanel = () => {
+const GeneralPanel = ({ saving, saveError, changes, saved, onPreview, onApply, onDiscard }) => {
   const closeSettings = useUIStore((state) => state.closeSettings);
   const setShortcutsOpen = useUIStore((state) => state.setShortcutsOpen);
+  const status = usePreferencesStore((state) => state.status);
 
   return (
-    <div className="space-y-6">
-      <div>
-        <SectionHeading>Appearance</SectionHeading>
-        <p className="mt-1 text-small text-muted">
-          Light, dark, or follow your device.
-        </p>
-        <div className="mt-3 max-w-xs">
-          <ThemeSwitch />
+    <>
+      <section className="settings-group" aria-labelledby="settings-appearance-heading">
+        <h4 id="settings-appearance-heading">Appearance</h4>
+        <fieldset disabled={saving || status !== 'ready'} className="settings-rows min-w-0">
+          <SettingsRow title="Theme" description="Use a light or dark theme, or follow your device.">
+            <ThemeSwitch textOnly onChange={(value) => onPreview('themeMode', value)} />
+          </SettingsRow>
+          <TextSizeSection onPreview={onPreview} />
+          <ColoursSection onPreview={onPreview} />
+        </fieldset>
+        {status === 'error' && <p role="alert" className="settings-note">Account preferences could not load.</p>}
+        {saveError && <p role="alert" className="settings-note">{saveError}</p>}
+        {status === 'ready' && (
+          <div className="mt-3 flex justify-end gap-2">
+            <Button variant="ghost" disabled={saving || !Object.keys(changes).length}
+              onClick={onDiscard}>Cancel preview</Button>
+            <Button variant="primary" disabled={saving || !Object.keys(changes).length} onClick={onApply}>
+              {saving ? 'Saving…' : 'Apply'}
+            </Button>
+          </div>
+        )}
+      </section>
+      <section className="settings-group" aria-labelledby="settings-shortcuts-heading">
+        <h4 id="settings-shortcuts-heading">Keyboard</h4>
+        <div className="settings-rows">
+          <SettingsRow title="Keyboard shortcuts" description={<>Open the shortcut list with <Kbd>{shortcut('mod', '/')}</Kbd>.</>}>
+            <Button variant="outline" onClick={() => { onDiscard(); closeSettings(); setShortcutsOpen(true); }}>
+              <Keyboard aria-hidden="true" /> Show shortcuts
+            </Button>
+          </SettingsRow>
         </div>
-      </div>
-
-      <TextSizeSection />
-
-      <ColoursSection />
-
-      <div className="border-t border-line pt-5">
-        <SectionHeading>Keyboard shortcuts</SectionHeading>
-        <p className="mt-1 text-small text-muted">
-          Press {shortcut('mod', '/')} anywhere to see them all.
-        </p>
-        <Button
-          variant="outline"
-          size="sm"
-          className="mt-3"
-          onClick={() => {
-            closeSettings();
-            setShortcutsOpen(true);
-          }}
-        >
-          Show shortcuts
-        </Button>
-      </div>
-    </div>
+      </section>
+    </>
   );
 };
 
 const UsageSettingsPanel = () => {
-  const { data: usage, isLoading } = useAccountUsage();
+  const { data: usage, isLoading, isError, refetch } = useAccountUsage();
   const showTurnTokens = useUIStore((state) => state.showTurnTokens);
-  const setShowTurnTokens = useUIStore((state) => state.setShowTurnTokens);
-
-  const estPrefix = usage?.estimated_turns > 0 ? '~' : '';
+  const status = usePreferencesStore((state) => state.status);
+  const [savingTokens, setSavingTokens] = useState(false);
+  const setShowTurnTokens = async (value) => {
+    setSavingTokens(true);
+    try {
+      await usePreferencesStore.getState().save({ show_turn_tokens: value });
+    } catch {
+      toast.error('Could not save token display.');
+    } finally {
+      setSavingTokens(false);
+    }
+  };
   const byModel = usage?.by_model || [];
+  const estimated = usage?.estimated_turns || 0;
+  const prefix = estimated ? '~' : '';
+  const totals = [
+    ['Input', prefix + formatTokens(usage?.input_tokens || 0)],
+    ['Output', prefix + formatTokens(usage?.output_tokens || 0)],
+    ['Cached', formatTokens(usage?.cached_tokens || 0)],
+    ['Total', prefix + formatTokens(usage?.total_tokens || 0)],
+  ];
 
   return (
-    <div className="space-y-6">
-      <div>
-        <div className="flex items-center justify-between gap-2">
-          <SectionHeading>Token usage</SectionHeading>
-          {usage && (
-            <span className="font-mono text-caption text-note">
-              {usage.sessions_count || 0} chats · {usage.turns_count || 0} turns
-            </span>
-          )}
+    <>
+      <section className="settings-group" aria-labelledby="settings-usage-overview">
+        <div className="settings-section-heading">
+          <h4 id="settings-usage-overview">Token usage</h4>
+          {usage && <span>{pluralize(usage.sessions_count || 0, 'chat')} · {pluralize(usage.turns_count || 0, 'turn')}</span>}
         </div>
-        <p className="mt-1 text-small text-muted">
-          Tokens used across all your saved chats.
-        </p>
-
         {isLoading ? (
-          <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-            <Skeleton className="h-16" />
-            <Skeleton className="h-16" />
-            <Skeleton className="h-16" />
-            <Skeleton className="h-16" />
+          <Skeleton className="block h-24 w-full rounded-surface" aria-label="Loading token usage" role="status" />
+        ) : isError && !usage ? (
+          <div className="settings-status" role="alert">
+            <p>Could not load token usage.</p><Button variant="outline" onClick={() => refetch()}>Retry</Button>
           </div>
         ) : (
-          <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-            <div className="border border-line bg-raised p-3">
-              <span className="label block text-caption">Input</span>
-              <span className="mt-1 block font-mono text-title font-semibold text-ink">
-                {estPrefix}{formatTokens(usage?.input_tokens || 0)}
-              </span>
-            </div>
-            <div className="border border-line bg-raised p-3">
-              <span className="label block text-caption">Output</span>
-              <span className="mt-1 block font-mono text-title font-semibold text-ink">
-                {estPrefix}{formatTokens(usage?.output_tokens || 0)}
-              </span>
-            </div>
-            <div className="border border-line bg-raised p-3">
-              <span className="label block text-caption">Cached</span>
-              <span className="mt-1 block font-mono text-title font-semibold text-ink">
-                {formatTokens(usage?.cached_tokens || 0)}
-              </span>
-            </div>
-            <div className="border border-line-strong bg-raised p-3">
-              <span className="label block text-caption">Total</span>
-              <span className="mt-1 block font-mono text-title font-semibold text-ink">
-                {estPrefix}{formatTokens(usage?.total_tokens || 0)}
-              </span>
-            </div>
-          </div>
+          <dl className="settings-metrics">
+            {totals.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+          </dl>
         )}
-
-        {usage?.estimated_turns > 0 && (
-          <p className="mt-2 font-mono text-caption text-note">
-            Includes {usage.estimated_turns} older or estimated {usage.estimated_turns === 1 ? 'turn' : 'turns'} (~chars/4).
-          </p>
-        )}
-      </div>
-
+        {estimated > 0 && <p className="settings-note">Includes {pluralize(estimated, 'older or estimated turn')} at about one token per four characters.</p>}
+      </section>
       {byModel.length > 0 && (
-        <div className="border-t border-line pt-5">
-          <SectionHeading>Usage by model</SectionHeading>
-          <p className="mt-1 text-small text-muted">Tokens per model across saved turns.</p>
-          <div className="mt-3 divide-y divide-line border border-line bg-raised">
-            {byModel.map((item) => {
-              const prefix = item.estimated_turns > 0 ? '~' : '';
-              return (
-                <div key={item.model} className="flex items-center justify-between gap-3 px-3 py-2.5">
-                  <div className="min-w-0">
-                    <p className="truncate font-mono text-small font-medium text-ink">
-                      {formatModelLabel(item.model)}
-                    </p>
-                    <p className="font-mono text-caption text-note">
-                      {item.turns_count} {item.turns_count === 1 ? 'turn' : 'turns'} · {prefix}
-                      {formatTokens(item.input_tokens)} in · {prefix}
-                      {formatTokens(item.output_tokens)} out
-                    </p>
-                  </div>
-                  <span className="shrink-0 font-mono text-small font-semibold text-ink">
-                    {prefix}{formatTokens(item.total_tokens)}
-                  </span>
-                </div>
-              );
-            })}
+        <section className="settings-group" aria-labelledby="settings-usage-models">
+          <h4 id="settings-usage-models">Usage by model</h4>
+          <div className="settings-model-table">
+            <table>
+              <thead><tr><th scope="col">Model</th><th scope="col">Total tokens</th></tr></thead>
+              <tbody>{byModel.map((item) => {
+                const estimate = item.estimated_turns > 0 ? '~' : '';
+                return (
+                  <tr key={item.model}>
+                    <th scope="row">
+                      <span>{formatModelLabel(item.model)}</span>
+                      <small>{pluralize(item.turns_count, 'turn')} · {estimate}{formatTokens(item.input_tokens)} in · {estimate}{formatTokens(item.output_tokens)} out</small>
+                    </th>
+                    <td>{estimate}{formatTokens(item.total_tokens)}</td>
+                  </tr>
+                );
+              })}</tbody>
+            </table>
           </div>
-        </div>
+        </section>
       )}
-
-      <div className="border-t border-line pt-5">
-        <SectionHeading>Shown in chat</SectionHeading>
-        <p className="mt-1 text-small text-muted">Token counts you can see while chatting.</p>
-        <div className="mt-3 max-w-md space-y-2 border border-line bg-raised p-3">
+      <section className="settings-group" aria-labelledby="settings-in-chat">
+        <h4 id="settings-in-chat">Chat display</h4>
+        <div className="settings-rows settings-padded">
           <ToggleSwitch
             id="settings-usage-turn-tokens"
             checked={showTurnTokens}
+            disabled={savingTokens || status !== 'ready'}
             onChange={setShowTurnTokens}
             label="Show tokens on each turn"
-            description="Input, output and total tokens below each reply."
+            description="Show input, output and total tokens below each reply."
           />
         </div>
-      </div>
-    </div>
+      </section>
+    </>
   );
 };
 
@@ -304,82 +215,70 @@ const AccountPanel = ({ onClose }) => {
   const user = useAuthStore((state) => state.user);
   const logout = useLogout();
 
-  const handleSignOut = () => {
-    onClose();
-    logout();
-    navigate('/login');
-    toast.success('Signed out.');
-  };
-
   return (
-    <div className="space-y-6">
-      <div>
-        <SectionHeading>Account</SectionHeading>
-        <p className="mt-1 text-small text-muted">Your chats, files and memory belong to this account.</p>
-
-        <div className="mt-4 flex items-center gap-3 border border-line bg-raised p-4">
-          <span className="flex size-11 shrink-0 items-center justify-center border border-line-strong bg-panel font-mono text-body font-semibold">
-            {initialsFor(user?.email)}
-          </span>
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-body font-medium text-ink">{user?.email}</p>
-            {user?.plan ? (
-              <p className="meta text-caption uppercase tracking-[0.12em] text-note">
-                {user.plan}
-              </p>
-            ) : null}
+    <>
+      <section className="settings-group" aria-labelledby="settings-profile-heading">
+        <h4 id="settings-profile-heading">Signed-in account</h4>
+        <div className="settings-identity">
+          <span className="settings-avatar" aria-hidden="true">{initialsFor(user?.name, user?.email)}</span>
+          <div>
+            <p>{user?.name?.trim() || user?.email || 'Signed in'}</p>
+            {user?.name?.trim() && user?.email ? <small>{user.email}</small> : user?.plan ? <small>{user.plan}</small> : null}
           </div>
         </div>
-      </div>
-
-      <div className="border-t border-line pt-5">
-        <SectionHeading>Sign out</SectionHeading>
-        <p className="mt-1 text-small text-muted">
-          Signs this device out. Your chats stay saved in your account.
-        </p>
-
-        <Button variant="danger" className="mt-4" onClick={handleSignOut}>
-          <LogOut className="size-3.5" />
-          Sign out
-        </Button>
-      </div>
-    </div>
+      </section>
+      <section className="settings-group" aria-labelledby="settings-session-heading">
+        <h4 id="settings-session-heading">This device</h4>
+        <div className="settings-rows">
+          <SettingsRow title="Sign out" description="Your chats, files and memory stay saved in your account.">
+            <Button variant="danger" onClick={() => {
+              onClose();
+              logout();
+              navigate(QUICK_CHAT_PATH, { replace: true });
+              toast.success('Signed out.');
+            }}><LogOut aria-hidden="true" /> Sign out</Button>
+          </SettingsRow>
+        </div>
+      </section>
+    </>
   );
 };
 
-const MemoryPanelTab = ({ active }) => {
-  const { data: settingsData } = useMemorySettings({ enabled: active });
-  const updateSettings = useUpdateMemorySettings();
-  const memoryEnabled = settingsData?.memory_enabled ?? true;
-
+const MemoryPanelTab = () => {
+  const { data, isLoading, isError, refetch } = useMemorySettings();
+  const update = useUpdateMemorySettings();
+  const enabled = data?.memory_enabled ?? true;
   return (
-    <div className="space-y-5">
-      <div className="space-y-3 border border-line bg-raised p-3.5">
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <SectionHeading>Global memory</SectionHeading>
-            <p className="mt-1 text-small leading-5 text-muted">
-              Facts about you and your preferences that Aryama uses in every chat. It learns them
-              from your chats, and you can add, edit or lock them below. Each Space has its own
-              memory for that project.
-            </p>
-          </div>
-          <ToggleSwitch
-            id="settings-memory-toggle"
-            checked={memoryEnabled}
-            onChange={(checked) => updateSettings.mutate({ memory_enabled: checked })}
-            ariaLabel="Use memory"
-          />
+    <>
+      <section className="settings-group" aria-labelledby="settings-global-memory">
+        <h4 id="settings-global-memory">Global memory</h4>
+        <div className="settings-rows settings-padded">
+          {isLoading ? (
+            <Skeleton className="block h-12 w-full rounded-bench" aria-label="Loading memory settings" role="status" />
+          ) : isError && !data ? (
+            <div className="settings-status" role="alert">
+              <p>Could not load memory settings.</p><Button variant="outline" onClick={() => refetch()}>Retry</Button>
+            </div>
+          ) : (
+            <>
+              <ToggleSwitch
+                id="settings-memory-toggle"
+                checked={enabled}
+                onChange={(checked) => update.mutate({ memory_enabled: checked })}
+                disabled={update.isPending}
+                label="Use memory"
+                description="Let Aryama learn from your chats and use saved facts. Each Space also manages its own facts."
+              />
+              {!enabled && <p className="settings-note text-muted">Memory is off. Your saved facts are kept.</p>}
+            </>
+          )}
         </div>
-        {!memoryEnabled && (
-          <div className="border-t border-line pt-2 text-small text-warning">
-            Memory is off. Aryama won't learn new facts or use saved ones. Saved facts are kept.
-          </div>
-        )}
-      </div>
-
-      <MemoryManager active={active} />
-    </div>
+      </section>
+      <section className="settings-group settings-memory" aria-labelledby="settings-saved-memory">
+        <h4 id="settings-saved-memory">Saved facts</h4>
+        <MemoryManager />
+      </section>
+    </>
   );
 };
 
@@ -388,64 +287,139 @@ export const SettingsModal = () => {
   const activeTab = useUIStore((state) => state.settingsTab);
   const setSettingsTab = useUIStore((state) => state.setSettingsTab);
   const closeSettings = useUIStore((state) => state.closeSettings);
-  const authenticated = useAuthStore(
-    (state) => state.status === 'authenticated' && Boolean(state.token)
-  );
+  const authenticated = useAuthStore((state) => state.status === 'authenticated' && Boolean(state.token));
+  const status = usePreferencesStore((state) => state.status);
+  const data = usePreferencesStore((state) => state.data);
+  const accountId = usePreferencesStore((state) => state.accountId);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState(null);
+  const [confirmCloseOpen, setConfirmCloseOpen] = useState(false);
 
-  // If unauthenticated, do not render modal at all
-  if (!authenticated || !open) return null;
+  const appearance = useUIStore(useShallow((state) => Object.fromEntries(
+    Object.keys(appearanceFields).map((key) => [key, state[key]])
+  )));
+  const saved = accountAppearance(data);
+  const changes = status === 'ready'
+    ? Object.fromEntries(Object.entries(appearanceFields)
+      .filter(([field]) => appearance[field] !== saved[field])
+      .map(([field, apiField]) => [apiField, appearance[field]]))
+    : {};
+  const hasUnsavedChanges = Object.keys(changes).length > 0;
 
+  useLayoutEffect(() => {
+    if (!open) {
+      setConfirmCloseOpen(false);
+      setSaveError(null);
+      const preferences = usePreferencesStore.getState();
+      if (accountId && preferences.accountId === accountId && preferences.status === 'ready') {
+        useUIStore.setState(accountAppearance(preferences.data));
+      }
+    }
+  }, [open, accountId]);
+
+  if (!authenticated) return null;
+
+  const preview = (field, value) => {
+    setSaveError(null);
+    useUIStore.setState({ [field]: value });
+  };
+
+  const discardPreview = () => {
+    useUIStore.setState(saved);
+    setSaveError(null);
+  };
+
+  const applyChanges = async ({ closeAfter = false } = {}) => {
+    setSaving(true);
+    setSaveError(null);
+    try {
+      await usePreferencesStore.getState().save(changes);
+      if (closeAfter) {
+        setConfirmCloseOpen(false);
+        closeSettings();
+      }
+    } catch {
+      setSaveError('Could not save appearance. Try again.');
+      setConfirmCloseOpen(false);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const requestClose = () => {
+    if (saving) return;
+    if (confirmCloseOpen) {
+      setConfirmCloseOpen(false);
+      return;
+    }
+    if (hasUnsavedChanges) {
+      setConfirmCloseOpen(true);
+      return;
+    }
+    closeSettings();
+  };
+
+  const confirmDiscardAndClose = () => {
+    discardPreview();
+    setConfirmCloseOpen(false);
+    closeSettings();
+  };
+
+  const tab = TABS.find((item) => item.id === activeTab) ?? TABS[0];
   return (
-    <Modal
-      open={open}
-      onClose={closeSettings}
-      ariaLabel="Settings"
-      className="flex h-[580px] max-h-[calc(100dvh-2rem)] w-full max-w-[760px] flex-col border border-line-strong bg-panel p-0"
-    >
-      <header className="flex h-12 shrink-0 items-center justify-between border-b border-line px-4">
-        <div className="flex items-center gap-2">
-          <SettingsIcon className="size-4 text-muted" />
-          <span className="text-small font-semibold tracking-[-0.01em] text-ink">Settings</span>
+    <>
+      <TabbedSettingsDialog
+        open={open}
+        title="Settings"
+        icon={SettingsIcon}
+        onClose={requestClose}
+        tabs={TABS}
+        activeTab={tab.id}
+        onTabChange={setSettingsTab}
+        idPrefix="settings"
+      >
+        {open && tab.id === 'general' && (
+          <GeneralPanel
+            saving={saving}
+            saveError={saveError}
+            changes={changes}
+            saved={saved}
+            onPreview={preview}
+            onApply={() => applyChanges()}
+            onDiscard={discardPreview}
+          />
+        )}
+        {tab.id === 'usage' && <UsageSettingsPanel />}
+        {tab.id === 'account' && <AccountPanel onClose={() => { discardPreview(); closeSettings(); }} />}
+        {tab.id === 'integrations' && <IntegrationsPanel />}
+        {tab.id === 'memory' && <MemoryPanelTab />}
+      </TabbedSettingsDialog>
+
+      <Modal
+        open={open && confirmCloseOpen}
+        onClose={() => { if (!saving) setConfirmCloseOpen(false); }}
+        ariaLabel="Unsaved settings"
+        className="max-w-sm"
+      >
+        <header className="workspace-dialog-header py-2">
+          <AlertTriangle aria-hidden="true" className="size-4 shrink-0 text-accent" />
+          <h2 className="break-words">Unapplied settings</h2>
+        </header>
+        <p className="px-4 py-4 text-body text-muted">
+          You have appearance changes that haven’t been applied yet. Do you want to apply them before closing?
+        </p>
+        <div className="workspace-dialog-footer justify-end!">
+          <Button variant="ghost" size="sm" onClick={confirmDiscardAndClose} disabled={saving}>
+            Discard
+          </Button>
+          <Button variant="outline" size="sm" onClick={() => setConfirmCloseOpen(false)} disabled={saving}>
+            Keep editing
+          </Button>
+          <Button variant="primary" size="sm" onClick={() => applyChanges({ closeAfter: true })} disabled={saving}>
+            {saving ? 'Saving…' : 'Apply & close'}
+          </Button>
         </div>
-        <IconButton
-          onClick={closeSettings}
-          label="Close settings"
-        >
-          <X />
-        </IconButton>
-      </header>
-
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden sm:flex-row">
-        {/* Left Navigation Tabs */}
-        <Tabs
-          variant="nav"
-          items={TABS}
-          value={activeTab}
-          onChange={setSettingsTab}
-          idPrefix="settings-tab"
-          panelId="settings-panel"
-          ariaLabel="Settings sections"
-        />
-
-        {/* Tab Content Panel */}
-        <div
-          id="settings-panel"
-          role="tabpanel"
-          aria-labelledby={tabDomId(activeTab)}
-          className="min-h-0 flex-1 overflow-y-auto p-5"
-        >
-          {activeTab === 'general' && <GeneralPanel />}
-          {activeTab === 'usage' && <UsageSettingsPanel />}
-          {activeTab === 'account' && <AccountPanel onClose={closeSettings} />}
-          {activeTab === 'integrations' && <IntegrationsPanel />}
-          {activeTab === 'memory' && <MemoryPanelTab active={open && activeTab === 'memory'} />}
-        </div>
-      </div>
-
-      <footer className="flex h-10 shrink-0 items-center justify-between border-t border-line bg-raised px-4 font-mono text-caption uppercase tracking-[0.14em] text-note">
-        <span>Settings save automatically</span>
-        <span>Esc to close</span>
-      </footer>
-    </Modal>
+      </Modal>
+    </>
   );
 };

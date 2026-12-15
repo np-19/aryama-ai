@@ -1,19 +1,22 @@
-import { useState } from 'react';
-import { FolderPlus, X } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { X } from 'lucide-react';
 import { toast } from 'sonner';
 import { Modal } from '../ui/Modal';
 import { Button } from '../ui/Button';
 import { FieldLabel, Input, Textarea } from '../ui/Field';
 import { useCreateSpace } from '../../hooks/useSpaces';
+import { DEFAULT_SPACE_ICON } from '../../lib/spaceIcons';
+import { SpaceIconPicker } from './SpaceIconPicker';
 import { IconButton } from '../ui/IconButton';
 
 export const CreateSpaceModal = ({ open, onClose, onCreated }) => {
   const [name, setName] = useState('');
+  const [icon, setIcon] = useState(DEFAULT_SPACE_ICON);
   const [description, setDescription] = useState('');
   const [instruction, setInstruction] = useState('');
   const createSpace = useCreateSpace();
 
-  if (!open) return null;
+  const nameRef = useRef(null);
 
   const handleSubmit = (e) => {
     e.preventDefault();
@@ -23,6 +26,7 @@ export const CreateSpaceModal = ({ open, onClose, onCreated }) => {
     createSpace.mutate(
       {
         name: cleanName,
+        icon,
         description: description.trim(),
         system_instruction: instruction.trim()
       },
@@ -30,6 +34,7 @@ export const CreateSpaceModal = ({ open, onClose, onCreated }) => {
         onSuccess: (created) => {
           toast.success(`Created ${created.name}.`);
           setName('');
+          setIcon(DEFAULT_SPACE_ICON);
           setDescription('');
           setInstruction('');
           onClose();
@@ -45,17 +50,13 @@ export const CreateSpaceModal = ({ open, onClose, onCreated }) => {
   return (
     <Modal
       open={open}
+      initialFocusRef={nameRef}
       onClose={onClose}
       ariaLabel="Create Space"
-      className="w-full max-w-md border border-line-strong bg-panel p-0"
+      className="w-full max-w-md p-0"
     >
       <header className="flex h-12 items-center justify-between border-b border-line px-4">
-        <div className="flex items-center gap-2">
-          <FolderPlus className="size-4 text-muted" />
-          <span className="text-small font-semibold tracking-[-0.01em] text-ink">
-            New Space
-          </span>
-        </div>
+        <h2 className="text-title font-semibold">New Space</h2>
         <IconButton
           onClick={onClose}
           label="Close"
@@ -69,7 +70,7 @@ export const CreateSpaceModal = ({ open, onClose, onCreated }) => {
           <FieldLabel htmlFor="space-name">Name</FieldLabel>
           <Input
             id="space-name"
-            autoFocus
+            ref={nameRef}
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder="e.g. Thesis research"
@@ -77,6 +78,8 @@ export const CreateSpaceModal = ({ open, onClose, onCreated }) => {
             className="h-9"
           />
         </div>
+
+        <SpaceIconPicker value={icon} onChange={setIcon} />
 
         <div>
           <FieldLabel htmlFor="space-desc">Description (optional)</FieldLabel>

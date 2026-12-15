@@ -1,28 +1,41 @@
-import { useState } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router';
+import { useRef, useState } from 'react';
+import { useLocation } from 'react-router';
 import { ArrowRight, CornerDownLeft, Eye, EyeOff } from 'lucide-react';
 import { toast } from 'sonner';
 import { AuthAlert, AuthField, AuthLayout } from './AuthLayout';
 import { Button } from '../ui/Button';
 import { Spinner } from '../ui/Spinner';
 import { useLogin } from '../../hooks/useAuth';
+import { safeReturnPath } from '../../lib/constants';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+const signInErrorMessage = (error) => {
+  switch (error?.status) {
+    case 401: return 'The email or password is incorrect. Check both and try again.';
+    case 429: return 'Too many sign-in attempts. Wait a moment and try again.';
+    case 400:
+    case 422: return 'Check the email address and password, then try again.';
+    default:
+      return error instanceof TypeError
+        ? 'Could not reach Aryama. Check your connection and try again.'
+        : 'Sign-in is temporarily unavailable. Try again in a moment.';
+  }
+};
+
 export const Login = () => {
-  const navigate = useNavigate();
   const location = useLocation();
   const login = useLogin();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [emailError, setEmailError] = useState('');
   const [formError, setFormError] = useState('');
-  const stateFrom = location.state?.from;
-  const from =
-    typeof stateFrom === 'string' && stateFrom.startsWith('/app')
-      ? stateFrom
-      : '/app';
+  const emailRef = useRef(null);
+  const from = safeReturnPath(location.state?.from);
+  const forSpaces = location.state?.forSpaces;
+  const routeState = { from, forSpaces, claimSessionId: location.state?.claimSessionId };
 
   const clearError = () => {
     if (formError) setFormError('');
@@ -32,10 +45,12 @@ export const Login = () => {
   const handleSubmit = async (event) => {
     event.preventDefault();
     setFormError('');
+    setEmailError('');
 
     const trimmedEmail = email.trim();
     if (!EMAIL_PATTERN.test(trimmedEmail)) {
-      setFormError('Enter a valid email address.');
+      setEmailError('Enter an email address like name@example.com.');
+      emailRef.current?.focus();
       return;
     }
     if (!password) {
@@ -43,12 +58,15 @@ export const Login = () => {
       return;
     }
 
-    // Use sessionStorage redirect target set by handleSend
     const storedRedirect = sessionStorage.getItem('bench.loginRedirect');
-    const redirectTarget = storedRedirect || from;
+    const redirectTarget = forSpaces ? from : safeReturnPath(storedRedirect || from);
 
     try {
-      const result = await login.mutateAsync({ email: trimmedEmail, password });
+      const result = await login.mutateAsync({
+        email: trimmedEmail,
+        password,
+        guest_session_id: location.state?.claimSessionId
+      });
       toast.success('Signed in.');
       sessionStorage.removeItem('bench.loginRedirect');
 
@@ -57,7 +75,7 @@ export const Login = () => {
         location.state?.claimSessionId ||
         sessionStorage.getItem('bench.claimSessionId');
 
-      if (targetSessionId) {
+      if (targetSessionId && !forSpaces) {
         try {
           sessionStorage.removeItem('bench.claimSessionId');
         } catch {
@@ -70,60 +88,25 @@ export const Login = () => {
 
       window.location.replace(redirectTarget);
     } catch (error) {
-      console.error('[Login] mutateAsync error:', error);
-      setFormError(error.message || 'Sign in failed. Try again.');
+      setFormError(signInErrorMessage(error));
     }
   };
 
   return (
     <AuthLayout
-      eyebrow="Authentication / 01"
-      title="Sign in."
-      description="Your chats, files and memory are saved to your account."
-      footer={
-        <div className="space-y-4">
-          <p className="text-center text-small text-muted">
-            New to Aryama?{' '}
-            <Link
-              to="/register"
-              state={{ from }}
-              className="font-medium text-ink underline decoration-line-strong underline-offset-4 transition-colors hover:decoration-ink"
-            >
-              Create an account
-            </Link>
-          </p>
-
-          <div className="flex items-center gap-2" aria-hidden="true">
-            <span className="h-px flex-1 bg-line" />
-            <span className="font-mono text-caption uppercase tracking-[0.14em] text-note">
-              or
-            </span>
-            <span className="h-px flex-1 bg-line" />
-          </div>
-
-          <Button
-            variant="outline"
-            className="w-full"
-            onClick={() => navigate('/', { replace: true })}
-          >
-            Continue as guest
-          </Button>
-          <p className="text-center font-mono text-caption uppercase tracking-[0.12em] text-note">
-            Guest sessions are not saved
-          </p>
-        </div>
-      }
+      mode="login"
+      title="Welcome back"
+      description={forSpaces
+        ? 'Sign in to open your Spaces and work with project chats, files and instructions.'
+        : 'Your chats, files and memory are saved to your account.'}
+      routeState={routeState}
     >
-      <form method="post" onSubmit={handleSubmit} className="space-y-4" noValidate>
-        {(formError || login.isError) && (
-          <AuthAlert>
-            {formError || login.error?.message || 'Sign in failed. Try again.'}
-          </AuthAlert>
-        )}
+      <form method="post" onSubmit={handleSubmit} className="space-y-3.5" noValidate>
+        {formError && <AuthAlert>{formError}</AuthAlert>}
 
         {sessionStorage.getItem('bench.pendingPrompt') && (
-          <div className="flex items-start gap-2 border-l-2 border-ink bg-raised px-3 py-2">
-            <CornerDownLeft className="mt-0.5 size-3.5 shrink-0 text-muted" />
+          <div className="flex items-start gap-2 rounded-bench border border-line bg-surface-secondary px-3 py-2">
+            <CornerDownLeft className="mt-0.5 size-3.5 shrink-0 text-muted" aria-hidden="true" />
             <p className="text-small leading-5 text-muted">
               Your pending prompt is saved and will be restored after sign-in.
             </p>
@@ -134,10 +117,13 @@ export const Login = () => {
           id="login-email"
           name="email"
           label="Email"
+          inputRef={emailRef}
+          error={emailError}
           type="email"
           value={email}
           onChange={(event) => {
             setEmail(event.target.value);
+            setEmailError('');
             clearError();
           }}
           placeholder="you@domain.com"
@@ -162,22 +148,15 @@ export const Login = () => {
           placeholder="Enter your password"
           autoComplete="current-password"
           required
-          action={
-            <Button
-              variant="ghost"
-              size="mini"
-              mono
-              className="-mr-1.5"
+          trailing={
+            <button
+              type="button"
+              className="auth-input-eye"
               onClick={() => setShowPassword((value) => !value)}
               aria-label={showPassword ? 'Hide password' : 'Show password'}
             >
-              {showPassword ? (
-                <EyeOff />
-              ) : (
-                <Eye />
-              )}
-              {showPassword ? 'Hide' : 'Show'}
-            </Button>
+              {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+            </button>
           }
         />
 
@@ -185,8 +164,8 @@ export const Login = () => {
           type="submit"
           variant="primary"
           size="lg"
-          className="w-full"
-          disabled={!email.trim() || !password || login.isPending}
+          className="mt-1 w-full"
+          disabled={login.isPending}
         >
           {login.isPending ? (
             <>

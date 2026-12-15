@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from app.orchestrator.agent import AgentOrchestrator, build_system_instruction
+from app.services.chat_turns import ChatTurnPersistence
 from app.providers.base import BaseLLMProvider
 from app.providers.models import LLMChunk, LLMChunkType, Role
 from app.providers.openai_provider import OpenAICompatibleProvider
@@ -197,12 +198,14 @@ async def _run_signed_in_web(provider, dispatch, persist, audit, *, prompt="What
          patch.object(AgentOrchestrator, "_build_memory_context", AsyncMock(return_value=dict(EMPTY_MEMORY))), \
          patch.object(AgentOrchestrator, "_fetch_space_and_session_context", AsyncMock(return_value=dict(EMPTY_SCOPE))), \
          patch.object(AgentOrchestrator, "_load_context_summary", AsyncMock(return_value=("", None))), \
-         patch.object(AgentOrchestrator, "_persist_turn", persist), \
+         patch.object(ChatTurnPersistence, "save_reply", persist), \
          patch("app.orchestrator.agent.AsyncSessionLocal"), \
          patch("app.orchestrator.agent.AuditLogger.log_call", audit), \
          patch("app.orchestrator.agent.TimeoutSentinel.execute_with_timeout", dispatch):
-        orch = AgentOrchestrator(db=None, session_id="web-test", user_id="signed-in-user", space_id=space_id)
-        orch.regenerate_message_id = regenerate_message_id
+        orch = AgentOrchestrator(
+            db=None, session_id="web-test", user_id="signed-in-user", space_id=space_id,
+            regenerate_message_id=regenerate_message_id,
+        )
         return [json.loads(raw[6:]) async for raw in orch.run_stream(
             prompt, chat_history=history, image_attachment_metas=attachments,
         )]

@@ -314,7 +314,6 @@ async def search_past_conversations(
                 .join(Session, EpisodeSummary.session_id == Session.id)
                 .where(
                     (EpisodeSummary.user_id == uid) &
-                    (Session.is_temporary == False) &
                     scope_session_filter &
                     ((Session.id != current_sid) if current_sid else True) &
                     (EpisodeSummary.embedding.isnot(None)) &
@@ -346,7 +345,6 @@ async def search_past_conversations(
                 .join(Session, SessionSummary.session_id == Session.id)
                 .where(
                     (SessionSummary.user_id == uid) &
-                    (Session.is_temporary == False) &
                     scope_session_filter &
                     ((Session.id != current_sid) if current_sid else True) &
                     (SessionSummary.embedding.isnot(None)) &
@@ -396,7 +394,6 @@ async def search_past_conversations(
                     .join(Session, Message.session_id == Session.id)
                     .where(
                         (Session.user_id == uid) &
-                        (Session.is_temporary == False) &
                         scope_session_filter &
                         ((Session.id != current_sid) if current_sid else True) &
                         (Message.is_active.is_(True)) &
@@ -436,7 +433,6 @@ async def search_past_conversations(
                 .join(Session, Message.session_id == Session.id)
                 .where(
                     (Session.user_id == uid) &
-                    (Session.is_temporary == False) &
                     scope_session_filter &
                     ((Session.id != current_sid) if current_sid else True) &
                     (Message.is_active.is_(True)) &

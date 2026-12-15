@@ -13,7 +13,7 @@ from app.core.logging_config import configure_console_logging
 from app.db.database import engine, Base
 import app.db.models  # Register all models with Base.metadata
 from app.db.mongo import init_mongo_db
-from app.api import auth, chat, code, integrations, memory, spaces
+from app.api import auth, chat, code, integrations, memory, preferences, spaces
 from app.services.attachment_storage import AttachmentStorageError
 
 MEDIA_DIR = str(settings.MEDIA_DIR)
@@ -26,9 +26,11 @@ async def lifespan(app: FastAPI):
     # Startup: ensure Postgres tables, Space/Session columns, and Mongo TTL indexes exist
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        await conn.execute(text("ALTER TABLE spaces ADD COLUMN IF NOT EXISTS default_model_id TEXT"))
         await conn.execute(text("ALTER TABLE sessions ADD COLUMN IF NOT EXISTS space_id UUID REFERENCES spaces(id) ON DELETE CASCADE"))
         await conn.execute(text("ALTER TABLE spaces ADD COLUMN IF NOT EXISTS always_search_kb BOOLEAN NOT NULL DEFAULT TRUE"))
         await conn.execute(text("ALTER TABLE spaces ADD COLUMN IF NOT EXISTS strict_kb_only BOOLEAN NOT NULL DEFAULT FALSE"))
+        await conn.execute(text("ALTER TABLE spaces ADD COLUMN IF NOT EXISTS icon VARCHAR(24) NOT NULL DEFAULT 'folder'"))
         await conn.execute(text("ALTER TABLE documents ADD COLUMN IF NOT EXISTS space_id UUID REFERENCES spaces(id) ON DELETE CASCADE"))
         await conn.execute(text("ALTER TABLE documents ADD COLUMN IF NOT EXISTS session_id UUID REFERENCES sessions(id) ON DELETE CASCADE"))
         await conn.execute(text("ALTER TABLE documents ADD COLUMN IF NOT EXISTS storage_key TEXT"))
@@ -76,6 +78,7 @@ app.mount("/media", StaticFiles(directory=MEDIA_DIR), name="media")
 app.include_router(auth.router, prefix="/api")
 app.include_router(integrations.router, prefix="/api")
 app.include_router(chat.router, prefix="/api")
+app.include_router(preferences.router, prefix="/api")
 app.include_router(spaces.router, prefix="/api")
 app.include_router(memory.router, prefix="/api")
 app.include_router(code.router, prefix="/api")

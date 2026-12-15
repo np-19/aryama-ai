@@ -27,12 +27,12 @@ export const CodeBlock = ({ language, children }) => {
   };
 
   return (
-    <div className="my-(--flow-block) overflow-hidden border border-code-line bg-code-bg">
-      <div className="flex h-8 items-center justify-between border-b border-code-line bg-code-panel px-3">
-        <span className="font-mono text-caption uppercase tracking-[0.14em] text-code-muted">
+    <div className="chat-air-code">
+      <div className="chat-air-code-bar">
+        <span className="font-mono text-caption text-code-muted">
           {language || 'text'}
         </span>
-        <Button variant="code" size="mini" mono onClick={copyCode} className="-mr-1.5">
+        <Button variant="code" size="mini" onClick={copyCode} className="-mr-1 rounded-lg">
           {copied ? <Check /> : <Copy />}
           {copied ? 'Copied' : 'Copy'}
         </Button>

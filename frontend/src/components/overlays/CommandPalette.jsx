@@ -1,33 +1,42 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { toast } from 'sonner';
+import { usePreferencesStore } from '../../store/usePreferencesStore';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import {
   Bookmark,
   Layers,
   LogIn,
-  MessageSquare,
+  MessageCircle,
   Monitor,
   Moon,
   PanelLeft,
-  PanelRight,
-  Plus,
-  Search,
-  Settings as SettingsIcon,
+  ListTree,
+  Cog as SettingsIcon,
+  SquarePen,
   Sun,
   User as UserIcon
 } from 'lucide-react';
-import { toast } from 'sonner';
-import { Modal } from '../ui/Modal';
-import { Kbd } from '../ui/Kbd';
+import { getSpaceIcon } from '../../lib/spaceIcons';
 import { useUIStore } from '../../store/useUIStore';
 import { useAuthStore } from '../../store/useAuthStore';
-import { useChatStore } from '../../store/useChatStore';
 import { useSessions, useSearchSessions, useShowVersion } from '../../hooks/useSessions';
-import { useModels } from '../../hooks/useModels';
+import { useSpaces } from '../../hooks/useSpaces';
+import { useStartQuickChat } from '../../hooks/useStartQuickChat';
 import { formatRelative, getSessionGroup } from '../../lib/format';
-import { shortcut } from '../../lib/keys';
+import { shortcut, OPEN_MODEL_SELECTOR_EVENT } from '../../lib/keys';
 import { usePendingDeletes } from '../../lib/deleteWithUndo';
-import { Tag } from '../ui/Tag';
-import { ListRow } from '../ui/ListRow';
+import {
+  SearchModalEmpty,
+  SearchModalShell,
+  SearchResultItem
+} from './SearchModalShell';
+
+const formatConversationTime = (dateValue) => {
+  if (!dateValue) return '';
+  const group = getSessionGroup(dateValue);
+  const rel = formatRelative(dateValue);
+  return !group || group === 'Older' ? rel : `${group} · ${rel}`;
+};
 
 export const CommandPalette = () => {
   const navigate = useNavigate();
@@ -35,27 +44,25 @@ export const CommandPalette = () => {
 
   const open = useUIStore((state) => state.commandOpen);
   const setCommandOpen = useUIStore((state) => state.setCommandOpen);
+  const closeSearch = useCallback(() => setCommandOpen(false), [setCommandOpen]);
   const toggleSidebar = useUIStore((state) => state.toggleSidebar);
   const toggleInspector = useUIStore((state) => state.toggleInspector);
   const openSettings = useUIStore((state) => state.openSettings);
   const setThemeMode = useUIStore((state) => state.setThemeMode);
   const pendingDeletes = usePendingDeletes((state) => state.ids);
-  const requestComposerFocus = useUIStore((state) => state.requestComposerFocus);
+  const startQuickChat = useStartQuickChat();
 
   const authenticated = useAuthStore(
     (state) => state.status === 'authenticated' && Boolean(state.token)
   );
-  const selectedModel = useChatStore((state) => state.selectedModel);
-  const setSelectedModel = useChatStore((state) => state.setSelectedModel);
-  const { data: models = [] } = useModels();
-  const sessionsQuery = useSessions();
+  const sessionsQuery = useSessions({ limit: 20, enabled: open });
+  const spacesQuery = useSpaces();
 
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef(null);
   const listRef = useRef(null);
-  const setUnsavedChatModalOpen = useUIStore((state) => state.setUnsavedChatModalOpen);
 
   const from = location.pathname;
 
@@ -66,7 +73,7 @@ export const CommandPalette = () => {
     return () => clearTimeout(timer);
   }, [query]);
 
-  const searchSessionsQuery = useSearchSessions(debouncedQuery);
+  const searchSessionsQuery = useSearchSessions(debouncedQuery, { limit: 12 });
   const { mutateAsync: showVersion } = useShowVersion();
 
   useEffect(() => {
@@ -85,20 +92,21 @@ export const CommandPalette = () => {
     const items = [
       {
         id: 'new-session',
-        label: 'New chat',
+        label: 'Quick Chat',
         hint: shortcut('mod', 'shift', 'O'),
-        detail: 'Start a fresh chat',
-        icon: Plus,
+        detail: 'Start a chat outside Spaces',
+        icon: SquarePen,
         keywords: 'new create start chat session workspace',
-        run: closeThen(() => {
-          const isGuestOnChat = !authenticated && location.pathname.startsWith('/uc/');
-          if (isGuestOnChat) {
-            setUnsavedChatModalOpen(true);
-            return;
-          }
-          navigate('/');
-          requestComposerFocus();
-        })
+        run: closeThen(startQuickChat)
+      },
+      {
+        id: 'switch-model',
+        label: 'Switch model',
+        hint: shortcut('mod', 'shift', 'M'),
+        detail: 'Open the model picker',
+        icon: Layers,
+        keywords: 'model switch change choose llm provider',
+        run: closeThen(() => window.dispatchEvent(new Event(OPEN_MODEL_SELECTOR_EVENT)))
       },
       {
         id: 'toggle-sidebar',
@@ -114,7 +122,7 @@ export const CommandPalette = () => {
         label: 'Toggle inspector',
         hint: shortcut('mod', 'J'),
         detail: 'Live tools and sources',
-        icon: PanelRight,
+        icon: ListTree,
         keywords: 'inspector tools activity sources trace audit',
         run: closeThen(() => toggleInspector())
       },
@@ -128,7 +136,11 @@ export const CommandPalette = () => {
         detail: theme.mode === 'system' ? 'Follow your device' : `Use the ${theme.mode} theme`,
         icon: theme.icon,
         keywords: `theme appearance mode ${theme.mode}`,
-        run: closeThen(() => setThemeMode(theme.mode))
+        run: closeThen(() => {
+          if (!authenticated) return setThemeMode(theme.mode);
+          usePreferencesStore.getState().save({ theme_mode: theme.mode })
+            .catch(() => toast.error('Could not save theme.'));
+        })
       }))
     ];
 
@@ -171,59 +183,49 @@ export const CommandPalette = () => {
       });
     }
 
-    models.forEach((m) => {
-      const isCurrent = m.id === selectedModel;
-      items.push({
-        id: `model-${m.id}`,
-        label: `Use model: ${m.name}`,
-        detail: isCurrent ? 'In use' : m.provider || 'Model',
-        icon: Layers,
-        keywords: `model switch ${m.name} ${m.id} ${m.provider || ''}`,
-        run: closeThen(() => {
-          setSelectedModel(m.id);
-          toast.success(`Now using ${m.name}.`);
-        })
-      });
-    });
-
     return items;
   }, [
     authenticated,
     from,
-    location.pathname,
-    models,
     navigate,
     openSettings,
-    requestComposerFocus,
-    selectedModel,
     setCommandOpen,
-    setSelectedModel,
     setThemeMode,
-    setUnsavedChatModalOpen,
+    startQuickChat,
     toggleInspector,
     toggleSidebar
   ]);
 
   const normalizedQuery = query.trim().toLowerCase();
+  const currentDeepQuery = debouncedQuery.toLowerCase() === normalizedQuery;
 
   const isDeepSearching =
     authenticated &&
     normalizedQuery.length >= 2 &&
-    (searchSessionsQuery.isLoading || searchSessionsQuery.isFetching);
+    (!currentDeepQuery || searchSessionsQuery.isLoading || searchSessionsQuery.isFetching);
 
   const hasDeepSearchResults =
     authenticated &&
+    currentDeepQuery &&
     normalizedQuery.length >= 2 &&
     Array.isArray(searchSessionsQuery.data) &&
     searchSessionsQuery.data.length > 0;
 
-  const formatConversationTime = (dateValue) => {
-    if (!dateValue) return '';
-    const group = getSessionGroup(dateValue);
-    const rel = formatRelative(dateValue);
-    if (!group || group === 'Older') return rel;
-    return `${group} · ${rel}`;
-  };
+  const spacesById = useMemo(() => new Map((spacesQuery.data || []).map((space) => [space.id, space])), [spacesQuery.data]);
+
+  const visibleSpaces = useMemo(() => {
+    if (!authenticated) return [];
+    return (spacesQuery.data || [])
+      .filter((space) => space.name.toLowerCase().includes(normalizedQuery))
+      .slice(0, normalizedQuery ? 8 : 4)
+      .map((space) => ({
+        id: `space-${space.id}`,
+        label: space.name,
+        detail: space.description,
+        icon: getSpaceIcon(space.icon).Icon,
+        run: () => navigate(`/s/${space.id}`)
+      }));
+  }, [authenticated, navigate, normalizedQuery, spacesQuery.data]);
 
   const visibleActions = useMemo(() => {
     if (!normalizedQuery) return actions;
@@ -236,35 +238,24 @@ export const CommandPalette = () => {
 
   const visibleSessions = useMemo(() => {
     if (hasDeepSearchResults) {
-      return searchSessionsQuery.data.map((res) => {
-        const isSemantic = res.match_type === 'semantic';
-        const isHybrid = res.match_type === 'hybrid';
-        const isKeyword = res.match_type === 'keyword';
-        const badge = isHybrid
-          ? 'Hybrid'
-          : isSemantic
-          ? 'Topic'
-          : isKeyword
-          ? 'Message'
-          : 'Title';
-        return {
+      return searchSessionsQuery.data
+        .filter((res) => !pendingDeletes.has(res.session_id))
+        .map((res) => ({
           id: `search-session-${res.session_id}`,
           label: res.title || 'Untitled chat',
           detail: res.snippet || '',
+          context: res.space_id ? res.space_name || 'Space' : 'Quick Chat',
+          contextIcon: res.space_id ? getSpaceIcon(spacesById.get(res.space_id)?.icon).Icon : undefined,
           time: formatConversationTime(res.updated_at),
-          badge,
-          icon: MessageSquare,
+          icon: MessageCircle,
           run: async () => {
             setCommandOpen(false);
             if (res.version_id) {
-              // The text is in an earlier version: open the chat on that one. If that
-              // fails (the hook says why), the chat still opens as it was.
               await showVersion({ sessionId: res.session_id, messageId: res.version_id }).catch(() => {});
             }
-            navigate(`/c/${res.session_id}`);
+            navigate(`/c/${res.session_id}`, { state: { spaceId: res.space_id, spaceName: res.space_name } });
           }
-        };
-      });
+        }));
     }
 
     const sessions = (sessionsQuery.data || []).filter((s) => !pendingDeletes.has(s.id));
@@ -279,18 +270,20 @@ export const CommandPalette = () => {
       id: `session-${session.id}`,
       label: session.title || 'Untitled chat',
       detail: '',
+      context: session.space_id ? session.space_name || 'Space' : 'Quick Chat',
+      contextIcon: session.space_id ? getSpaceIcon(spacesById.get(session.space_id)?.icon).Icon : undefined,
       time: formatConversationTime(session.updated_at || session.created_at),
-      badge: null,
-      icon: MessageSquare,
+      icon: MessageCircle,
       run: () => {
         setCommandOpen(false);
-        navigate(`/c/${session.id}`);
+        navigate(`/c/${session.id}`, { state: { spaceId: session.space_id, spaceName: session.space_name } });
       }
     }));
   }, [
     hasDeepSearchResults,
     searchSessionsQuery.data,
     sessionsQuery.data,
+    spacesById,
     pendingDeletes,
     normalizedQuery,
     navigate,
@@ -299,8 +292,8 @@ export const CommandPalette = () => {
   ]);
 
   const items = useMemo(
-    () => [...visibleActions, ...visibleSessions],
-    [visibleActions, visibleSessions]
+    () => [...visibleSpaces, ...visibleActions, ...visibleSessions],
+    [visibleSpaces, visibleActions, visibleSessions]
   );
 
   useEffect(() => {
@@ -312,7 +305,7 @@ export const CommandPalette = () => {
   useEffect(() => {
     if (!open) return;
     const node = listRef.current?.querySelector(`[data-index="${activeIndex}"]`);
-    node?.scrollIntoView({ block: 'nearest' });
+    node?.scrollIntoView?.({ block: 'nearest' });
   }, [activeIndex, open, query]);
 
   const choose = (item) => {
@@ -357,172 +350,78 @@ export const CommandPalette = () => {
     : 'Recent chats';
 
   const groups = [];
+  if (visibleSpaces.length > 0) {
+    groups.push({ label: 'Spaces', items: visibleSpaces, offset: 0 });
+  }
   if (visibleActions.length > 0) {
-    groups.push({
-      label: 'Actions',
-      items: visibleActions,
-      offset: 0
-    });
+    groups.push({ label: 'Actions', items: visibleActions, offset: visibleSpaces.length });
   }
   if (visibleSessions.length > 0) {
     groups.push({
       label: sessionGroupLabel,
       items: visibleSessions,
-      offset: visibleActions.length
+      offset: visibleSpaces.length + visibleActions.length
     });
   }
 
   return (
-    <Modal
+    <SearchModalShell
       open={open}
-      onClose={() => setCommandOpen(false)}
-      ariaLabel="Command palette"
-      align="top"
-      initialFocusRef={inputRef}
-      className="max-w-[600px]"
+      onClose={closeSearch}
+      ariaLabel="Search workspace"
+      inputRef={inputRef}
+      listRef={listRef}
+      listId="command-list"
+      query={query}
+      onQueryChange={(val) => {
+        setQuery(val);
+        setActiveIndex(0);
+      }}
+      onInputKeyDown={handleInputKeyDown}
+      inputAriaLabel="Search Spaces, chats, or commands"
+      placeholder="Search Spaces, chats, or commands…"
+      activeIndex={activeIndex}
+      itemCount={items.length}
+      statusText={isDeepSearching ? 'Searching chat history…' : ''}
     >
-      <div className="flex items-center gap-2.5 border-b border-line px-3 py-2.5">
-        <Search className="size-4 shrink-0 text-muted" />
-        {/* eslint-disable-next-line no-restricted-syntax -- borderless combobox inside the palette header */}
-        <input
-          ref={inputRef}
-          value={query}
-          onChange={(event) => {
-            setQuery(event.target.value);
-            setActiveIndex(0);
-          }}
-          onKeyDown={handleInputKeyDown}
-          type="text"
-          role="combobox"
-          aria-expanded="true"
-          aria-controls="command-list"
-          aria-activedescendant={
-            items.length > 0 ? `command-item-${activeIndex}` : undefined
-          }
-          aria-label="Search chats or commands"
-          placeholder="Search chats or run a command…"
-          autoComplete="off"
-          spellCheck={false}
-          className="h-6 min-w-0 flex-1 bg-transparent text-body text-ink outline-none placeholder:text-note"
-        />
-        <Kbd>ESC</Kbd>
-      </div>
-
-      {isDeepSearching && (
-        <div className="relative h-[2px] w-full overflow-hidden bg-line">
-          <div className="absolute inset-y-0 h-full w-1/3 animate-pulse bg-ink" />
-        </div>
+      {items.length === 0 ? (
+        !isDeepSearching && (
+          <SearchModalEmpty
+            title={searchSessionsQuery.isError && normalizedQuery ? 'Could not search chat history' : 'No matches'}
+            detail="Try a different search term or command."
+          />
+        )
+      ) : (
+        groups.map((group) => (
+          <div key={group.label} role="group" aria-label={group.label} className="workspace-search-group">
+            <div className="workspace-search-group-title" aria-hidden="true">{group.label}</div>
+            {group.items.map((item, itemIndex) => {
+              const index = group.offset + itemIndex;
+              return (
+                <SearchResultItem
+                  key={item.id}
+                  id={`command-list-item-${index}`}
+                  index={index}
+                  selected={index === activeIndex}
+                  icon={item.icon}
+                  label={item.label}
+                  time={item.time}
+                  context={item.context}
+                  contextIcon={item.contextIcon}
+                  detail={item.detail}
+                  hint={item.hint}
+                  onMouseMove={() => setActiveIndex(index)}
+                  onClick={() => choose(items[index])}
+                />
+              );
+            })}
+          </div>
+        ))
       )}
 
-      <div
-        ref={listRef}
-        id="command-list"
-        role="listbox"
-        aria-label="Commands and chats"
-        className="max-h-[52vh] min-h-[80px] overflow-y-auto"
-      >
-        {items.length === 0 ? (
-          isDeepSearching ? (
-            <div className="flex flex-col items-center px-4 py-10 text-center">
-              <span className="size-2 animate-pulse bg-ink" />
-              <p className="mt-3 font-mono text-caption uppercase tracking-[0.12em] text-muted">
-                Searching history…
-              </p>
-            </div>
-          ) : (
-            <div className="flex flex-col items-center px-4 py-10 text-center">
-              <Search className="size-4 text-note" />
-              <p className="mt-3 font-mono text-caption uppercase tracking-[0.12em] text-muted">
-                No matches
-              </p>
-              <p className="mt-1 text-small text-note">
-                Try a different search term or command.
-              </p>
-            </div>
-          )
-        ) : (
-          groups.map((group) => (
-            <div key={group.label}>
-              <div className="sticky top-0 z-10 flex items-center justify-between border-b border-line bg-panel px-3 py-1.5">
-                <span className="label">{group.label}</span>
-                <span className="meta text-caption text-note">
-                  {String(group.items.length).padStart(2, '0')}
-                </span>
-              </div>
-              {group.items.map((item, itemIndex) => {
-                const index = group.offset + itemIndex;
-                const isActive = index === activeIndex;
-                const Icon = item.icon;
-                return (
-                  <ListRow
-                    key={item.id}
-                    id={`command-item-${index}`}
-                    data-index={index}
-                    role="option"
-                    aria-selected={isActive}
-                    selected={isActive}
-                    onMouseMove={() => setActiveIndex(index)}
-                    onClick={() => choose(items[index])}
-                    className="gap-2.5 border-b border-b-line last:border-b-0"
-                  >
-                    <span className="flex size-6 shrink-0 items-center justify-center border border-line bg-raised text-muted">
-                      <Icon className="size-3.5" />
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="flex items-center justify-between gap-2">
-                        <span className="flex min-w-0 items-center gap-1.5">
-                          <span className="block truncate text-small font-medium text-ink">
-                            {item.label}
-                          </span>
-                          {item.badge && <Tag tone="subtle">{item.badge}</Tag>}
-                        </span>
-                        {item.time && (
-                          <span className="shrink-0 font-mono text-caption text-note">{item.time}</span>
-                        )}
-                      </span>
-                      {item.detail && (
-                        <span className="mt-0.5 block truncate text-small text-muted">
-                          {item.detail}
-                        </span>
-                      )}
-                    </span>
-                    {item.hint && <Kbd className="shrink-0">{item.hint}</Kbd>}
-                  </ListRow>
-                );
-              })}
-            </div>
-          ))
-        )}
-
-        {authenticated &&
-          sessionsQuery.isLoading &&
-          visibleSessions.length === 0 && (
-            <div className="flex items-center gap-2 px-3 py-3">
-              <span className="size-1.5 animate-pulse bg-ink" />
-              <span className="meta text-caption uppercase tracking-[0.12em]">
-                Loading chats
-              </span>
-            </div>
-          )}
-      </div>
-
-      <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-3 py-2">
-        <span className="flex items-center gap-3 font-mono text-caption uppercase tracking-[0.1em] text-note">
-          <span className="flex items-center gap-1">
-            <Kbd>↑</Kbd>
-            <Kbd>↓</Kbd>
-            Navigate
-          </span>
-          <span className="flex items-center gap-1">
-            <Kbd>↵</Kbd>
-            Open
-          </span>
-        </span>
-        <span className="flex items-center gap-1 font-mono text-caption uppercase tracking-[0.1em] text-note">
-          <Kbd>Esc</Kbd>
-          Close
-        </span>
-      </footer>
-    </Modal>
+      {authenticated && sessionsQuery.isLoading && visibleSessions.length === 0 && (
+        <p className="workspace-search-status" role="status">Loading chats…</p>
+      )}
+    </SearchModalShell>
   );
 };

@@ -1,36 +1,21 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react';
-import { useLocation, useNavigate, useParams } from 'react-router';
-import { AlertTriangle, X } from 'lucide-react';
+import { useEffect, useMemo } from 'react';
+import { Link, useNavigate, useOutletContext } from 'react-router';
 import { Button } from '../ui/Button';
 import { Skeleton } from '../ui/Skeleton';
 import { ChatColumn } from '../layout/ChatColumn';
 import { MessageList } from './MessageList';
-import { EmptySession } from './EmptySession';
+import { ChatTurnError } from './ChatTurnError';
 import { ChatComposer } from './ChatComposer';
-import { useSessionDetail, useShowVersion } from '../../hooks/useSessions';
-import { useActiveSession } from '../../hooks/useActiveSession';
-import { useSpaceDetail } from '../../hooks/useSpaces';
-import { useChatTurn } from '../../hooks/useChatTurn';
 import { useChatStore } from '../../store/useChatStore';
 import { useUIStore } from '../../store/useUIStore';
-import { normalizeHistory, createId } from '../../lib/messages';
 import { normalizeTurnUsage } from '../../lib/inspector';
-import { IconButton } from '../ui/IconButton';
+import { clearGuestSessionId, getGuestSessionId } from '../../lib/api';
+import { QUICK_CHAT_PATH } from '../../lib/constants';
 
 export const ChatView = () => {
-  const { spaceId: routeSpaceId } = useParams();
-  const location = useLocation();
   const navigate = useNavigate();
-
-  const { sessionId, authenticated, isPrivateRoute, enabled } = useActiveSession();
-  const sessionQuery = useSessionDetail(sessionId, { enabled });
-  const activeSpaceId =
-    routeSpaceId ||
-    sessionQuery.data?.session?.space_id ||
-    location.state?.spaceId ||
-    null;
-  const spaceDetailQuery = useSpaceDetail(activeSpaceId);
-  const activeSpace = spaceDetailQuery.data?.space || null;
+  const { sessionId, authenticated, isPrivateRoute, sessionQuery, chatTurn, spaceId, space } = useOutletContext();
+  const composerPlaceholder = spaceId ? 'Ask about this Space…' : undefined;
 
   const setPrompt = useChatStore((state) => state.setPrompt);
   const isStreaming = useChatStore((state) => state.isStreaming);
@@ -39,111 +24,20 @@ export const ChatView = () => {
   const currentImages = useChatStore((state) => state.currentImages);
   const currentUsage = useChatStore((state) => state.currentUsage);
   const selectedModel = useChatStore((state) => state.selectedModel);
-  const isTemporaryChat = useChatStore((state) => state.isTemporaryChat);
-  const temporaryPersonalized = useChatStore((state) => state.temporaryPersonalized);
 
   const requestComposerFocus = useUIStore((state) => state.requestComposerFocus);
 
   const {
     messages,
-    setMessages,
     turnError,
     setTurnError,
-    runTurn,
     handleSend,
     handleEditPrompt,
     handleRegenerate,
-    handleRetry
-  } = useChatTurn({ sessionId, activeSpaceId, authenticated });
-
-  // Guest chats keep only the latest version.
-  const { mutate: showVersion, isPending: switchingVersion } = useShowVersion();
-  const handleShowVersion = useCallback(
-    (messageId) => {
-      if (!useChatStore.getState().isStreaming) showVersion({ sessionId, messageId });
-    },
-    [sessionId, showVersion]
-  );
-
-
-  const consumedLocationPromptRef = useRef(false);
-
-  useEffect(() => {
-    const state = location.state;
-    if (!state?.initialPrompt || consumedLocationPromptRef.current) return undefined;
-
-    let cancelled = false;
-    // Defer past React StrictMode's synchronous mount/cleanup/remount cycle so the
-    // unmount cleanup does not abort the newly started stream before remount.
-    const timer = window.setTimeout(() => {
-      if (cancelled || consumedLocationPromptRef.current) return;
-      consumedLocationPromptRef.current = true;
-      const { initialPrompt, initialAttachments, initialFile, initialIsImage } = state;
-      navigate(location.pathname + location.search, {
-        replace: true,
-        state: { spaceId: state.spaceId || routeSpaceId, spaceName: state.spaceName }
-      });
-      const initAtts =
-        Array.isArray(initialAttachments) && initialAttachments.length > 0
-          ? initialAttachments
-          : initialFile
-            ? [
-                {
-                  file: initialFile,
-                  name: initialFile.name,
-                  size: initialFile.size,
-                  isImage: Boolean(initialIsImage)
-                }
-              ]
-            : [];
-      const displayAtts = initAtts.map((att) => ({
-        filename: att.name || att.file?.name || 'file',
-        size: att.size ?? att.file?.size ?? null,
-        is_image: Boolean(att.isImage ?? att.is_image ?? att.file?.type?.startsWith('image/')),
-        url: att.url || null,
-        previewFile: att.file || null
-      }));
-      // Trigger initial chat turn started from SpaceView
-      const userMsgId = createId();
-      setMessages([
-        {
-          id: userMsgId,
-          role: 'user',
-          content: initialPrompt,
-          attachments: displayAtts,
-          tools: [],
-          images: [],
-          createdAt: new Date().toISOString()
-        }
-      ]);
-      const turnId = createId();
-      void runTurn(
-        initialPrompt,
-        initAtts,
-        turnId,
-        userMsgId,
-        state.spaceId || routeSpaceId
-      );
-    }, 0);
-
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [location.state]);
-
-  useEffect(() => {
-    if (!sessionQuery.data?.messages) return;
-    if (useChatStore.getState().isStreaming) return;
-    const normalized = normalizeHistory(sessionQuery.data.messages);
-    if (normalized.length > 0) {
-      setMessages(normalized);
-      setTurnError(null);
-    } else {
-      setMessages((prev) => (prev.length === 0 ? [] : prev));
-    }
-  }, [sessionQuery.data, setMessages, setTurnError]);
+    handleRetry,
+    handleShowVersion,
+    switchingVersion
+  } = chatTurn;
 
   useEffect(() => {
     const pendingPrompt = sessionStorage.getItem('bench.pendingPrompt');
@@ -192,7 +86,7 @@ export const ChatView = () => {
   if (isPrivateRoute) {
     return (
       <div className="flex flex-1 items-center justify-center p-6">
-        <div className="w-full max-w-md border border-line bg-panel p-6">
+        <div className="workspace-card w-full max-w-md p-6">
           <p className="label">Private chat</p>
           <h2 className="mt-2 text-title font-semibold tracking-[-0.02em]">
             Sign in to open this chat.
@@ -208,8 +102,8 @@ export const ChatView = () => {
           >
             Sign in
           </Button>
-          <Button variant="ghost" className="mt-1 w-full" onClick={() => navigate('/')}>
-            Start a new chat
+          <Button variant="ghost" className="mt-1 w-full" onClick={() => navigate(QUICK_CHAT_PATH)}>
+            Back to Quick Chat
           </Button>
         </div>
       </div>
@@ -235,11 +129,9 @@ export const ChatView = () => {
         </div>
         <ChatComposer
           onSend={handleSend}
-          placeholder={
-            activeSpace
-              ? `Ask about ${activeSpace.name} or its files…`
-              : undefined
-          }
+          spaceId={spaceId}
+          spaceModelId={space?.default_model_id}
+          placeholder={composerPlaceholder}
         />
       </div>
     );
@@ -247,24 +139,34 @@ export const ChatView = () => {
 
   if (sessionId && sessionQuery.isError) {
     const notFound = sessionQuery.error?.status === 404;
+    const returnToSpace = authenticated && Boolean(spaceId);
+    const recover = () => {
+      if (!notFound) {
+        sessionQuery.refetch();
+        return;
+      }
+      if (!authenticated && getGuestSessionId() === sessionId) clearGuestSessionId();
+      navigate(returnToSpace ? `/s/${spaceId}` : QUICK_CHAT_PATH, { replace: true });
+    };
     return (
       <div className="flex flex-1 items-center justify-center p-6">
-        <div className="w-full max-w-md border border-line bg-panel p-6">
+        <div className="workspace-card w-full max-w-md p-6">
           <p className="label">{notFound ? 'Chat not found' : 'Connection error'}</p>
           <h2 className="mt-2 text-title font-semibold tracking-[-0.02em]">
-            {notFound ? 'This chat is no longer available.' : 'Could not load the chat.'}
+            {notFound ? 'Chat unavailable' : 'Could not load the chat.'}
           </h2>
           <p className="mt-2 text-small leading-6 text-muted">
-            {notFound
-              ? 'It may have been removed, or the link is incorrect.'
-              : sessionQuery.error?.message || 'Check the backend connection and retry.'}
+            {notFound && (authenticated
+              ? 'This chat may have been removed, or the link may be incorrect.'
+              : 'This guest chat may have expired. You can start another in Quick Chat.')}
+            {!notFound && 'Check your connection and try again.'}
           </p>
           <Button
             variant="primary"
             className="mt-5 w-full"
-            onClick={() => (notFound ? navigate('/') : sessionQuery.refetch())}
+            onClick={recover}
           >
-            {notFound ? 'Start a new chat' : 'Retry'}
+            {!notFound ? 'Retry' : returnToSpace ? 'Back to Space' : 'Back to Quick Chat'}
           </Button>
         </div>
       </div>
@@ -272,82 +174,56 @@ export const ChatView = () => {
   }
 
   const empty = displayMessages.length === 0;
-  const composerPlaceholder = activeSpace ? `Ask about ${activeSpace.name} or its files…` : undefined;
-
-  // Empty temporary chat: heading and composer in the middle of the screen.
-  if (empty && authenticated && isTemporaryChat) {
-    return (
-      <div className="flex h-full min-h-0 flex-col overflow-y-auto">
-        <div className="flex flex-1 flex-col justify-center py-10 pb-[12vh]">
-          <ChatColumn className="text-center">
-            <h1 className="text-heading font-semibold tracking-[-0.02em] text-ink">
-              Temporary chat{activeSpace ? ` in ${activeSpace.name}` : ''}
-            </h1>
-            <p className="mx-auto mt-2 max-w-lg text-body leading-6 text-muted">
-              {temporaryPersonalized
-                ? `This chat can use your saved memory${activeSpace ? ` and this Space's` : ''}, but not your earlier chats. It won't appear in your history unless you save it.`
-                : `This chat won't use your memory${activeSpace ? `, only this Space's instructions` : ''}. It won't appear in your history unless you save it.`}
-            </p>
-          </ChatColumn>
-          <div className="mt-6">
-            <ChatComposer
-              onSend={handleSend}
-              isEmpty
-              variant="centered"
-              placeholder={composerPlaceholder}
-            />
-          </div>
-        </div>
-      </div>
-    );
-  }
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      {empty ? (
-        <EmptySession
-          onPickPrompt={(prompt) => {
-            setPrompt(prompt);
-            requestComposerFocus();
-          }}
-          space={activeSpace}
-        />
-      ) : (
-        <MessageList
-          messages={displayMessages}
-          isStreaming={isStreaming}
-          onEditPrompt={handleEditPrompt}
-          onRegenerate={handleRegenerate}
-          onShowVersion={authenticated ? handleShowVersion : null}
-          versionsLocked={switchingVersion}
-        />
-      )}
+      <MessageList
+        messages={displayMessages}
+        isStreaming={isStreaming}
+        onEditPrompt={handleEditPrompt}
+        onRegenerate={handleRegenerate}
+        onShowVersion={authenticated ? handleShowVersion : null}
+        versionsLocked={switchingVersion}
+      />
 
       {turnError && (
         <div className="shrink-0 border-t border-line bg-raised py-2">
-          <ChatColumn className="flex items-center gap-2.5">
-            <AlertTriangle className="size-3.5 shrink-0 text-ink" />
-            <p className="min-w-0 flex-1 text-small leading-5 text-ink-soft">{turnError}</p>
-            <Button variant="outline" size="sm" onClick={handleRetry}>
-              Retry
-            </Button>
-            <IconButton
-              // Hides the notice only: a later send still replaces the unanswered message.
-              onClick={() => setTurnError(null)}
-              label="Dismiss error"
-            >
-              <X />
-            </IconButton>
+          <ChatColumn>
+            <ChatTurnError message={turnError} onRetry={handleRetry} onDismiss={() => setTurnError(null)} />
           </ChatColumn>
         </div>
       )}
 
-      <ChatComposer
-        onSend={handleSend}
-        messages={displayMessages}
-        isEmpty={empty}
-        placeholder={composerPlaceholder}
-      />
+      {!authenticated && sessionId && (
+        <ChatColumn className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 px-1 text-small text-muted">
+          <p>Guest chats expire after 48 hours of inactivity.</p>
+          <Link
+            to="/login"
+            state={{ claimSessionId: sessionId, from: `/c/${sessionId}` }}
+            onClick={() => {
+              try {
+                sessionStorage.setItem('bench.claimSessionId', sessionId);
+              } catch {
+                // The sign-in route also receives the chat ID.
+              }
+            }}
+            className="inline-flex min-h-9 items-center font-medium text-accent underline underline-offset-4"
+          >
+            Save this chat
+          </Link>
+        </ChatColumn>
+      )}
+
+      <div className="chat-air-composer-fade">
+        <ChatComposer
+          onSend={handleSend}
+          spaceId={spaceId}
+          spaceModelId={space?.default_model_id}
+          messages={displayMessages}
+          isEmpty={empty}
+          placeholder={composerPlaceholder}
+        />
+      </div>
     </div>
   );
 };

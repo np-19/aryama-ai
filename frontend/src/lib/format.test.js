@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { formatAge } from './format';
+import { formatAge, initialsFor } from './format';
 
 describe('formatAge', () => {
   beforeEach(() => {
@@ -21,5 +21,15 @@ describe('formatAge', () => {
     expect(formatAge(new Date(2026, 10, 18).toISOString())).toMatch(/18/);
     expect(formatAge(null)).toBe('');
     expect(formatAge('not a date')).toBe('');
+  });
+});
+
+describe('initialsFor', () => {
+  it('derives two-letter initials from full or single names and falls back to email', () => {
+    expect(initialsFor('Neelesh Parihar', 'neelesh@example.com')).toBe('NP');
+    expect(initialsFor('Ada', 'ada@example.com')).toBe('AD');
+    expect(initialsFor('', 'neelesh@example.com')).toBe('N');
+    expect(initialsFor('neelesh@example.com')).toBe('N');
+    expect(initialsFor('', '')).toBe('U');
   });
 });

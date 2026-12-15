@@ -1,18 +1,11 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { render, screen } from '@testing-library/react';
-
-vi.mock('../../hooks/useModels', () => ({
-  useModels: () => ({ data: [{ id: 'm1', context_window: 1000000 }] })
-}));
-vi.mock('../../store/useChatStore', () => ({
-  useChatStore: (selector) => selector({ selectedModel: 'm1' })
-}));
 
 import { ContextUsage } from './ContextUsage';
 import { useContextUsage } from '../../hooks/useContextUsage';
 import { normalizeTurnUsage } from '../../lib/inspector';
 
-const Harness = ({ messages }) => <ContextUsage usage={useContextUsage(messages)} />;
+const Harness = ({ messages }) => <ContextUsage usage={useContextUsage(messages, { context_window: 1000000 })} />;
 const formatNumber = (value) => value.toLocaleString();
 
 describe('ContextUsage', () => {

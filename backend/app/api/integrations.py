@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.auth import get_current_user
 from app.db.database import get_db
+from app.services.user_preferences import write_preferences
 from app.db.models import ProviderConnection, ProviderPreference, User
 from app.providers.destinations import custom_base_url
 from app.services.provider_connections import (
@@ -118,6 +119,7 @@ async def set_default(body: DefaultModel, user: User = Depends(get_current_user)
     await db.execute(statement.on_conflict_do_update(
         index_elements=[ProviderPreference.user_id], set_={"default_model_id": body.model_id},
     ))
+    await write_preferences(db, user.id, last_model_id=None)
     await db.commit()
     return Response(status_code=204)
 

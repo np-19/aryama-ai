@@ -18,7 +18,7 @@ export const SegmentedControl = ({
     role="group"
     aria-label={ariaLabel}
     aria-labelledby={ariaLabelledBy}
-    className={cn('inline-flex gap-0.5 rounded-bench border border-line bg-raised p-0.5', className)}
+    className={cn('inline-grid grid-flow-col auto-cols-fr gap-0 overflow-hidden rounded-bench border border-line bg-raised p-0', className)}
   >
     {options.map((option) => {
       const Icon = option.icon;
@@ -32,10 +32,10 @@ export const SegmentedControl = ({
           title={option.ariaLabel}
           onClick={() => onChange(option.value)}
           className={cn(
-            'flex h-7 flex-1 items-center justify-center gap-1.5 rounded-bench border px-2 font-mono text-caption uppercase tracking-[0.1em] transition-colors sm:px-2.5',
+            'flex h-7 flex-1 items-center justify-center gap-1.5 rounded-none border-0 px-2 font-mono text-caption uppercase tracking-[0.1em] transition-colors sm:px-2.5',
             active
-              ? 'border-accent bg-accent text-accent-ink'
-              : 'border-transparent text-muted hover:bg-hover hover:text-ink'
+              ? 'bg-accent-fill text-accent-fill-ink'
+              : 'text-muted hover:bg-hover hover:text-ink'
           )}
         >
           {Icon && <Icon className="size-3.5 shrink-0" />}

@@ -1,111 +1,182 @@
-import { AlertTriangle } from 'lucide-react';
+import { AlertTriangle, Folder, Grid2X2, MessageCircle, Search } from 'lucide-react';
+import { Link } from 'react-router';
+import { QUICK_CHAT_PATH } from '../../lib/constants';
 import { Brand } from '../ui/Brand';
-import { ThemeSwitch } from '../ui/ThemeSwitch';
-import { Input } from '../ui/Field';
+import './auth.css';
 
-const SPECS = [
-  {
-    id: '01',
-    title: 'Tools',
-    detail: 'Every call, argument, and result stays on the record.'
-  },
-  {
-    id: '02',
-    title: 'Library',
-    detail: 'Documents become retrievable, citable context.'
-  },
-  {
-    id: '03',
-    title: 'Memory',
-    detail: 'Preferences carry over from one chat to the next.'
-  },
-  {
-    id: '04',
-    title: 'Vision',
-    detail: 'Images are read inline, beside the work.'
-  }
-];
+const OrbitalBlueprint = () => (
+  <div className="auth-orbital-pane">
+    <Brand asLink={false} />
+    <div className="auth-orbital-stage">
+      <svg
+        className="auth-orbital-svg"
+        viewBox="0 0 360 270"
+        role="img"
+        aria-label="Aryama architecture: Spaces, Memory, and Inspector connected to one workspace"
+      >
+        <circle className="ring-outer" cx="180" cy="136" r="106" />
+        <circle className="ring-inner" cx="180" cy="136" r="64" />
 
-export const AuthLayout = ({
-  eyebrow,
-  title,
-  description,
-  children,
-  footer
-}) => (
-  <div className="flex h-[100dvh] flex-col overflow-y-auto bg-canvas text-ink">
-    <header className="flex h-10 shrink-0 items-center justify-between border-b border-line px-3 sm:px-5">
-      <Brand />
-      <div className="flex items-center gap-3">
-        <span className="hidden items-center gap-1.5 font-mono text-caption uppercase tracking-[0.14em] text-note sm:flex">
-          <span className="size-1.5 bg-ink" />
-          Agent workspace
-        </span>
-        <ThemeSwitch />
-      </div>
-    </header>
+        <path className="link-path" d="M180 100 L180 54" />
+        <path className="link-path" d="M148 156 L84 202" />
+        <path className="link-path" d="M212 156 L276 202" />
 
-    <main className="grid min-h-0 flex-1 lg:grid-cols-[1.05fr_0.95fr]">
-      <section className="hidden flex-col justify-between border-r border-line bg-panel p-8 lg:flex xl:p-12">
-        <div className="flex items-center justify-between gap-4">
-          <span className="label">Workspace / Index</span>
-          <span className="meta text-caption uppercase tracking-[0.12em] text-note">
-            Build 1.0
-          </span>
-        </div>
+        <circle className="hub-bg" cx="180" cy="136" r="34" />
+        <g transform="translate(164, 120) scale(1.32)">
+          <path className="hub-frame" d="M12 4.6 19.9 18.2H4.1Z" />
+          <circle className="hub-dot" cx="12" cy="13.2" r="2" />
+          <path className="hub-base" d="M2.4 20.9h19.2" />
+        </g>
 
-        <div className="my-10 max-w-[34rem]">
-          <h1 className="text-[clamp(2.8rem,5vw,4.6rem)] font-semibold leading-[0.94] tracking-[-0.055em] text-ink">
-            Work at
-            <br />
-            the bench.
-          </h1>
-          <p className="mt-5 max-w-sm text-body leading-6 text-muted">
-            A precise environment for an autonomous agent: tools on the record,
-            documents in reach, and memory that survives the session.
-          </p>
+        <g transform="translate(116, 12)">
+          <rect className="node-box" width="128" height="44" rx="10" />
+          <text className="node-title" x="64" y="20" textAnchor="middle">Spaces</text>
+          <text className="node-sub" x="64" y="35" textAnchor="middle">Files &amp; rules</text>
+        </g>
 
-          <dl className="mt-10 border-t border-line">
-            {SPECS.map((spec) => (
-              <div
-                key={spec.id}
-                className="grid grid-cols-[2rem_1fr] gap-x-4 border-b border-line py-3"
-              >
-                <dt className="font-mono text-caption leading-5 text-note">
-                  {spec.id}
-                </dt>
-                <dd className="min-w-0">
-                  <span className="block font-mono text-caption uppercase tracking-[0.12em] text-ink">
-                    {spec.title}
-                  </span>
-                  <span className="mt-0.5 block text-small leading-5 text-muted">
-                    {spec.detail}
-                  </span>
-                </dd>
-              </div>
-            ))}
-          </dl>
-        </div>
+        <g transform="translate(14, 198)">
+          <rect className="node-box" width="136" height="46" rx="10" />
+          <text className="node-title" x="68" y="20" textAnchor="middle">Memory</text>
+          <text className="node-sub" x="68" y="36" textAnchor="middle">Reversible facts</text>
+        </g>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-4 font-mono text-caption uppercase tracking-[0.14em] text-note">
-          <span>Aryama / Agent workspace</span>
-          <span>Tools · RAG · Memory</span>
-        </div>
-      </section>
-
-      <section className="flex items-center justify-center px-4 py-10 sm:px-8 lg:px-10">
-        <div className="w-full max-w-[360px]">
-          <p className="label">{eyebrow}</p>
-          <h2 className="mt-3 text-heading font-semibold leading-tight tracking-[-0.035em] text-ink">
-            {title}
-          </h2>
-          <p className="mt-2 text-small leading-6 text-muted">{description}</p>
-          <div className="mt-7">{children}</div>
-          {footer && <div className="mt-6">{footer}</div>}
-        </div>
-      </section>
-    </main>
+        <g transform="translate(210, 198)">
+          <rect className="node-box" width="136" height="46" rx="10" />
+          <text className="node-title" x="68" y="20" textAnchor="middle">Inspector</text>
+          <text className="node-sub" x="68" y="36" textAnchor="middle">Sources &amp; code</text>
+        </g>
+      </svg>
+      <p className="auth-orbital-caption">
+        One workspace where files, chat history, and inspectable memory stay connected.
+      </p>
+    </div>
+    <div aria-hidden="true" />
   </div>
+);
+
+const WorkspaceBackdrop = () => (
+  <div className="auth-backdrop" aria-hidden="true">
+    <div className="auth-bg-sidebar">
+      <div className="px-1.5 py-0.5">
+        <Brand asLink={false} />
+      </div>
+      <div className="auth-bg-search">
+        <Search className="size-3.5 shrink-0" />
+        <span>Search</span>
+      </div>
+      <div className="auth-bg-nav">
+        <div className="auth-bg-group">
+          <span className="label px-2.5 py-1">Workspace</span>
+          <div className="auth-bg-row is-active">
+            <Grid2X2 className="size-3.5" />
+            <span>Spaces</span>
+          </div>
+          <div className="auth-bg-row">
+            <MessageCircle className="size-3.5" />
+            <span>Quick Chat</span>
+          </div>
+        </div>
+        <div className="auth-bg-group">
+          <span className="label px-2.5 py-1">Spaces</span>
+          <div className="auth-bg-row">
+            <Folder className="size-3.5" />
+            <span>Product Research</span>
+          </div>
+          <div className="auth-bg-row">
+            <Folder className="size-3.5" />
+            <span>Architecture Notes</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div className="auth-bg-main">
+      <div className="auth-bg-composer">
+        <span className="text-body text-muted">Ask anything or attach reference files…</span>
+        <div className="flex items-center justify-between">
+          <span className="meta">Attach files</span>
+          <span className="meta">Send ↵</span>
+        </div>
+      </div>
+      <div className="auth-bg-rows">
+        <div className="auth-bg-list-row">
+          <span>Compare PostgreSQL indexing strategies</span>
+          <span className="meta">Today</span>
+        </div>
+        <div className="auth-bg-list-row">
+          <span>Summarize uploaded research notes</span>
+          <span className="meta">Yesterday</span>
+        </div>
+      </div>
+    </div>
+  </div>
+);
+
+export const AuthLayout = ({ mode, title, description, routeState, children }) => (
+  <main className="auth-shell">
+    <WorkspaceBackdrop />
+    <div className="auth-veil" aria-hidden="true" />
+
+    <div className="auth-stage">
+      <section className="auth-split-modal motion-content" aria-labelledby="account-title">
+        <OrbitalBlueprint />
+
+        <div className="auth-form-pane">
+          <div className="flex flex-col gap-4">
+            <div className="auth-mobile-brand">
+              <Brand asLink={false} />
+              <span className="meta">Personal AI workspace</span>
+            </div>
+
+            <nav className="auth-mode-switch" aria-label="Account action">
+              <Link
+                to="/register"
+                state={routeState}
+                replace
+                aria-current={mode === 'register' ? 'page' : undefined}
+                className="auth-mode-tab"
+              >
+                Create account
+              </Link>
+              <Link
+                to="/login"
+                state={routeState}
+                replace
+                aria-current={mode === 'login' ? 'page' : undefined}
+                className="auth-mode-tab"
+              >
+                Sign in
+              </Link>
+            </nav>
+
+            <div>
+              <h1
+                id="account-title"
+                className="text-heading font-bold leading-tight tracking-[-0.025em]"
+              >
+                {title}
+              </h1>
+              <p className="mt-1.5 text-small leading-5 text-muted">{description}</p>
+            </div>
+
+            {children}
+          </div>
+
+          <div className="flex flex-col gap-3">
+            <div className="auth-or-divider">or</div>
+            <Link
+              to={QUICK_CHAT_PATH}
+              replace
+              className="ui-action ui-button inline-flex h-10 w-full select-none items-center justify-center gap-2 text-small font-medium"
+              data-variant="outline"
+            >
+              Continue as guest
+            </Link>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
 );
 
 export const AuthField = ({
@@ -113,23 +184,45 @@ export const AuthField = ({
   label,
   hint,
   error,
-  action,
+  trailing,
   inputRef,
   className,
+  children,
   ...props
 }) => (
   <div>
-    <div className="mb-1.5 flex items-center justify-between gap-3">
-      <label htmlFor={id} className="label">
-        {label}
-      </label>
-      {action}
-    </div>
-    <Input id={id} ref={inputRef} size="lg" invalid={Boolean(error)} className={className} {...props} />
+    <label htmlFor={id} className="label mb-1.5 block">
+      {label}
+    </label>
+    {trailing ? (
+      <div className="auth-input-wrap">
+        <input
+          id={id}
+          ref={inputRef}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error || hint ? `${id}-help` : undefined}
+          className={`auth-input${className ? ` ${className}` : ''}`}
+          {...props}
+        />
+        {trailing}
+      </div>
+    ) : (
+      <input
+        id={id}
+        ref={inputRef}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={error || hint ? `${id}-help` : undefined}
+        className={`auth-input${className ? ` ${className}` : ''}`}
+        {...props}
+      />
+    )}
+    {children}
     {error ? (
-      <p className="mt-1.5 text-caption leading-4 text-ink">{error}</p>
+      <p id={`${id}-help`} className="mt-1.5 text-caption leading-4 text-danger">
+        {error}
+      </p>
     ) : hint ? (
-      <p className="meta mt-1.5 text-caption uppercase tracking-[0.08em] text-note">
+      <p id={`${id}-help`} className="meta mt-1.5 text-caption text-note">
         {hint}
       </p>
     ) : null}
@@ -139,9 +232,9 @@ export const AuthField = ({
 export const AuthAlert = ({ children }) => (
   <div
     role="alert"
-    className="flex items-start gap-2 border border-dashed border-ink bg-raised px-3 py-2"
+    className="flex items-start gap-2 rounded-bench border border-danger/40 bg-danger/10 px-3 py-2"
   >
-    <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-ink" />
-    <p className="text-small leading-5 text-ink-soft">{children}</p>
+    <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-danger" aria-hidden="true" />
+    <p className="text-small leading-5 text-ink">{children}</p>
   </div>
 );

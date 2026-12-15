@@ -7,7 +7,6 @@ import { cleanTurnPrompt } from '../../lib/inspector';
 import { Button } from '../ui/Button';
 import { Highlighted } from '../ui/Highlighted';
 import { ListRow } from '../ui/ListRow';
-import { Tag } from '../ui/Tag';
 
 // Detail views show the full status; one-line rows use StatusDot.
 export { StatusTag as StatusBadge } from '../ui/Tag';
@@ -18,19 +17,26 @@ const DOT_STYLES = {
   failed: 'bg-danger'
 };
 
+/* A station on the traverse: done is filled ink, the live one is flagged. */
+const STATION_STATE = {
+  running: 'now',
+  failed: 'failed',
+  completed: 'done'
+};
+
 /** Compact status for one-line rows; the full StatusBadge stays in detail views. */
 export const StatusDot = ({ status = 'completed' }) => (
   <span
     role="img"
     aria-label={status}
     title={status}
-    className={cn('size-1.5 shrink-0', DOT_STYLES[status] || DOT_STYLES.completed)}
+    className={cn('status-dot size-1.5 shrink-0 rounded-full', DOT_STYLES[status] || DOT_STYLES.completed)}
   />
 );
 
 /** Shared one-line row for the inspector lists; the whole row opens the detail view. */
 export const TimelineRow = ({ onClick, title, children }) => (
-  <ListRow density="compact" onClick={onClick} title={title} className="pl-2.5">
+  <ListRow density="compact" onClick={onClick} title={title} className="rounded-bench pl-2.5">
     {children}
     <ChevronRight className="size-3 shrink-0 text-note group-hover:text-ink" />
   </ListRow>
@@ -70,11 +76,11 @@ export const CopyTextBlock = ({
         )}
       </div>
       {monospace ? (
-        <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words border border-code-line bg-code-bg p-3 font-mono text-caption leading-5 text-code-ink">
+        <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-surface border border-code-line bg-code-bg p-3 font-mono text-caption leading-5 text-code-ink">
           {text ? <Highlighted code={text} lang={isJson ? 'json' : lang} /> : emptyText}
         </pre>
       ) : (
-        <div className="max-h-80 overflow-auto whitespace-pre-wrap break-words border border-line bg-raised p-3 text-small leading-6 text-ink">
+        <div className="max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-surface border border-line bg-raised p-3 text-small leading-6 text-ink">
           {text || emptyText}
         </div>
       )}
@@ -108,108 +114,72 @@ export const TurnTimeline = ({
   const latestItems = getItems(latestTurn);
 
   return (
-    <div className="divide-y divide-line">
-      {/* 1. Latest / Live Turn - Rendered prominently on top */}
-      <section className="bg-raised/40">
-        <div className="flex min-h-8 items-center gap-2 border-b border-line px-3 py-1.5 font-mono text-caption text-note">
-          <span className="shrink-0 font-semibold uppercase tracking-[0.12em] text-ink">
-            {latestTurn.isStaged ? 'Staged' : `Turn ${String(latestTurn.turnNumber).padStart(2, '0')}`}
-          </span>
-          {latestTurn.isStaged ? (
-            <Tag tone="inverse">Ready</Tag>
-          ) : (
-            latestTurn.isLive && (
-              <Tag tone="inverse">
-                <span className="size-1 animate-pulse bg-current" />
-                Live
-              </Tag>
-            )
+    <div className="pb-4">
+      <section>
+        <header className="border-b border-line px-4 pb-2 pt-3">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
+            <h3 className="label text-ink">
+              {latestTurn.isStaged ? 'Ready to send' : `Turn ${latestTurn.turnNumber}`}
+            </h3>
+            <span className="meta text-caption tabular-nums">
+              {pluralize(latestItems.length, unitSingular, unitPlural)}
+              {latestTurn.createdAt && !latestTurn.isStaged ? ` · ${formatTime(latestTurn.createdAt)}` : ''}
+            </span>
+          </div>
+          {latestTurn.prompt && (
+            <p className="mt-1 line-clamp-2 break-words text-caption text-muted" title={cleanTurnPrompt(latestTurn.prompt)}>
+              {cleanTurnPrompt(latestTurn.prompt)}
+            </p>
           )}
-          <span
-            className="min-w-0 flex-1 truncate font-sans text-small text-muted"
-            title={latestTurn.prompt ? cleanTurnPrompt(latestTurn.prompt) : undefined}
-          >
-            {latestTurn.prompt &&
-              (latestTurn.isStaged
-                ? latestTurn.prompt
-                : `\u201C${cleanTurnPrompt(latestTurn.prompt)}\u201D`)}
-          </span>
-          <span className="shrink-0 uppercase">
-            {pluralize(latestItems.length, unitSingular, unitPlural)}
-            {latestTurn.createdAt ? ` · ${formatTime(latestTurn.createdAt)}` : ''}
-          </span>
-        </div>
-
-        {latestItems.length === 0 ? (
-          <div className="px-3 py-4 text-center font-mono text-caption text-note">
-            {emptyTurnMessage}
+        </header>
+        {latestItems.length > 0 ? (
+          <div className="station-traverse">
+            {latestItems.map((item, idx) => (
+              <div className="station" data-state={STATION_STATE[item.status] || 'done'} key={item.id || idx}>
+                <span className="station-node" aria-hidden="true" />
+                <div className="min-w-0">{renderItem(item, idx)}</div>
+              </div>
+            ))}
           </div>
         ) : (
-          <div className="divide-y divide-line">
-            {latestItems.map((item, idx) => renderItem(item, idx, { compact: false }))}
-          </div>
+          <p className="px-4 py-3 text-small text-muted">{emptyTurnMessage}</p>
         )}
       </section>
 
-      {/* 2. Previous Turns Accordion */}
       {previousTurns.length > 0 && (
-        <section>
-          <div className="flex items-center justify-between bg-raised px-3 py-2">
-            <span className="label">Previous turns</span>
-            <span className="meta">{previousTurns.length}</span>
-          </div>
-
-          <div className="divide-y divide-line">
+        <section className="mt-5">
+          <h3 className="label px-4">Earlier turns</h3>
+          <div className="mt-1.5 border-t border-line">
             {previousTurns.map((turn) => {
               const isExpanded = Boolean(expandedTurns[turn.id]);
               const turnItems = getItems(turn);
               const cleaned = cleanTurnPrompt(turn.prompt);
 
               return (
-                <div key={turn.id} className="border-b border-line last:border-b-0">
+                <div key={turn.id} className="border-b border-line">
                   <ListRow
                     onClick={() => toggleTurn(turn.id)}
                     aria-expanded={isExpanded}
-                    className="justify-between pl-2.5"
+                    className="justify-between px-4 py-2"
                   >
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono text-caption font-medium uppercase tracking-[0.1em] text-ink">
-                          Turn {String(turn.turnNumber).padStart(2, '0')}
+                      <div className="flex items-baseline gap-2">
+                        <span className="font-mono text-caption font-medium text-ink">
+                          {String(turn.turnNumber).padStart(2, '0')}
                         </span>
-                        <span className="font-mono text-caption text-note">
-                          {pluralize(turnItems.length, unitSingular, unitPlural)}
-                        </span>
+                        <span className="meta text-caption">{pluralize(turnItems.length, unitSingular, unitPlural)}</span>
                       </div>
-                      {cleaned && (
-                        <p
-                          className="mt-0.5 truncate text-small text-muted"
-                          title={cleaned}
-                        >
-                          &ldquo;{cleaned}&rdquo;
-                        </p>
-                      )}
+                      {cleaned && <p className="mt-0.5 truncate text-caption text-muted" title={cleaned}>{cleaned}</p>}
                     </div>
-
-                    <span className="flex shrink-0 items-center text-muted">
-                      {isExpanded ? (
-                        <ChevronDown className="size-3.5" />
-                      ) : (
-                        <ChevronRight className="size-3.5" />
-                      )}
-                    </span>
+                    {isExpanded ? <ChevronDown className="size-3.5 shrink-0" /> : <ChevronRight className="size-3.5 shrink-0" />}
                   </ListRow>
 
                   {isExpanded && (
-                    <div className="border-t border-line bg-raised/30">
+                    <div className="space-y-1 border-t border-line p-1">
                       {turnItems.length === 0 ? (
-                        <div className="px-3 py-3 text-center font-mono text-caption text-note">
-                          {emptyTurnMessage}
-                        </div>
+                        <p className="px-2 py-2 text-small text-muted">{emptyTurnMessage}</p>
                       ) : (
-                        <div className="divide-y divide-line">
-                          {turnItems.map((item, idx) => renderItem(item, idx, { compact: true }))}
-                        </div>
+                        turnItems.map((item, idx) => renderItem(item, idx))
                       )}
                     </div>
                   )}

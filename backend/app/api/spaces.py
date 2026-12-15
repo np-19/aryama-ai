@@ -1,22 +1,31 @@
 import uuid
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, desc, func
 
 from app.db.database import get_db
+from app.db.chat_history import visible_chat_session
 from app.db.models import Space, Session as DbSession, Document, DocumentChunk, Message, User
 from app.api.auth import get_current_user
 from app.services.attachment_storage import attachments_from, delete_stored_attachments
+from app.services.provider_connections import available_models
 from app.services.document_ingest import SUPPORTED_DOC_EXTENSIONS, ingest_scoped_document
 
 router = APIRouter(prefix="/spaces", tags=["spaces"])
 
 
+SpaceIconName = Literal[
+    "folder", "book", "briefcase", "graduation", "flask", "palette", "code", "idea",
+    "chart", "calendar", "globe", "rocket", "heart", "music", "camera", "tools",
+]
+
+
 class SpaceCreateRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=120)
+    icon: SpaceIconName = "folder"
     description: str = Field(default="", max_length=1000)
     system_instruction: str = Field(default="", max_length=6000)
     always_search_kb: bool = True
@@ -25,6 +34,8 @@ class SpaceCreateRequest(BaseModel):
 
 class SpaceUpdateRequest(BaseModel):
     name: Optional[str] = Field(default=None, min_length=1, max_length=120)
+    icon: Optional[SpaceIconName] = None
+    default_model_id: str | None = Field(default=None, min_length=1, max_length=250)
     description: Optional[str] = Field(default=None, max_length=1000)
     system_instruction: Optional[str] = Field(default=None, max_length=6000)
     always_search_kb: Optional[bool] = None
@@ -60,42 +71,47 @@ async def list_spaces(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
+    latest_id = (
+        select(DbSession.id)
+        .where(visible_chat_session(current_user.id, space_id=Space.id))
+        .order_by(DbSession.updated_at.desc(), DbSession.id.desc())
+        .limit(1)
+        .correlate(Space)
+        .scalar_subquery()
+    )
+    file_count = (
+        select(func.count(Document.id))
+        .where(Document.space_id == Space.id, Document.user_id == current_user.id)
+        .correlate(Space)
+        .scalar_subquery()
+    )
     stmt = (
-        select(Space)
+        select(Space, DbSession, file_count)
+        .outerjoin(DbSession, DbSession.id == latest_id)
         .where(Space.user_id == current_user.id)
         .order_by(desc(Space.updated_at))
     )
-    spaces = (await db.execute(stmt)).scalars().all()
-
-    results = []
-    for sp in spaces:
-        sessions_stmt = (
-            select(DbSession)
-            .where((DbSession.space_id == sp.id) & (DbSession.user_id == current_user.id))
-            .order_by(desc(DbSession.updated_at))
-        )
-        space_sessions = (await db.execute(sessions_stmt)).scalars().all()
-        results.append({
-            "id": str(sp.id),
-            "name": sp.name,
-            "description": sp.description,
-            "system_instruction": sp.system_instruction,
-            "always_search_kb": bool(sp.always_search_kb),
-            "strict_kb_only": bool(sp.strict_kb_only),
-            "sessions": [
-                {
-                    "id": str(s.id),
-                    "title": s.title,
-                    "space_id": str(sp.id),
-                    "created_at": s.created_at.isoformat(),
-                    "updated_at": s.updated_at.isoformat(),
-                }
-                for s in space_sessions
-            ],
-            "created_at": sp.created_at.isoformat(),
-            "updated_at": sp.updated_at.isoformat(),
-        })
-    return results
+    return [
+        {
+            "id": str(space.id),
+            "name": space.name,
+            "icon": space.icon,
+            "default_model_id": space.default_model_id,
+            "description": space.description,
+            "always_search_kb": bool(space.always_search_kb),
+            "strict_kb_only": bool(space.strict_kb_only),
+            "file_count": count,
+            "latest_chat": {
+                "id": str(chat.id),
+                "title": chat.title,
+                "updated_at": chat.updated_at.isoformat(),
+            } if chat else None,
+            "updated_at": space.updated_at.isoformat(),
+            "activity_at": max(space.updated_at, chat.updated_at).isoformat()
+            if chat else space.updated_at.isoformat(),
+        }
+        for space, chat, count in await db.execute(stmt)
+    ]
 
 
 @router.post("")
@@ -108,6 +124,7 @@ async def create_space(
     space = Space(
         user_id=current_user.id,
         name=req.name.strip(),
+        icon=req.icon,
         description=(req.description or "").strip(),
         system_instruction=(req.system_instruction or "").strip(),
         always_search_kb=always_kb,
@@ -119,6 +136,8 @@ async def create_space(
     return {
         "id": str(space.id),
         "name": space.name,
+        "icon": space.icon,
+        "default_model_id": space.default_model_id,
         "description": space.description,
         "system_instruction": space.system_instruction,
         "always_search_kb": bool(space.always_search_kb),
@@ -127,6 +146,9 @@ async def create_space(
         "created_at": space.created_at.isoformat(),
         "updated_at": space.updated_at.isoformat(),
     }
+
+
+SPACE_PREVIEW_LIMIT = 5
 
 
 @router.get("/{space_id}")
@@ -138,30 +160,32 @@ async def get_space_detail(
     space = await _get_owned_space(space_id, current_user.id, db)
 
     files_res = await db.execute(
-        select(Document)
+        select(Document, func.count(DocumentChunk.id))
+        .outerjoin(DocumentChunk, DocumentChunk.document_id == Document.id)
         .where((Document.space_id == space.id) & (Document.user_id == current_user.id))
+        .group_by(Document.id)
         .order_by(desc(Document.created_at))
     )
-    docs = files_res.scalars().all()
+    docs = files_res.all()
 
     sessions_res = await db.execute(
         select(DbSession)
-        .where((DbSession.space_id == space.id) & (DbSession.user_id == current_user.id))
-        .order_by(desc(DbSession.updated_at))
+        .where(visible_chat_session(current_user.id, space_id=space.id))
+        .order_by(desc(DbSession.updated_at), desc(DbSession.id))
+        .limit(SPACE_PREVIEW_LIMIT + 1)
     )
-    sessions = sessions_res.scalars().all()
+    all_preview_rows = sessions_res.scalars().all()
+    sessions_has_more = len(all_preview_rows) > SPACE_PREVIEW_LIMIT
+    sessions = all_preview_rows[:SPACE_PREVIEW_LIMIT]
 
     doc_items = []
-    for doc in docs:
-        chunk_count = await db.scalar(
-            select(func.count(DocumentChunk.id)).where(DocumentChunk.document_id == doc.id)
-        )
+    for doc, chunk_count in docs:
         doc_items.append({
             "id": str(doc.id),
             "filename": doc.filename,
             "file_type": doc.file_type,
             "total_pages": doc.total_pages,
-            "chunks_count": int(chunk_count or 0),
+            "chunks_count": chunk_count,
             "created_at": doc.created_at.isoformat(),
         })
 
@@ -169,6 +193,8 @@ async def get_space_detail(
         "space": {
             "id": str(space.id),
             "name": space.name,
+            "icon": space.icon,
+            "default_model_id": space.default_model_id,
             "description": space.description,
             "system_instruction": space.system_instruction,
             "always_search_kb": bool(space.always_search_kb),
@@ -187,6 +213,7 @@ async def get_space_detail(
             }
             for s in sessions
         ],
+        "sessions_has_more": sessions_has_more,
     }
 
 
@@ -204,6 +231,14 @@ async def update_space(
         if not clean_name:
             raise HTTPException(status_code=400, detail="Space name cannot be empty")
         space.name = clean_name
+    if req.icon is not None:
+        space.icon = req.icon
+    if "default_model_id" in req.model_fields_set:
+        if req.default_model_id and not any(
+            model.id == req.default_model_id for model in await available_models(db, current_user.id)
+        ):
+            raise HTTPException(422, "Choose an available model for this Space.")
+        space.default_model_id = req.default_model_id
     if req.description is not None:
         space.description = req.description.strip()
     if req.system_instruction is not None:
@@ -221,6 +256,8 @@ async def update_space(
     return {
         "id": str(space.id),
         "name": space.name,
+        "icon": space.icon,
+        "default_model_id": space.default_model_id,
         "description": space.description,
         "system_instruction": space.system_instruction,
         "always_search_kb": bool(space.always_search_kb),

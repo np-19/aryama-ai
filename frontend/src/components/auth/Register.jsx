@@ -1,30 +1,43 @@
-import { useState } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router';
+import { useRef, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router';
 import { ArrowRight, Eye, EyeOff } from 'lucide-react';
 import { toast } from 'sonner';
 import { AuthAlert, AuthField, AuthLayout } from './AuthLayout';
 import { Button } from '../ui/Button';
 import { Spinner } from '../ui/Spinner';
 import { useRegister } from '../../hooks/useAuth';
+import { safeReturnPath } from '../../lib/constants';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+const getPasswordStrength = (pw) => {
+  if (!pw) return { bars: 0, level: '', label: '8+ chars' };
+  if (pw.length < 8) return { bars: 1, level: 'weak', label: `${pw.length}/8 chars` };
+  let variety = 0;
+  if (/[a-z]/.test(pw) && /[A-Z]/.test(pw)) variety += 1;
+  if (/\d/.test(pw)) variety += 1;
+  if (/[^A-Za-z0-9]/.test(pw) || pw.length >= 12) variety += 1;
+  if (variety >= 2) return { bars: 3, level: 'strong', label: 'Strong' };
+  return { bars: 2, level: 'fair', label: 'Good' };
+};
 
 export const Register = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const register = useRegister();
 
+  const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [formError, setFormError] = useState('');
+  const nameRef = useRef(null);
+  const emailRef = useRef(null);
+  const passwordRef = useRef(null);
 
-  const stateFrom = location.state?.from;
-  const from =
-    typeof stateFrom === 'string' && stateFrom.startsWith('/app')
-      ? stateFrom
-      : '/app';
+  const from = safeReturnPath(location.state?.from);
+  const forSpaces = location.state?.forSpaces;
+  const routeState = { from, forSpaces, claimSessionId: location.state?.claimSessionId };
 
   const clearError = () => {
     if (formError) setFormError('');
@@ -35,22 +48,27 @@ export const Register = () => {
     event.preventDefault();
     setFormError('');
 
+    const trimmedName = name.trim();
     const trimmedEmail = email.trim();
+
+    if (!trimmedName) {
+      setFormError('Enter your name.');
+      nameRef.current?.focus();
+      return;
+    }
     if (!EMAIL_PATTERN.test(trimmedEmail)) {
       setFormError('Enter a valid email address.');
+      emailRef.current?.focus();
       return;
     }
     if (password.length < 8) {
       setFormError('Use at least 8 characters for your password.');
-      return;
-    }
-    if (password !== confirmPassword) {
-      setFormError('Passwords do not match.');
+      passwordRef.current?.focus();
       return;
     }
 
     register.mutate(
-      { email: trimmedEmail, password },
+      { name: trimmedName, email: trimmedEmail, password },
       {
         onSuccess: (result) => {
           toast.success('Workspace created.');
@@ -60,7 +78,7 @@ export const Register = () => {
             location.state?.claimSessionId ||
             sessionStorage.getItem('bench.claimSessionId');
 
-          if (targetSessionId) {
+          if (targetSessionId && !forSpaces) {
             try {
               sessionStorage.removeItem('bench.claimSessionId');
             } catch {
@@ -71,68 +89,51 @@ export const Register = () => {
             return;
           }
 
-          const redirectTarget = from === '/app' ? '/' : from;
-          navigate(redirectTarget, { replace: true });
+          navigate(from, { replace: true });
         }
       }
     );
   };
 
-  const passwordMismatch =
-    confirmPassword.length > 0 && password !== confirmPassword;
+  const strength = getPasswordStrength(password);
 
   return (
     <AuthLayout
-      eyebrow="Authentication / 02"
-      title="Create an account."
-      description="Save your chats, files and memory in one place."
-      footer={
-        <div className="space-y-4">
-          <p className="text-center text-small text-muted">
-            Already have an account?{' '}
-            <Link
-              to="/login"
-              state={{ from }}
-              className="font-medium text-ink underline decoration-line-strong underline-offset-4 transition-colors hover:decoration-ink"
-            >
-              Sign in
-            </Link>
-          </p>
-
-          <div className="flex items-center gap-2" aria-hidden="true">
-            <span className="h-px flex-1 bg-line" />
-            <span className="font-mono text-caption uppercase tracking-[0.14em] text-note">
-              or
-            </span>
-            <span className="h-px flex-1 bg-line" />
-          </div>
-
-          <Button
-            variant="outline"
-            className="w-full"
-            onClick={() => navigate('/', { replace: true })}
-          >
-            Continue as guest
-          </Button>
-          <p className="text-center font-mono text-caption uppercase tracking-[0.12em] text-note">
-            Guest sessions are not saved
-          </p>
-        </div>
-      }
+      mode="register"
+      title="Create your account"
+      description="Save your chats, files and inspectable memory in one place."
+      routeState={routeState}
     >
-      <form method="post" onSubmit={handleSubmit} className="space-y-4" noValidate>
+      <form method="post" onSubmit={handleSubmit} className="space-y-3.5" noValidate>
         {(formError || register.isError) && (
           <AuthAlert>
-            {formError ||
-              register.error?.message ||
-              'Could not create the account.'}
+            {formError || register.error?.message || 'Could not create the account.'}
           </AuthAlert>
         )}
+
+        <AuthField
+          id="register-name"
+          name="name"
+          label="Full name"
+          inputRef={nameRef}
+          type="text"
+          value={name}
+          onChange={(event) => {
+            setName(event.target.value);
+            clearError();
+          }}
+          placeholder="Your name"
+          autoComplete="name"
+          maxLength={120}
+          autoFocus
+          required
+        />
 
         <AuthField
           id="register-email"
           name="email"
           label="Email"
+          inputRef={emailRef}
           type="email"
           value={email}
           onChange={(event) => {
@@ -144,7 +145,6 @@ export const Register = () => {
           inputMode="email"
           autoCapitalize="none"
           spellCheck={false}
-          autoFocus
           required
         />
 
@@ -152,64 +152,48 @@ export const Register = () => {
           id="register-password"
           name="password"
           label="Password"
+          inputRef={passwordRef}
           type={showPassword ? 'text' : 'password'}
           value={password}
           onChange={(event) => {
             setPassword(event.target.value);
             clearError();
           }}
-          placeholder="Create a password"
+          placeholder="At least 8 characters"
           autoComplete="new-password"
-          hint="At least 8 characters."
           minLength={8}
           required
-          action={
-            <Button
-              variant="ghost"
-              size="mini"
-              mono
-              className="-mr-1.5"
+          trailing={
+            <button
+              type="button"
+              className="auth-input-eye"
               onClick={() => setShowPassword((value) => !value)}
               aria-label={showPassword ? 'Hide password' : 'Show password'}
             >
-              {showPassword ? (
-                <EyeOff />
-              ) : (
-                <Eye />
-              )}
-              {showPassword ? 'Hide' : 'Show'}
-            </Button>
+              {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+            </button>
           }
-        />
-
-        <AuthField
-          id="register-confirm-password"
-          name="confirmPassword"
-          label="Confirm password"
-          type={showPassword ? 'text' : 'password'}
-          value={confirmPassword}
-          onChange={(event) => {
-            setConfirmPassword(event.target.value);
-            clearError();
-          }}
-          placeholder="Repeat your password"
-          autoComplete="new-password"
-          error={passwordMismatch ? 'Passwords do not match.' : ''}
-          minLength={8}
-          required
-        />
+        >
+          <div className="auth-strength-row" aria-live="polite">
+            <div className="auth-strength-bars" aria-hidden="true">
+              {[0, 1, 2].map((index) => (
+                <span
+                  key={index}
+                  className="auth-strength-bar"
+                  data-level={index < strength.bars ? strength.level : undefined}
+                />
+              ))}
+            </div>
+            <span className="meta text-caption">{strength.label}</span>
+          </div>
+        </AuthField>
 
         <Button
           type="submit"
           variant="primary"
           size="lg"
-          className="w-full"
-          disabled={
-            !email.trim() ||
-            password.length < 8 ||
-            password !== confirmPassword ||
-            register.isPending
-          }
+          className="mt-1 w-full"
+          disabled={register.isPending}
         >
           {register.isPending ? (
             <>

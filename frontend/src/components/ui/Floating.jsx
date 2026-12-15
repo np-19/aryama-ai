@@ -1,7 +1,8 @@
 import { createPortal } from 'react-dom';
-import { AnimatePresence, motion as Motion } from 'framer-motion';
+import { AnimatePresence } from 'framer-motion';
 import { cn } from '../../lib/cn';
-import { MOTION_TRANSITION, fadeScale, useMotionSafe } from '../../lib/motion';
+import { popoverMotion, usePrefersReducedMotion } from '../../lib/motion';
+import { MotionSurface } from './MotionSurface';
 import { useAnchoredPosition } from '../../hooks/useFloating';
 
 // A panel anchored to a trigger but rendered in a portal, so overflow-hidden or
@@ -12,25 +13,24 @@ import { useAnchoredPosition } from '../../hooks/useFloating';
 //   width: the panel's expected width, used for that edge check (default: trigger width)
 
 export const FloatingPanel = ({ open, anchorRef, panelRef, width, height, className, style, children, ...props }) => {
-  const reducedMotion = useMotionSafe();
+  const reducedMotion = usePrefersReducedMotion();
   const pos = useAnchoredPosition(anchorRef, open, { width, height });
   if (typeof document === 'undefined') return null;
   return createPortal(
     <AnimatePresence>
       {open && pos && (
-        <Motion.div
+        <MotionSurface
           ref={panelRef}
-          variants={fadeScale(reducedMotion, { y: pos.bottom === undefined ? 4 : -4, scale: 0.99 })}
+          variants={popoverMotion(reducedMotion, pos.bottom === undefined ? -4 : 4)}
           initial="initial"
           animate="animate"
           exit="exit"
-          transition={MOTION_TRANSITION}
-          className={cn('fixed z-[90] flex flex-col border border-line bg-canvas', className)}
+          className={cn('fixed z-[90] flex flex-col rounded-surface border border-line bg-panel shadow-surface', className)}
           style={{ ...pos, ...style }}
           {...props}
         >
           {children}
-        </Motion.div>
+        </MotionSurface>
       )}
     </AnimatePresence>,
     document.body

@@ -15,9 +15,9 @@ import { MenuItem } from './Menu';
 //             className is the whole look, e.g. form blocks)
 
 export const FIELD_LOOK =
-  'w-full rounded-bench border bg-raised text-ink outline-none transition-colors disabled:cursor-not-allowed disabled:opacity-50';
-const STATE = 'border-line enabled:hover:border-line-strong focus:border-accent aria-expanded:border-accent';
-const INVALID = 'border-dashed border-ink';
+  'ui-input-field w-full text-ink outline-none disabled:cursor-not-allowed disabled:opacity-50';
+const STATE = '';
+const INVALID = '';
 const SIZES = {
   sm: 'h-7 px-2 text-small',
   md: 'h-8 px-2.5 text-small',
@@ -151,7 +151,7 @@ export const Select = forwardRef(function Select(
         )}
         {...props}
       >
-        <span className={cn('min-w-0 flex-1 truncate', !selected && 'text-note')}>
+        <span className={cn('ui-control-label min-w-0 flex-1 truncate', !selected && 'text-note')}>
           {selected ? selected.label : placeholder}
         </span>
         <ChevronDown

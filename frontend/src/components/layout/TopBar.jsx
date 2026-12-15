@@ -1,141 +1,153 @@
-import { HatGlasses, Menu, PanelLeft, PanelRight, Plus } from 'lucide-react';
-import { useLocation, useNavigate, useParams } from 'react-router';
-import { Brand } from '../ui/Brand';
+import { useCallback, useId, useRef, useState } from 'react';
+import { ChevronDown, ListTree, PanelLeft, Search } from 'lucide-react';
+import { Link } from 'react-router';
+import { SpaceIcon } from '../spaces/SpaceIcon';
 import { Button } from '../ui/Button';
 import { IconButton } from '../ui/IconButton';
-import { TemporaryChatMenu } from '../chat/TemporaryChatMenu';
+import { ListRow } from '../ui/ListRow';
+import { MenuPopover } from '../ui/Menu';
+import { useFloatingDismiss } from '../../hooks/useFloating';
+import { useIsMobile } from '../../hooks/useIsMobile';
 import { useUIStore } from '../../store/useUIStore';
 import { useChatStore } from '../../store/useChatStore';
-import { useSessionDetail } from '../../hooks/useSessions';
-import { useActiveSession } from '../../hooks/useActiveSession';
-import { useSpaceDetail } from '../../hooks/useSpaces';
-import { cn } from '../../lib/cn';
 import { shortcut } from '../../lib/keys';
-import { withTemporary } from '../../lib/temporaryChat';
+import { QUICK_CHAT_PATH } from '../../lib/constants';
 
-export const TopBar = ({ sessionTitle }) => {
-  const { spaceId: routeSpaceId } = useParams();
-  const location = useLocation();
-  const navigate = useNavigate();
-  const { sessionId, authenticated, enabled } = useActiveSession();
-  const sessionQuery = useSessionDetail(sessionId, { enabled });
-  const activeSpaceId =
-    routeSpaceId || sessionQuery.data?.session?.space_id || location.state?.spaceId || null;
-  const spaceDetailQuery = useSpaceDetail(activeSpaceId);
+function ChatTitleMenu({ title, spaceId, spaceName, spaceIcon, loading }) {
+  const [open, setOpen] = useState(false);
+  const wrapper = useRef(null);
+  const trigger = useRef(null);
+  const panelId = useId();
 
-  const activeSpaceName =
-    spaceDetailQuery.data?.space?.name ||
-    sessionQuery.data?.session?.space_name ||
-    location.state?.spaceName ||
-    null;
-
-  const toggleSidebar = useUIStore((state) => state.toggleSidebar);
-  const inspectorTab = useUIStore((state) => state.inspectorTab);
-  const toggleInspector = useUIStore((state) => state.toggleInspector);
-
-  const currentTools = useChatStore((state) => state.currentTools);
-  const isTemporaryChat = useChatStore((state) => state.isTemporaryChat);
+  const close = useCallback(() => {
+    setOpen(false);
+    if (wrapper.current?.contains(document.activeElement)) trigger.current?.focus();
+  }, []);
+  useFloatingDismiss([wrapper], open, close);
 
   return (
-    <header className="flex h-10 shrink-0 items-center justify-between gap-1.5 border-b border-line bg-canvas px-2 sm:gap-2 sm:px-3">
-      <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2">
-        <IconButton label="Open sidebar" onClick={toggleSidebar} className="md:hidden">
-          <Menu />
-        </IconButton>
-
-        <IconButton
-          label="Toggle sidebar"
-          title={`Toggle sidebar (${shortcut('mod', 'B')})`}
-          onClick={toggleSidebar}
-          className="max-md:hidden"
+    <div
+      ref={wrapper}
+      className="workspace-topbar-chat"
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+      }}
+    >
+      <Button
+        ref={trigger}
+        variant="ghost"
+        className="workspace-topbar-chat-trigger"
+        title={title}
+        disabled={loading}
+        aria-expanded={open}
+        aria-controls={open ? panelId : undefined}
+        onClick={() => setOpen((value) => !value)}
+      >
+        <span className="workspace-topbar-title">{title}</span>
+        <ChevronDown aria-hidden="true" />
+      </Button>
+      <MenuPopover open={open} placement="start" id={panelId} className="w-56">
+        <ListRow
+          as={Link}
+          to={spaceId ? `/s/${spaceId}?tab=chats` : QUICK_CHAT_PATH}
+          onClick={close}
+          className="min-h-11"
         >
-          <PanelLeft />
-        </IconButton>
-
-        <Brand
-          className="shrink-0 md:hidden"
-          showWordmark
-          wordmarkClassName="hidden min-[480px]:inline"
-        />
-
-        <div className="flex min-w-0 items-center gap-1.5 truncate">
-          {activeSpaceId && activeSpaceName ? (
-            <>
-              <Button
-                variant="ghost"
-                size="inline"
-                mono
-                onClick={() => navigate(`/s/${activeSpaceId}`)}
-                title={`Open ${activeSpaceName} Space`}
-              >
-                {activeSpaceName}
-              </Button>
-              <span className="shrink-0 text-note">/</span>
-              <span className="truncate text-small font-medium text-ink">
-                {location.pathname.endsWith('/chat')
-                  ? 'New chat'
-                  : routeSpaceId
-                    ? 'Overview'
-                    : sessionTitle || 'New chat'}
-              </span>
-              <IconButton
-                size="sm"
-                label={`New chat in ${activeSpaceName}`}
-                onClick={() => navigate(`/s/${activeSpaceId}/chat`)}
-              >
-                <Plus />
-              </IconButton>
-            </>
-          ) : (
-            <span className="truncate text-small font-medium text-ink">
-              {sessionTitle || 'New chat'}
+          {spaceId && <SpaceIcon name={spaceIcon} className="workspace-topbar-space-icon" />}
+          <span className="min-w-0">
+            <span className="block text-small font-medium text-ink">
+              {spaceId ? 'Back to Space chats' : 'Back to Quick Chat'}
             </span>
-          )}
-        </div>
+            {spaceId && <span className="block truncate text-small text-muted">{spaceName || 'Space'}</span>}
+          </span>
+        </ListRow>
+      </MenuPopover>
+    </div>
+  );
+}
+
+export const TopBar = ({ route }) => {
+  const { kind, sessionId, sessionQuery, spaceId, spaceName, spaceIcon } = route;
+  const inChat = kind === 'saved-chat';
+  const titles = {
+    spaces: 'Spaces',
+    'quick-history': 'Quick Chat',
+    'saved-chat': sessionQuery.data?.session?.title ||
+      (sessionQuery.isLoading ? 'Loading chat…' : 'Untitled chat'),
+  };
+  const title = titles[kind];
+  const isMobile = useIsMobile();
+  const toggleSidebar = useUIStore((state) => state.toggleSidebar);
+  const sidebarOpen = useUIStore((state) => state.sidebarOpen);
+  const inspectorTab = useUIStore((state) => state.inspectorTab);
+  const toggleInspector = useUIStore((state) => state.toggleInspector);
+  const setCommandOpen = useUIStore((state) => state.setCommandOpen);
+  const isStreaming = useChatStore((state) => state.isStreaming);
+
+  return (
+    <header className="workspace-topbar workspace-topbar-route">
+      <div className="workspace-topbar-context">
+        <IconButton
+          id="open-workspace-sidebar"
+          label="Open sidebar"
+          title={`Open sidebar (${shortcut('mod', 'B')})`}
+          size="lg"
+          className={sidebarOpen ? 'workspace-topbar-icon md:hidden' : 'workspace-topbar-icon'}
+          aria-expanded={sidebarOpen}
+          aria-controls={sidebarOpen ? 'workspace-sidebar' : undefined}
+          onClick={() => {
+            toggleSidebar();
+            if (!isMobile && !sidebarOpen) {
+              requestAnimationFrame(() => document.getElementById('close-workspace-sidebar')?.focus({ preventScroll: true }));
+            }
+          }}
+        >
+          <PanelLeft aria-hidden="true" />
+        </IconButton>
+        {inChat ? (
+          <ChatTitleMenu
+            key={sessionId}
+            title={title}
+            spaceId={spaceId}
+            spaceName={spaceName}
+            spaceIcon={spaceIcon}
+            loading={!spaceId && sessionQuery.isLoading}
+          />
+        ) : title && (
+          <span className="workspace-topbar-title" aria-current="page" title={title}>{title}</span>
+        )}
       </div>
 
-      <div className="flex shrink-0 items-center gap-0.5">
-        {/* Temporary chat is an account feature; guests always get a normal session. */}
-        {authenticated && (
-          <div className="flex items-center">
-            {isTemporaryChat && <TemporaryChatMenu />}
-            <IconButton
-              pressed={isTemporaryChat}
-              label={isTemporaryChat ? 'Turn off temporary chat' : 'Turn on temporary chat'}
-              onClick={() => {
-                // The URL carries the mode (AppShell syncs the store). An open chat keeps the
-                // mode it started in, so switching always lands on a new chat, as in ChatGPT.
-                const base = activeSpaceId ? `/s/${activeSpaceId}/chat` : '/';
-                navigate(withTemporary(base, !isTemporaryChat));
-              }}
-              title={
-                isTemporaryChat
-                  ? "Temporary chat is on: it won't appear in your history"
-                  : "Temporary chat: won't appear in your history"
-              }
-            >
-              <HatGlasses />
-            </IconButton>
-          </div>
-        )}
-
+      <div className="workspace-topbar-actions">
         <IconButton
-          pressed={Boolean(inspectorTab)}
-          label="Toggle inspector"
-          title={`Toggle inspector (${shortcut('mod', 'J')})`}
-          onClick={() => toggleInspector()}
-          className="relative"
+          label="Search"
+          size="lg"
+          className={sidebarOpen ? 'workspace-topbar-icon md:hidden' : 'workspace-topbar-icon'}
+          title={`Search (${shortcut('mod', 'K')})`}
+          onClick={() => setCommandOpen(true)}
         >
-          <PanelRight />
-          {currentTools.length > 0 && (
-            <span
-              className={cn(
-                'absolute right-0.5 top-0.5 size-1.5 animate-pulse',
-                inspectorTab ? 'bg-accent-ink' : 'bg-success'
-              )}
-            />
-          )}
+          <Search />
         </IconButton>
+        {(inChat || inspectorTab) && (
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-expanded={Boolean(inspectorTab)}
+            aria-controls={inspectorTab ? 'chat-inspector' : undefined}
+            aria-label="Inspector"
+            aria-describedby={isStreaming ? 'workspace-topbar-stream-status' : undefined}
+            title={`Toggle inspector (${shortcut('mod', 'J')})`}
+            onClick={() => toggleInspector()}
+            className="workspace-topbar-control"
+          >
+            <ListTree aria-hidden="true" />
+            <span className="workspace-topbar-label">Inspector</span>
+            {isStreaming && <span className="workspace-topbar-live-dot" aria-hidden="true" />}
+          </Button>
+        )}
+        {(inChat || inspectorTab) && isStreaming && (
+          <span id="workspace-topbar-stream-status" className="sr-only">Response in progress</span>
+        )}
       </div>
     </header>
   );

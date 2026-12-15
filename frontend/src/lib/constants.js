@@ -1,4 +1,25 @@
 export const APP_NAME = 'Aryama';
+export const QUICK_CHAT_PATH = '/quick-chat';
+
+/**
+ * Validates post-login redirect targets to internal workspace paths, rewriting legacy URLs.
+ */
+export const safeReturnPath = (path) => {
+  if (typeof path !== 'string' || !path.startsWith('/') || path.startsWith('//')) return '/';
+  if (path === '/app' || path === '/spaces') return '/';
+  if (path.startsWith('/app/')) return `/c/${path.slice(5)}`;
+  if (path === `${QUICK_CHAT_PATH}/history`) return QUICK_CHAT_PATH;
+  if (
+    path === '/' ||
+    path === QUICK_CHAT_PATH ||
+    path.startsWith('/s/') ||
+    path.startsWith('/c/') ||
+    path.startsWith('/uc/')
+  ) {
+    return path;
+  }
+  return '/';
+};
 
 export const TOOL_META = {
   calculator: { label: 'Calculator', short: 'CALC' },
@@ -55,4 +76,6 @@ export const ALL_UPLOAD_ACCEPT = `${IMAGE_ACCEPT},${DOC_ACCEPT}`;
 export const MAX_FILE_BYTES = 10 * 1024 * 1024;
 export const MAX_UPLOAD_FILES = 10;
 
-export const CAPABILITIES = ['CALC', 'CODE', 'WEB', 'DOCS', 'MEMORY', 'VISION'];
+export const INSPECTOR_OVERLAY_QUERY = '(max-width: 1023px)';
+
+export const MOBILE_QUERY = '(max-width: 767px)';

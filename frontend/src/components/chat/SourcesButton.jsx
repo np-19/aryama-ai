@@ -1,13 +1,13 @@
 import { useCallback, useRef, useState } from 'react';
+import { BookOpen } from 'lucide-react';
 import { collectSources } from '../../lib/toolBlocks';
 import { Button } from '../ui/Button';
-import { cn } from '../../lib/cn';
 import { useDismiss } from '../../hooks/useDismiss';
 import { MenuPopover } from '../ui/Menu';
 
 // Sources from search_web / fetch_web_page. They never sit as a block after the
-// reply: a small "N sources" button in the message header (site initials and a
-// count) opens the list in a popover. Pages that were read come first.
+// reply: a small "N sources" button in the message header opens the list in a
+// popover. Pages that were read come first.
 
 const SourcesList = ({ pages }) => {
   return (
@@ -58,38 +58,19 @@ export const SourcesButton = ({ tools = [] }) => {
   if (pages.length === 0) return null;
 
   const readCount = pages.filter((page) => page.read).length;
-  const initials = [];
-  for (const page of pages) {
-    const letter = (page.domain || page.title || '?').replace(/^www\./, '').charAt(0).toUpperCase();
-    if (!initials.includes(letter)) initials.push(letter);
-    if (initials.length === 3) break;
-  }
 
   return (
     <span ref={ref} className="relative inline-flex">
       <Button
         variant="ghost"
         size="mini"
-        mono
         data-testid="sources-button"
         aria-expanded={open}
         aria-haspopup="dialog"
         onClick={() => setOpen((v) => !v)}
-        className="gap-1.5"
+        className="gap-1.5 rounded-full bg-accent-tint px-2.5 font-medium text-accent hover:bg-accent-tint/80"
       >
-        <span aria-hidden="true" className="flex">
-          {initials.map((letter, i) => (
-            <span
-              key={letter}
-              className={cn(
-                'inline-flex size-3.5 items-center justify-center border border-line bg-raised font-mono text-tiny leading-none text-ink-soft',
-                i > 0 && '-ml-1'
-              )}
-            >
-              {letter}
-            </span>
-          ))}
-        </span>
+        <BookOpen aria-hidden="true" />
         {pages.length} {pages.length === 1 ? 'source' : 'sources'}
       </Button>
       <MenuPopover

@@ -228,11 +228,11 @@ async def test_hybrid_rrf_symbol_heavy_and_search_memories():
     assert fused[0]["key"] == "doc2"
 
 @pytest.mark.asyncio
-async def test_incognito_mode_clean_slate_and_disabled_memory():
-    """Verify is_temporary=True neither reads nor writes memory and memory_enabled=False pauses recall."""
+async def test_memory_enabled_controls_recall():
+    """Verify memory_enabled=True recalls profile and memory_enabled=False pauses recall."""
     async with AsyncSessionLocal() as db:
         test_user = User(
-            email=f"incognito_{uuid.uuid4().hex[:8]}@example.com",
+            email=f"memory_toggle_{uuid.uuid4().hex[:8]}@example.com",
             password_hash="hash",
             compiled_memory_profile="Prefers PyTorch over JAX",
             memory_enabled=True
@@ -244,39 +244,8 @@ async def test_incognito_mode_clean_slate_and_disabled_memory():
         db.add(UserMemory(user_id=test_user.id, fact_content="Prefers PyTorch over JAX", category="preference"))
         await db.commit()
 
-        sess = DbSession(user_id=test_user.id, title="Temp Chat", is_temporary=True)
-        db.add(sess)
-        await db.commit()
-        await db.refresh(sess)
-
-        # 1. Temporary chat returns empty profile
-        temp_orch = AgentOrchestrator(
-            db=db,
-            session_id=str(sess.id),
-            user_id=str(test_user.id),
-            is_temporary=True
-        )
-        temp_ctx = await temp_orch._build_memory_context()
-        assert temp_ctx["core_profile"] == ""
-
-        # 1b. Personalized temporary chat reads the profile (it still writes nothing)
-        pers_orch = AgentOrchestrator(
-            db=db,
-            session_id=str(sess.id),
-            user_id=str(test_user.id),
-            is_temporary=True,
-            temp_personalized=True
-        )
-        pers_ctx = await pers_orch._build_memory_context()
-        assert "Prefers PyTorch" in pers_ctx["core_profile"]
-
-        # temp_personalized is ignored outside a temporary chat
-        assert AgentOrchestrator(
-            db=db, session_id=str(sess.id), user_id=str(test_user.id), temp_personalized=True
-        ).temp_personalized is False
-
-        # 2. Regular chat loads compiled profile
-        reg_sess = DbSession(user_id=test_user.id, title="Regular Chat", is_temporary=False)
+        # 1. Regular chat loads profile
+        reg_sess = DbSession(user_id=test_user.id, title="Regular Chat")
         db.add(reg_sess)
         await db.commit()
         await db.refresh(reg_sess)
@@ -285,12 +254,11 @@ async def test_incognito_mode_clean_slate_and_disabled_memory():
             db=db,
             session_id=str(reg_sess.id),
             user_id=str(test_user.id),
-            is_temporary=False
         )
         reg_ctx = await reg_orch._build_memory_context()
         assert "Prefers PyTorch" in reg_ctx["core_profile"]
 
-        # 3. Disable memory on user -> returns empty profile
+        # 2. Disable memory on user -> returns empty profile
         test_user.memory_enabled = False
         await db.commit()
         dis_ctx = await reg_orch._build_memory_context()

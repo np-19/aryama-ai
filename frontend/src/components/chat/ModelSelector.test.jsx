@@ -24,6 +24,12 @@ vi.mock('../../hooks/useModels', () => ({
         context_window: 2097152,
         supports_vision: true,
         supports_tools: true
+      },
+      {
+        id: 'm3',
+        name: 'Claude Sonnet',
+        provider: 'Anthropic',
+        context_window: 200000
       }
     ],
     isLoading: false,
@@ -59,7 +65,7 @@ describe('ModelSelector', () => {
     await user.keyboard('{ArrowDown}');
     await user.keyboard('{Enter}');
 
-    expect(setSelectedModel).toHaveBeenCalledWith('m2');
+    expect(setSelectedModel).toHaveBeenCalledWith('m2', null);
     expect(trigger).toHaveAttribute('aria-expanded', 'false');
   });
 
@@ -73,5 +79,35 @@ describe('ModelSelector', () => {
 
     expect(trigger).toHaveAttribute('aria-expanded', 'false');
     expect(setSelectedModel).not.toHaveBeenCalled();
+  });
+
+  it('filters by model and provider and selects a filtered result from the keyboard', async () => {
+    const user = userEvent.setup();
+    render(<ModelSelector />);
+
+    const trigger = screen.getByRole('button', { name: /gemini flash/i });
+    await user.click(trigger);
+    await user.tab();
+    const search = screen.getByRole('combobox', { name: /search models or providers/i });
+    expect(search).toHaveFocus();
+
+    await user.type(search, 'google pro');
+    expect(screen.getAllByRole('option')).toHaveLength(1);
+    expect(screen.getByRole('option')).toHaveTextContent('Gemini Pro');
+    await user.clear(search);
+    await user.type(search, 'unknown provider');
+    expect(screen.getByRole('status')).toHaveTextContent('No matching models or providers.');
+    await user.keyboard('{Enter}');
+    expect(setSelectedModel).not.toHaveBeenCalled();
+
+    await user.clear(search);
+    await user.type(search, 'ANTHROPIC');
+    expect(screen.getAllByRole('option')).toHaveLength(1);
+    await user.keyboard('{Enter}');
+    expect(setSelectedModel).toHaveBeenCalledWith('m3', null);
+    expect(trigger).toHaveFocus();
+
+    await user.click(trigger);
+    expect(screen.getAllByRole('option')).toHaveLength(3);
   });
 });

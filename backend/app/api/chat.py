@@ -5,18 +5,22 @@ import asyncio
 from datetime import datetime, timezone as dt_timezone
 from pathlib import Path
 from collections import defaultdict
-from typing import Optional, List
+from typing import Annotated, Optional, List
 from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File, Form, Response, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, desc, func, or_, text
+from sqlalchemy import and_, desc, func, or_, select, text
 from sqlalchemy.orm.attributes import flag_modified
 
 from app.core import active_streams
 from app.db.database import get_db
-from app.db.models import Session as DbSession, Message, User, SessionSummary, EpisodeSummary, Space, Document
+from app.db.chat_history import session_scope, visible_chat_session
+from app.db.models import Session as DbSession, Message, User, SessionSummary, EpisodeSummary, Space, Document, UserPreference
 from app.services.document_ingest import ingest_scoped_document
+from app.services.chat_turns import save_account_prompt
+from app.services.user_preferences import write_preferences
+from app.providers.models import normalize_thinking
 from app.services.attachment_storage import (
     attachments_from, delete_stored_attachments, download_url, load_attached_images,
     local_attachment_path, public_attachments, public_message_meta, save_attachment, split_storage_key,
@@ -58,34 +62,100 @@ class ChatRequest(BaseModel):
 class SessionRenameRequest(BaseModel):
     title: str
 
+def _serialize_session_item(session: DbSession, space_name: Optional[str]) -> dict:
+    return {
+        "id": str(session.id),
+        "title": session.title,
+        "space_name": space_name,
+        "space_id": str(session.space_id) if session.space_id else None,
+        "created_at": session.created_at.isoformat(),
+        "updated_at": session.updated_at.isoformat(),
+    }
+
+
+def _encode_session_cursor(session: DbSession) -> str:
+    ts = session.updated_at or session.created_at
+    return f"{ts.isoformat()}|{session.id}"
+
+
+def _decode_session_cursor(raw_cursor: str) -> tuple[datetime, uuid.UUID]:
+    try:
+        ts_part, id_part = raw_cursor.split("|", 1)
+        ts = datetime.fromisoformat(ts_part)
+        if ts.tzinfo is None:
+            ts = ts.replace(tzinfo=dt_timezone.utc)
+        return ts, uuid.UUID(id_part)
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid pagination cursor.")
+
+
 @router.get("/sessions")
 async def list_sessions(
+    limit: Optional[int] = Query(default=None, ge=1, le=200),
+    space_id: Optional[uuid.UUID] = Query(default=None),
+    quick_only: bool = Query(default=False),
     current_user: Optional[User] = Depends(get_current_user_optional),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
+    ids: Annotated[Optional[List[uuid.UUID]], Query(max_length=50)] = None,
 ):
     if not current_user:
         return []
+    scope = visible_chat_session(current_user.id, space_id=space_id, quick_only=quick_only)
     stmt = (
-        select(DbSession)
-        .outerjoin(Message, Message.session_id == DbSession.id)
-        .outerjoin(Document, Document.session_id == DbSession.id)
-        .where((DbSession.user_id == current_user.id) & (DbSession.is_temporary == False))
-        .group_by(DbSession.id)
-        .having(or_(func.count(Message.id) > 0, func.count(Document.id) > 0))
-        .order_by(desc(DbSession.updated_at))
+        select(DbSession, Space.name)
+        .outerjoin(Space, (Space.id == DbSession.space_id) & (Space.user_id == current_user.id))
+        .where(scope)
+        .order_by(desc(DbSession.updated_at), desc(DbSession.id))
     )
-    res = await db.execute(stmt)
-    sessions = res.scalars().all()
+    if ids is not None:
+        stmt = stmt.where(DbSession.id.in_(ids))
+    if limit is not None:
+        stmt = stmt.limit(limit)
     return [
-        {
-            "id": str(s.id),
-            "title": s.title,
-            "space_id": str(s.space_id) if s.space_id else None,
-            "created_at": s.created_at.isoformat(),
-            "updated_at": s.updated_at.isoformat()
-        }
-        for s in sessions
+        _serialize_session_item(s, space_name)
+        for s, space_name in await db.execute(stmt)
     ]
+
+
+@router.get("/sessions/page")
+async def list_sessions_page(
+    limit: int = Query(default=25, ge=1, le=100),
+    cursor: Optional[str] = Query(default=None),
+    space_id: Optional[uuid.UUID] = Query(default=None),
+    quick_only: bool = Query(default=False),
+    current_user: Optional[User] = Depends(get_current_user_optional),
+    db: AsyncSession = Depends(get_db),
+):
+    if not current_user:
+        return {"items": [], "next_cursor": None, "has_more": False}
+
+    page_clauses = [visible_chat_session(current_user.id, space_id=space_id, quick_only=quick_only)]
+    if cursor:
+        cursor_ts, cursor_id = _decode_session_cursor(cursor)
+        page_clauses.append(
+            or_(
+                DbSession.updated_at < cursor_ts,
+                and_(DbSession.updated_at == cursor_ts, DbSession.id < cursor_id),
+            )
+        )
+
+    stmt = (
+        select(DbSession, Space.name)
+        .outerjoin(Space, (Space.id == DbSession.space_id) & (Space.user_id == current_user.id))
+        .where(*page_clauses)
+        .order_by(desc(DbSession.updated_at), desc(DbSession.id))
+        .limit(limit + 1)
+    )
+    rows = (await db.execute(stmt)).all()
+    has_more = len(rows) > limit
+    page_rows = rows[:limit]
+    next_cursor = _encode_session_cursor(page_rows[-1][0]) if has_more and page_rows else None
+
+    return {
+        "items": [_serialize_session_item(s, space_name) for s, space_name in page_rows],
+        "next_cursor": next_cursor,
+        "has_more": has_more,
+    }
 
 
 @router.get("/usage")
@@ -220,7 +290,9 @@ def _format_search_snippet(content: str, clean_query: str, role: str) -> str:
 @router.get("/search")
 async def search_conversations(
     q: str = Query(..., min_length=1, max_length=200, description="Search query across conversation history"),
-    limit: int = Query(default=10, ge=1, le=30),
+    limit: int = Query(default=10, ge=1, le=50),
+    space_id: Optional[uuid.UUID] = Query(default=None, description="Restrict the search to chats in this Space"),
+    quick_only: bool = Query(default=False, description="Restrict the search to Quick Chats (outside any Space)"),
     current_user: Optional[User] = Depends(get_current_user_optional),
     db: AsyncSession = Depends(get_db)
 ):
@@ -237,14 +309,16 @@ async def search_conversations(
     if not clean_query:
         return []
 
+    visible_scope = visible_chat_session(current_user.id, space_id=space_id, quick_only=quick_only)
+    row_scope = session_scope(current_user.id, space_id=space_id, quick_only=quick_only)
+
     escaped_query = clean_query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
     # 1. Exact title matches
     title_stmt = (
         select(DbSession)
         .where(
-            (DbSession.user_id == current_user.id) &
-            (DbSession.is_temporary == False) &
+            visible_scope &
             (DbSession.title.ilike(f"%{escaped_query}%"))
         )
         .order_by(desc(DbSession.updated_at))
@@ -282,8 +356,7 @@ async def search_conversations(
             )
             .join(DbSession, Message.session_id == DbSession.id)
             .where(
-                (DbSession.user_id == current_user.id) &
-                (DbSession.is_temporary == False) &
+                row_scope &
                 (Message.search_vector.op("@@")(msg_tsquery))
             )
             .order_by(desc("fts_rank"), desc(Message.is_active), desc(Message.created_at))
@@ -322,8 +395,7 @@ async def search_conversations(
                 )
                 .join(DbSession, Message.session_id == DbSession.id)
                 .where(
-                    (DbSession.user_id == current_user.id) &
-                    (DbSession.is_temporary == False) &
+                    row_scope &
                     (Message.content.ilike(f"%{escaped_query}%"))
                 )
                 .order_by(desc(Message.is_active), desc(Message.created_at))
@@ -373,7 +445,7 @@ async def search_conversations(
                 .join(DbSession, EpisodeSummary.session_id == DbSession.id)
                 .where(
                     (EpisodeSummary.user_id == current_user.id) &
-                    (DbSession.is_temporary == False) &
+                    row_scope &
                     (EpisodeSummary.embedding.isnot(None)) &
                     (ep_dist < 0.62)
                 )
@@ -408,7 +480,7 @@ async def search_conversations(
                 .join(DbSession, SessionSummary.session_id == DbSession.id)
                 .where(
                     (SessionSummary.user_id == current_user.id) &
-                    (DbSession.is_temporary == False) &
+                    row_scope &
                     (SessionSummary.embedding.isnot(None)) &
                     (sum_dist < 0.62)
                 )
@@ -501,7 +573,23 @@ async def search_conversations(
             }
 
     sorted_results = sorted(results_by_session.values(), key=lambda x: x["score"], reverse=True)
-    return sorted_results[:limit]
+    results = sorted_results[:limit]
+    if results:
+        context_stmt = (
+            select(DbSession.id, DbSession.space_id, Space.name)
+            .outerjoin(Space, (Space.id == DbSession.space_id) & (Space.user_id == current_user.id))
+            .where(
+                DbSession.user_id == current_user.id,
+                DbSession.id.in_([uuid.UUID(result["session_id"]) for result in results]),
+            )
+        )
+        context = {
+            str(session_id): (str(space_id) if space_id else None, space_name)
+            for session_id, space_id, space_name in await db.execute(context_stmt)
+        }
+        for result in results:
+            result["space_id"], result["space_name"] = context.get(result["session_id"], (None, None))
+    return results
 
 @router.get("/sessions/{session_id}")
 async def get_session_history(
@@ -670,69 +758,6 @@ async def show_version(
     return {"messages": await conversation(db, sid)}
 
 
-def pair_turns(messages) -> List[tuple]:
-    """(user prompt, assistant reply) pairs in order: each user message with the next model reply."""
-    pairs, pending_prompt = [], None
-    for msg in messages:
-        if msg.role == "user":
-            pending_prompt = msg.content
-        elif msg.role == "model" and pending_prompt is not None and (msg.content or "").strip():
-            pairs.append((pending_prompt, msg.content))
-            pending_prompt = None
-    return pairs
-
-
-@router.post("/sessions/{session_id}/save")
-async def save_temporary_session(
-    session_id: str,
-    current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
-):
-    """
-    Turns a temporary chat into a normal one: it joins the history, and when memory
-    is on, Aryama learns from the whole conversation as if it had never been temporary.
-    """
-    try:
-        sid = uuid.UUID(str(session_id))
-    except ValueError:
-        raise HTTPException(status_code=400, detail="Invalid session ID")
-
-    session = (
-        await db.execute(select(DbSession).where((DbSession.id == sid) & (DbSession.user_id == current_user.id)))
-    ).scalar_one_or_none()
-    if not session:
-        raise HTTPException(status_code=404, detail="Session not found")
-    if not session.is_temporary:
-        return {"id": str(session.id), "saved": True, "memory_jobs": 0}
-
-    session.is_temporary = False
-    session.updated_at = datetime.now(dt_timezone.utc)
-    await db.commit()
-
-    memory_jobs = 0
-    if getattr(current_user, "memory_enabled", True):
-        messages = (
-            await db.execute(
-                select(Message)
-                .where((Message.session_id == sid) & (Message.is_active.is_(True)))
-                .order_by(Message.turn_seq, Message.created_at)
-            )
-        ).scalars().all()
-        pairs = pair_turns(messages)
-        if pairs:
-            from app.core.queue import enqueue_memory_task
-            payload = {"user_id": str(current_user.id), "session_id": str(sid)}
-            jobs = [
-                enqueue_memory_task("extract_turn_facts", {**payload, "user_prompt": prompt, "assistant_response": reply})
-                for prompt, reply in pairs
-            ]
-            jobs.append(enqueue_memory_task("maybe_summarize_episode", payload))
-            results = await asyncio.gather(*jobs, return_exceptions=True)
-            memory_jobs = sum(1 for result in results if result is True)
-
-    return {"id": str(session.id), "saved": True, "memory_jobs": memory_jobs}
-
-
 @router.delete("/sessions/{session_id}")
 async def delete_session(
     session_id: str,
@@ -886,13 +911,6 @@ GUEST_RPM_LIMIT = 10  # 10 requests per minute
 GUEST_WINDOW_SECONDS = 60
 _guest_request_timestamps = defaultdict(list)
 
-def resolve_is_temporary(requested: Optional[bool], current_user: Optional[User]) -> bool:
-    """
-    Temporary / incognito chats are an account feature. Unauthenticated callers
-    can never create one, regardless of the value they submit.
-    """
-    return bool(requested) if current_user is not None else False
-
 def enforce_guest_rate_limit(client_ip: str) -> None:
     now = time.time()
     history = _guest_request_timestamps[client_ip]
@@ -918,8 +936,6 @@ async def chat_stream(
     file: Optional[UploadFile] = File(None),
     files: Optional[List[UploadFile]] = File(None),
     timezone: Optional[str] = Form(None),
-    is_temporary: Optional[bool] = Form(False),
-    temp_personalized: Optional[bool] = Form(False),
     truncate_from_message_id: Optional[str] = Form(None),
     skip_save_user_message: Optional[bool] = Form(False),
     current_user: Optional[User] = Depends(get_current_user_optional),
@@ -931,9 +947,6 @@ async def chat_stream(
 
     # Guardrails for Unauthenticated / Guest Users
     if not current_user:
-        # 0. Guests can never create a temporary / incognito chat.
-        is_temporary = resolve_is_temporary(is_temporary, current_user)
-
         # 1. IP Rate Limiting
         client_ip = request.headers.get("x-forwarded-for") or (request.client.host if request.client else "unknown")
         enforce_guest_rate_limit(client_ip)
@@ -1018,6 +1031,34 @@ async def chat_stream(
         else:
             raise HTTPException(status_code=400, detail="Prompt cannot be empty.")
 
+    # Apply a Space default before the remembered account choice when the composer
+    # did not explicitly pick a model. Verify saved choices still exist.
+    explicit_model = model is not None
+    preferences = None
+    space_model_id = None
+    if current_user and (model is None or thinking is None):
+        preferences = await db.get(UserPreference, current_user.id)
+    if current_user and model is None:
+        if session_id:
+            space_model_id = await db.scalar(
+                select(Space.default_model_id).join(DbSession, DbSession.space_id == Space.id)
+                .where(DbSession.id == session_id, DbSession.user_id == current_user.id)
+            )
+        elif space_id:
+            try:
+                requested_space = uuid.UUID(str(space_id))
+            except ValueError:
+                raise HTTPException(400, "Invalid space_id") from None
+            space_model_id = await db.scalar(select(Space.default_model_id).where(
+                Space.id == requested_space, Space.user_id == current_user.id,
+            ))
+        remembered = preferences.last_model_id if preferences else None
+        if space_model_id or remembered:
+            available = {item.id for item in await available_models(db, current_user.id)}
+            model = next((choice for choice in (space_model_id, remembered) if choice in available), None)
+    if thinking is None and preferences:
+        thinking = preferences.thinking_mode
+
     # Resolve credentials and validate capabilities before writing the turn.
     provider, model_spec = await resolve_model(db, current_user.id if current_user else None, model, thinking)
     if model_spec and not model_spec.supports_vision and image_items:
@@ -1026,9 +1067,10 @@ async def chat_stream(
     # 3. Resolve or create session
     resolved_session_id = session_id
     regenerate_message_id = None
+    restore_prompt_id = None
     resolved_space_id = None
-    resolved_is_temporary = False
     saved_user_msg_id: Optional[str] = None
+    remembered_preferences = {}
     history = []
 
     all_user_att_metas: List[dict] = []
@@ -1058,7 +1100,6 @@ async def chat_stream(
                 user_id=current_user.id,
                 space_id=space_uuid,
                 title=initial_title,
-                is_temporary=resolve_is_temporary(is_temporary, current_user)
             )
             db.add(session)
             await db.commit()
@@ -1066,7 +1107,6 @@ async def chat_stream(
 
         resolved_session_id = str(session.id)
         resolved_space_id = str(session.space_id) if session.space_id else None
-        resolved_is_temporary = bool(getattr(session, "is_temporary", False))
 
         # Editing a prompt adds a version beside it; what followed the old one stays there.
         edited_msg = None
@@ -1149,19 +1189,13 @@ async def chat_stream(
                 is_active=not edited_msg,
             )
             try:
-                db.add(new_user_msg)
-                if edited_msg:
-                    await db.flush()
-                    unanswered = not await db.scalar(
-                        select(func.count(Message.id)).where(Message.parent_id == edited_msg.id)
-                    )
-                    await select_version(db, session, new_user_msg)
-                    if unanswered:
-                        # Nothing to go back to (a prompt that failed and is sent again).
-                        await db.delete(edited_msg)
-                        edited_msg = None
-                session.updated_at = datetime.now(dt_timezone.utc)
-                await db.commit()
+                if not edited_msg and model_spec:
+                    if explicit_model:
+                        remembered_preferences["last_model_id"] = model_spec.id
+                    if model_spec.supports_thinking and thinking is not None:
+                        remembered_preferences["thinking_mode"] = normalize_thinking(thinking)
+                    await write_preferences(db, current_user.id, **remembered_preferences)
+                restore_prompt_id = await save_account_prompt(db, session, new_user_msg, edited_msg)
             except Exception:
                 if not reused_attachments:
                     await delete_stored_attachments(item.get("storage_key") for item in all_user_att_metas)
@@ -1294,14 +1328,10 @@ async def chat_stream(
         provider=provider,
         model_spec=model_spec,
         client_timezone=client_tz,
-        is_temporary=resolved_is_temporary if current_user else False,
-        temp_personalized=bool(temp_personalized) and bool(current_user) and resolved_is_temporary
+        prompt_id=saved_user_msg_id,
+        edited_message_id=restore_prompt_id,
+        regenerate_message_id=regenerate_message_id,
     )
-
-    if current_user:
-        orchestrator.user_message_id = saved_user_msg_id
-        orchestrator.edited_message_id = str(edited_msg.id) if edited_msg else None
-    orchestrator.regenerate_message_id = regenerate_message_id
 
     async def event_generator():
         # First send session metadata event
@@ -1310,7 +1340,7 @@ async def chat_stream(
         stream = active_streams.register(resolved_session_id)
         orchestrator.active_stream = stream
         try:
-            yield f"data: {_json.dumps({'type': 'session_init', 'session_id': resolved_session_id, 'user_message_id': saved_user_msg_id, 'attachments': visible_attachments})}\n\n"
+            yield f"data: {_json.dumps({'type': 'session_init', 'session_id': resolved_session_id, 'user_message_id': saved_user_msg_id, 'attachments': visible_attachments, 'preferences': remembered_preferences})}\n\n"
             async for chunk in orchestrator.run_stream(
                 user_prompt=prompt,
                 chat_history=history,

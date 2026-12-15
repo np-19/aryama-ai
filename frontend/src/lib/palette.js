@@ -1,11 +1,18 @@
-export const PALETTES = ['mono', 'soft', 'rich'];
-export const DEFAULT_PALETTE = 'soft';
+export const PALETTES = ['bw', 'mono', 'soft', 'rich'];
+export const DEFAULT_PALETTE = 'bw';
+
+export const PALETTE_LABELS = {
+  bw: 'B&W',
+  mono: 'Mono',
+  soft: 'Soft',
+  rich: 'Rich'
+};
 
 export const APP_PALETTE_KEY = 'bench.appPalette';
 
 export const isPalette = (value) => PALETTES.includes(value);
 
-// App accent hue (used by the soft and rich styles; mono ignores it).
+// App accent hue (used by soft and rich styles; B&W and Mono ignore it).
 export const ACCENTS = ['blue', 'teal', 'green', 'amber', 'orange', 'rose', 'purple'];
 export const DEFAULT_ACCENT = 'blue';
 export const ACCENT_KEY = 'bench.accent';

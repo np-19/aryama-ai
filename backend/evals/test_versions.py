@@ -174,11 +174,12 @@ async def test_a_turn_without_an_answer_goes_back_to_the_earlier_version():
         assert texts(after) == whole
 
         # Stop before any text while regenerating saves nothing either.
-        orch = AgentOrchestrator(db=None, session_id=chat.sid, user_id=None, model_id="gemini-3.5-flash-lite")
         async with AsyncSessionLocal() as db:
-            orch.user_id = str((await db.get(DbSession, uuid.UUID(chat.sid))).user_id)
-        orch.user_message_id = after[2]["id"]
-        orch.regenerate_message_id = after[3]["id"]
+            user_id = str((await db.get(DbSession, uuid.UUID(chat.sid))).user_id)
+        orch = AgentOrchestrator(
+            db=None, session_id=chat.sid, user_id=user_id, provider=chat.provider,
+            prompt_id=after[2]["id"], regenerate_message_id=after[3]["id"],
+        )
         orch._live = {"text": [], "tools": [], "images": [], "mem_ctx": {}, "usage": dict, "img_atts": []}
         await orch._handle_stop("more", False, True, None, None)
         assert texts(await chat.history()) == whole
@@ -206,6 +207,29 @@ async def test_guest_regeneration_replaces_the_last_reply_only_after_it_succeeds
         finally:
             if chat.sid:
                 await delete_guest_session(chat.sid)
+
+
+@pytest.mark.asyncio
+async def test_guest_stop_cannot_pop_the_prompt_from_a_newer_stream():
+    from app.db.mongo import (
+        append_guest_reply, create_or_update_guest_session, delete_guest_session,
+        discard_trailing_guest_user_message, get_guest_session,
+    )
+
+    session_id = str(uuid.uuid4())
+    older = {"id": str(uuid.uuid4()), "role": "user", "content": "Older question"}
+    newer = {"id": str(uuid.uuid4()), "role": "user", "content": "Newer question"}
+    reply = {"id": str(uuid.uuid4()), "role": "model", "content": "Newer answer"}
+    await create_or_update_guest_session(session_id, "Overlapping guest turns", messages=[older, newer])
+    try:
+        assert not await discard_trailing_guest_user_message(session_id, older["id"])
+        assert not await append_guest_reply(session_id, older["id"], reply)
+        assert (await get_guest_session(session_id))["messages"] == [older, newer]
+        assert await append_guest_reply(session_id, newer["id"], reply)
+        assert not await discard_trailing_guest_user_message(session_id, newer["id"])
+        assert (await get_guest_session(session_id))["messages"] == [older, newer, reply]
+    finally:
+        await delete_guest_session(session_id)
 
 
 @pytest.mark.asyncio

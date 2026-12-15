@@ -8,14 +8,14 @@ const OPTIONS = [
   { value: 'dark', label: 'Dark', icon: Moon, ariaLabel: 'Dark theme' }
 ];
 
-export const ThemeSwitch = ({ className }) => {
+export const ThemeSwitch = ({ className, textOnly = false, onChange }) => {
   const themeMode = useUIStore((state) => state.themeMode);
   const setThemeMode = useUIStore((state) => state.setThemeMode);
   return (
     <SegmentedControl
-      options={OPTIONS}
+      options={textOnly ? OPTIONS.map((option) => ({ ...option, icon: undefined })) : OPTIONS}
       value={themeMode}
-      onChange={setThemeMode}
+      onChange={onChange ?? setThemeMode}
       ariaLabel="Appearance"
       className={className}
     />

@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" role="img" aria-label="Aryama">
+  <style>
+    .frame { fill: none; stroke: #1d2938; stroke-width: 1.7; stroke-linejoin: round; }
+    .baseline { fill: none; stroke: #1d2938; stroke-width: 1.4; stroke-linecap: round; }
+    .station { fill: #a53c19; }
+    @media (prefers-color-scheme: dark) {
+      .frame, .baseline { stroke: #e8e9df; }
+      .station { fill: #e0714a; }
+    }
+  </style>
+  <path class="frame" d="M12 4.6 19.9 18.2H4.1Z"/>
+  <circle class="station" cx="12" cy="13.2" r="2"/>
+  <path class="baseline" d="M2.4 20.9h19.2"/>
+</svg>

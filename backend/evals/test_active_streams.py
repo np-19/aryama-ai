@@ -1,9 +1,12 @@
 import asyncio
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
 from app.core import active_streams
 from app.orchestrator.agent import AgentOrchestrator
+from app.services.chat_turns import ChatTurnPersistence
 
 
 async def test_deleting_a_session_cancels_its_reply():
@@ -52,15 +55,47 @@ async def test_stop_handling_saves_nothing_for_a_deleted_chat():
     orch.active_stream = active_streams.ActiveStream(session_id="s2", task=None, deleted=True)
     orch._live = {"text": ["partial"], "tools": [], "images": [], "mem_ctx": {},
                   "usage": dict, "img_atts": [], "saved": False}
-    calls = []
-
-    async def fail(*args, **kwargs):
-        calls.append(args)
-
-    orch._persist_turn = fail
-    orch._discard_unanswered_user_message = fail
+    save_reply = AsyncMock()
+    discard_prompt = AsyncMock()
+    persistence = ChatTurnPersistence(
+        session_id="s2", user_id=None, model_id="model", prompt_id="prompt-id",
+        edited_message_id=None, regenerate_message_id=None, session_deleted=orch._session_deleted,
+    )
+    orch.turn_persistence = SimpleNamespace(save_reply=save_reply, discard_unanswered_prompt=discard_prompt)
 
     await orch._handle_stop("prompt", True, True, None, None)
-    assert calls == []
+    save_reply.assert_not_awaited()
+    discard_prompt.assert_not_awaited()
     # The final save is skipped too.
-    assert await AgentOrchestrator._persist_turn(orch, "text", "prompt", [], [], {}, {}) is None
+    assert await persistence.save_reply("text", "prompt", [], [], {}, {}) is None
+
+
+async def test_guest_stop_and_reply_match_the_streams_prompt_atomically(monkeypatch):
+    from app.db import mongo
+
+    update = AsyncMock(side_effect=[SimpleNamespace(modified_count=0), SimpleNamespace(modified_count=1)])
+    monkeypatch.setattr(mongo, "get_guest_db", lambda: {"guest_sessions": SimpleNamespace(update_one=update)})
+    persistence = ChatTurnPersistence(
+        session_id="guest", user_id=None, model_id="model", prompt_id="older",
+        edited_message_id=None, regenerate_message_id=None, session_deleted=lambda: False,
+    )
+
+    await persistence.discard_unanswered_prompt()
+    assert await mongo.append_guest_reply("guest", "newer", {"id": "reply", "role": "model"})
+
+    stopped, answered = [call.args for call in update.await_args_list]
+    for (predicate, _), prompt_id in ((stopped, "older"), (answered, "newer")):
+        assert predicate == {
+            "_id": "guest",
+            "$expr": {
+                "$let": {
+                    "vars": {"last": {"$arrayElemAt": ["$messages", -1]}},
+                    "in": {"$and": [
+                        {"$eq": ["$$last.id", {"$literal": prompt_id}]},
+                        {"$eq": ["$$last.role", "user"]},
+                    ]},
+                },
+            },
+        }
+    assert stopped[1]["$pop"] == {"messages": 1}
+    assert answered[1]["$push"] == {"messages": {"id": "reply", "role": "model"}}

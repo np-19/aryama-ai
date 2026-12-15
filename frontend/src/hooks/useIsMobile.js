@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
 
-const MOBILE_QUERY = '(max-width: 767px)';
+import { MOBILE_QUERY } from '../lib/constants';
 
 const readMatch = (query) =>
   typeof window !== 'undefined' ? window.matchMedia(query).matches : false;
 
-export const useIsMobile = (query = MOBILE_QUERY) => {
+export const useMediaQuery = (query) => {
   const [matches, setMatches] = useState(() => readMatch(query));
 
   useEffect(() => {
@@ -18,3 +18,5 @@ export const useIsMobile = (query = MOBILE_QUERY) => {
 
   return matches;
 };
+
+export const useIsMobile = (query = MOBILE_QUERY) => useMediaQuery(query);

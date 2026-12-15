@@ -33,8 +33,6 @@ export const streamChatResponse = async ({
   attachments = [],
   imageFile,
   documentFile,
-  isTemporary = false,
-  temporaryPersonalized = false,
   truncateFromMessageId = null,
   skipSaveUserMessage = false,
   signal,
@@ -53,8 +51,6 @@ export const streamChatResponse = async ({
   if (spaceId) form.append('space_id', spaceId);
   if (model) form.append('model', model);
   if (thinking) form.append('thinking', thinking);
-  if (isTemporary) form.append('is_temporary', 'true');
-  if (isTemporary && temporaryPersonalized) form.append('temp_personalized', 'true');
   if (truncateFromMessageId) form.append('truncate_from_message_id', truncateFromMessageId);
   if (skipSaveUserMessage) form.append('skip_save_user_message', 'true');
   if (Array.isArray(attachments) && attachments.length > 0) {
@@ -101,8 +97,6 @@ export const streamChatResponse = async ({
             attachments,
             imageFile,
             documentFile,
-            isTemporary,
-            temporaryPersonalized,
             truncateFromMessageId,
             skipSaveUserMessage,
             signal,

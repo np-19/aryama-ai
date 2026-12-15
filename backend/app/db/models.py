@@ -18,6 +18,7 @@ class User(Base):
     
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     email = Column(String(255), unique=True, nullable=False, index=True)
+    name = Column(String(120), nullable=False, default="", server_default="")
     password_hash = Column(String(255), nullable=False)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
     
@@ -39,6 +40,8 @@ class Space(Base):
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     name = Column(String(120), nullable=False)
+    icon = Column(String(24), nullable=False, default="folder", server_default="folder")
+    default_model_id = Column(Text)
     description = Column(Text, default="", nullable=False)
     system_instruction = Column(Text, default="", nullable=False)
     always_search_kb = Column(Boolean, default=True, nullable=False)
@@ -66,7 +69,6 @@ class Session(Base):
     updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc), nullable=False)
     
     # Memory v2 Session Fields
-    is_temporary = Column(Boolean, default=False, nullable=False)
     last_summarized_turn_seq = Column(Integer, default=0, nullable=False)
     # Context compaction: the model-facing summary of this chat's older messages, and the
     # created_at of the last message it covers. Only messages after it are sent verbatim.
@@ -292,3 +294,17 @@ class ProviderPreference(Base):
 
     user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
     default_model_id = Column(Text, nullable=False)
+
+
+class UserPreference(Base):
+    __tablename__ = "user_preferences"
+
+    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    theme_mode = Column(String(12))
+    app_palette = Column(String(12))
+    accent = Column(String(12))
+    text_size = Column(String(12))
+    show_turn_tokens = Column(Boolean)
+    favorites = Column(JSONB)
+    last_model_id = Column(Text)
+    thinking_mode = Column(String(12))

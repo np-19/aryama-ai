@@ -73,7 +73,7 @@ async def extract_turn_facts(
 ) -> List[Dict[str, Any]]:
     """
     Extracts durable user facts from a conversation turn and updates memory with arbitration.
-    Respects user.memory_enabled and session.is_temporary.
+    Respects user.memory_enabled.
 
     Fix #6: Each fact is now saved and committed atomically. If the arbiter raises for one
     fact, that fact is skipped/rolled-back but previously committed facts are preserved.
@@ -103,7 +103,7 @@ async def extract_turn_facts(
         session_obj = None
         if sid:
             session_obj = (await db.execute(select(DbSession).where(DbSession.id == sid))).scalar_one_or_none()
-            if not session_obj or session_obj.user_id != uid or getattr(session_obj, "is_temporary", False):
+            if not session_obj or session_obj.user_id != uid:
                 return []
 
         # Run extraction LLM
@@ -223,11 +223,7 @@ async def summarize_episode_block(
             return None
 
         session_obj = (await db.execute(select(DbSession).where(DbSession.id == sid))).scalar_one_or_none()
-        if (
-            not session_obj
-            or session_obj.user_id != uid
-            or getattr(session_obj, "is_temporary", False)
-        ):
+        if not session_obj or session_obj.user_id != uid:
             return None
 
         # Fetch messages for this session
@@ -527,7 +523,6 @@ async def run_periodic_maintenance() -> None:
                 select(DbSession.id, DbSession.user_id)
                 .join(User, User.id == DbSession.user_id)
                 .where(
-                    (DbSession.is_temporary == False) &
                     (DbSession.user_id.isnot(None)) &
                     (User.memory_enabled == True) &
                     (DbSession.updated_at <= five_mins_ago) &

@@ -1,12 +1,39 @@
-# React + Vite
+# Aryama AI frontend
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+The frontend is the React single-page application for Aryama. It uses Vite, React Router, Tailwind CSS, Zustand, and TanStack Query. The shared workspace shell hosts Spaces, chat history, quick chat, individual Space pages, authentication, and settings.
 
-Currently, two official plugins are available:
+## Run locally
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Babel](https://babeljs.io/) for Fast Refresh
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/) for Fast Refresh
+From the repository root, use `npm run dev` to start the complete development stack. To run just Vite while a backend is already available:
 
-## Expanding the ESLint configuration
+```bash
+cd frontend
+npm install
+cp .env.example .env
+npm run dev
+```
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+Vite serves the app at `http://localhost:5173`. `VITE_API_BASE_URL` can be left empty to use the development proxy configured in `vite.config.js`; set it when the API is at a different address.
+
+## Routes
+
+- `/` — Spaces home
+- `/quick-chat` — standalone quick chat
+- `/quick-chat/history` — searchable history of saved Quick Chats
+- `/s/:spaceId` — Space overview, files, and instructions
+- `/s/:spaceId/chat` — chat within a Space
+- `/c/:sessionId` — saved conversation
+- `/uc/:sessionId` — guest conversation
+- `/login` and `/register` — authentication
+
+## Useful commands
+
+```bash
+npm run dev
+npm run lint
+npm test
+npm run build
+npm run check:contrast
+```
+
+Tests use Vitest, Testing Library, and jsdom. The contrast script checks the shared color tokens in both themes.

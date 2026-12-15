@@ -40,9 +40,17 @@ def clear_refresh_cookie(response: Response) -> None:
         path="/"
     )
 
+def _serialize_user(user: User) -> dict:
+    return {
+        "id": str(user.id),
+        "email": user.email,
+        "name": (user.name or "").strip()
+    }
+
 class RegisterRequest(BaseModel):
     email: EmailStr
     password: str
+    name: Optional[str] = None
     guest_session_id: Optional[str] = None
 
 class LoginRequest(BaseModel):
@@ -106,8 +114,10 @@ async def register(
     if res.scalar_one_or_none():
         raise HTTPException(status_code=400, detail="Email already registered")
 
+    clean_name = (req.name or "").strip()[:120]
     user = User(
         email=req.email,
+        name=clean_name,
         password_hash=hash_password(req.password)
     )
     db.add(user)
@@ -128,7 +138,7 @@ async def register(
         "refresh_token": refresh_token,
         "refreshToken": refresh_token,
         "token_type": "bearer",
-        "user": {"id": str(user.id), "email": user.email},
+        "user": _serialize_user(user),
         "claimed_session_id": claimed_id
     }
 
@@ -159,7 +169,7 @@ async def login(
         "refresh_token": refresh_token,
         "refreshToken": refresh_token,
         "token_type": "bearer",
-        "user": {"id": str(user.id), "email": user.email},
+        "user": _serialize_user(user),
         "claimed_session_id": claimed_id
     }
 
@@ -205,7 +215,7 @@ async def refresh_session(
         "refresh_token": new_refresh_token,
         "refreshToken": new_refresh_token,
         "token_type": "bearer",
-        "user": {"id": str(user.id), "email": user.email}
+        "user": _serialize_user(user)
     }
 
 @router.post("/logout")
@@ -216,4 +226,4 @@ async def logout(response: Response):
 @router.get("/me")
 @router.get("/user")
 async def get_me(current_user: User = Depends(get_current_user)):
-    return {"id": str(current_user.id), "email": current_user.email}
+    return _serialize_user(current_user)

@@ -1,15 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, Eye, Wrench } from 'lucide-react';
-import { useModels } from '../../hooks/useModels';
+import { useComposerModel } from '../../hooks/useComposerModel';
 import { useChatStore } from '../../store/useChatStore';
 import { cn } from '../../lib/cn';
-import { useDismiss } from '../../hooks/useDismiss';
+import { useFloatingDismiss } from '../../hooks/useFloating';
 import { Button } from '../ui/Button';
-import { MenuItem, MenuLabel, MenuPopover } from '../ui/Menu';
+import { SearchField } from '../ui/Field';
+import { FloatingPanel } from '../ui/Floating';
+import { MenuItem, MenuLabel } from '../ui/Menu';
 import { SegmentedControl } from '../ui/SegmentedControl';
 import { formatTokens } from '../../lib/format';
+import { OPEN_MODEL_SELECTOR_EVENT, shortcut } from '../../lib/keys';
 
 const OPTION_ID = (modelId) => `model-option-${modelId}`;
+const LIST_ID = 'model-listbox';
 
 const THINKING_OPTIONS = [
   { value: 'fast', label: 'Fast', ariaLabel: 'Fast: answer with little or no thinking' },
@@ -17,14 +21,17 @@ const THINKING_OPTIONS = [
   { value: 'deep', label: 'Deep', ariaLabel: 'Deep: think as long as it needs (slower)' }
 ];
 
-// Lives in the composer, so the list opens upward from the trigger.
-export const ModelSelector = () => {
+export const ModelSelector = ({ spaceId, spaceModelId } = {}) => {
   const [isOpen, setIsOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
-  const containerRef = useRef(null);
+  const [search, setSearch] = useState('');
+  const triggerRef = useRef(null);
+  const searchRef = useRef(null);
+  const panelRef = useRef(null);
   const listRef = useRef(null);
 
-  const { data: rawModels, isLoading, isError, refetch } = useModels();
+  const { query, activeModel, unavailable, selectedModelId, thinkingMode } = useComposerModel(spaceId, spaceModelId);
+  const { data: rawModels, isLoading, isError, refetch } = query;
   // Grouped by provider (in the order providers first appear); keyboard order follows the groups.
   const groups = useMemo(() => {
     const byProvider = new Map();
@@ -35,84 +42,83 @@ export const ModelSelector = () => {
     });
     return [...byProvider.entries()];
   }, [rawModels]);
-  const models = useMemo(
-    () => (rawModels ? groups.flatMap(([, items]) => items) : rawModels),
-    [groups, rawModels]
-  );
-  const selectedModelId = useChatStore((state) => state.selectedModel);
+  const visibleGroups = useMemo(() => {
+    const terms = search.toLowerCase().trim().split(/\s+/).filter(Boolean);
+    if (!terms.length) return groups;
+
+    return groups.flatMap(([provider, items]) => {
+      const matches = items.filter(({ name, id }) => {
+        const searchable = `${provider} ${name} ${id}`.toLowerCase();
+        return terms.every((term) => searchable.includes(term));
+      });
+      return matches.length ? [[provider, matches]] : [];
+    });
+  }, [groups, search]);
+  const visibleModels = useMemo(() => visibleGroups.flatMap(([, items]) => items), [visibleGroups]);
   const setSelectedModel = useChatStore((state) => state.setSelectedModel);
   const isStreaming = useChatStore((state) => state.isStreaming);
-  const thinkingMode = useChatStore((state) => state.thinkingMode);
   const setThinkingMode = useChatStore((state) => state.setThinkingMode);
 
-  const activeModel = useMemo(
-    () =>
-      models?.find((m) => m.id === selectedModelId) ||
-      models?.find((m) => m.is_default) ||
-      models?.[0],
-    [models, selectedModelId]
-  );
-
-  const unavailable = selectedModelId?.startsWith('connected:') && models && !models.some((m) => m.id === selectedModelId);
-  const displayName = unavailable ? 'CHOOSE MODEL' : activeModel
+  const displayName = activeModel
     ? activeModel.name.replace(/ \(NVIDIA\)|\(Google\)/g, '')
     : isLoading
-      ? 'LOADING…'
+      ? 'Loading…'
       : isError
-        ? 'OFFLINE'
-        : 'NO MODELS';
+        ? 'Offline'
+        : 'No models';
 
-  const modelCount = models?.length || 0;
+  const modelCount = visibleModels.length;
+  const activeOption = visibleModels[activeIndex];
+  const activeOptionId = isOpen && activeOption ? OPTION_ID(activeOption.id) : undefined;
   const canThink = Boolean(activeModel?.supports_thinking);
   // Shown on the trigger only when it differs from the default.
-  const thinkingBadge = canThink && thinkingMode !== 'balanced' ? thinkingMode : null;
+  const thinkingLabel = canThink && thinkingMode !== 'balanced'
+    ? THINKING_OPTIONS.find((option) => option.value === thinkingMode)?.label
+    : null;
 
   const close = useCallback(() => {
+    if (panelRef.current?.contains(document.activeElement)) triggerRef.current?.focus();
     setIsOpen(false);
     setActiveIndex(-1);
+    setSearch('');
   }, []);
-  useDismiss(containerRef, isOpen, close);
+  useFloatingDismiss([triggerRef, panelRef], isOpen, close);
 
   const open = () => {
     if (isStreaming) return;
-    const selectedIndex = models?.findIndex((m) => m.id === activeModel?.id) ?? -1;
+    const selectedIndex = visibleModels.findIndex((m) => m.id === activeModel?.id) ?? -1;
     setActiveIndex(selectedIndex >= 0 ? selectedIndex : 0);
     setIsOpen(true);
   };
 
+  // Ctrl/⌘+Shift+M (or the palette's "Switch model") focuses the trigger and opens the list.
+  useEffect(() => {
+    const onOpen = () => {
+      triggerRef.current?.focus();
+      open();
+    };
+    window.addEventListener(OPEN_MODEL_SELECTOR_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_MODEL_SELECTOR_EVENT, onOpen);
+  });
+
   const select = (model) => {
     if (!model) return;
-    setSelectedModel(model.id);
+    setSelectedModel(model.id, spaceId ?? null);
     close();
   };
 
   // Keep the active option visible while arrowing through the list.
   useEffect(() => {
     if (!isOpen || activeIndex < 0) return;
-    const node = listRef.current?.querySelector(`[data-index="${activeIndex}"]`);
-    node?.scrollIntoView({ block: 'nearest' });
-  }, [isOpen, activeIndex]);
+    const frame = requestAnimationFrame(() => {
+      const node = listRef.current?.querySelector(`[data-index="${activeIndex}"]`);
+      node?.scrollIntoView({ block: 'nearest' });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [isOpen, activeIndex, visibleModels]);
 
-  const handleTriggerKeyDown = (event) => {
+  const handleListKeyDown = (event, fromSearch = false) => {
     const key = event.key;
-
-    if (!isOpen) {
-      if (key === 'ArrowDown' || key === 'ArrowUp' || key === 'Enter' || key === ' ') {
-        event.preventDefault();
-        open();
-      }
-      return;
-    }
-
-    if (key === 'Escape') {
-      event.preventDefault();
-      close();
-      return;
-    }
-    if (key === 'Tab') {
-      close();
-      return;
-    }
     if (key === 'ArrowDown' || key === 'ArrowUp') {
       event.preventDefault();
       if (modelCount === 0) return;
@@ -120,142 +126,188 @@ export const ModelSelector = () => {
       setActiveIndex((prev) => (prev + delta + modelCount) % modelCount);
       return;
     }
-    if (key === 'Home') {
+    if (!fromSearch && key === 'Home') {
       event.preventDefault();
       setActiveIndex(0);
       return;
     }
-    if (key === 'End') {
+    if (!fromSearch && key === 'End') {
       event.preventDefault();
       setActiveIndex(modelCount - 1);
       return;
     }
-    if (key === 'Enter' || key === ' ') {
+    if (key === 'Enter' || (!fromSearch && key === ' ')) {
       event.preventDefault();
-      select(models?.[activeIndex]);
+      select(activeOption);
     }
   };
 
+  const handleTriggerKeyDown = (event) => {
+    if (!isOpen) {
+      if (['ArrowDown', 'ArrowUp', 'Enter', ' '].includes(event.key)) {
+        event.preventDefault();
+        open();
+      }
+      return;
+    }
+
+    if (event.key === 'Tab') {
+      if (!event.shiftKey && searchRef.current) {
+        event.preventDefault();
+        searchRef.current.focus();
+      } else {
+        close();
+      }
+      return;
+    }
+    handleListKeyDown(event);
+  };
+
   return (
-    <div className="relative inline-block text-left" ref={containerRef}>
+    <div className="relative flex items-center text-left">
       <Button
+        ref={triggerRef}
         variant="ghost"
         size="sm"
-        mono
         disabled={isStreaming}
         onClick={() => (isOpen ? close() : open())}
         onKeyDown={handleTriggerKeyDown}
-        className="max-sm:px-1.5"
-        title={isStreaming ? "Can't switch models while a reply is generating" : 'Choose model'}
+        className="model-trigger max-sm:px-1.5"
+        title={isStreaming ? "Can't switch models while a reply is generating" : `Choose model (${shortcut('mod', 'shift', 'M')})`}
+        aria-label={`Choose model: ${displayName}${thinkingLabel ? `, ${thinkingLabel}` : ''}`}
         aria-haspopup="listbox"
         aria-expanded={isOpen}
-        aria-controls={isOpen ? 'model-listbox' : undefined}
-        aria-activedescendant={
-          isOpen && activeIndex >= 0 && models?.[activeIndex]
-            ? OPTION_ID(models[activeIndex].id)
-            : undefined
-        }
+        aria-controls={isOpen && !isError ? LIST_ID : undefined}
+        aria-activedescendant={activeOptionId}
       >
-        <span
-          className={cn(
-            'size-1.5',
-            isStreaming ? 'animate-pulse bg-ink' : isError ? 'bg-danger' : 'bg-ink'
-          )}
-        />
-        <span className="max-w-[200px] truncate font-semibold uppercase sm:max-w-[180px]">
+        <span className={cn('model-trigger-name ui-control-label truncate font-semibold', isError && 'text-danger')}>
           {displayName}
         </span>
-        {thinkingBadge && <span className="uppercase text-note">· {thinkingBadge}</span>}
-        <ChevronDown className={cn('transition-transform duration-150', !isOpen && 'rotate-180')} />
+        {thinkingLabel && <span className="model-trigger-thinking ui-control-label text-note">{thinkingLabel}</span>}
+        <ChevronDown aria-hidden="true" className={cn('transition-transform', isOpen && 'rotate-180')} />
       </Button>
 
-      <MenuPopover open={isOpen} placement="up" className="w-[22rem]">
-            {isError ? (
-              <div className="space-y-2 p-3 text-center">
-                <p className="text-small text-muted">Unable to reach model service.</p>
-                <Button variant="outline" size="xs" mono onClick={() => refetch()}>
-                  Retry connection
-                </Button>
-              </div>
-            ) : (
-              <div
-                ref={listRef}
-                id="model-listbox"
-                role="listbox"
-                aria-label="Available models"
-                className="max-h-80 overflow-y-auto"
-              >
-                {groups.map(([provider, items]) => (
-                  <div key={provider} role="group" aria-label={provider}>
-                    <MenuLabel>{provider}</MenuLabel>
-                    {items.map((model) => {
-                      const index = models.indexOf(model);
-                      const isSelected = model.id === (activeModel?.id || selectedModelId);
-                      const isActive = index === activeIndex;
-                      return (
-                        <MenuItem
-                          as="div"
-                          key={model.id}
-                          id={OPTION_ID(model.id)}
-                          data-index={index}
-                          role="option"
-                          aria-selected={isSelected}
-                          tabIndex={-1}
-                          title={model.description || undefined}
-                          onMouseMove={() => setActiveIndex(index)}
-                          onClick={() => select(model)}
-                          selected={isSelected}
-                          active={isActive}
-                          label={model.connection_id ? `${model.name} · Your key` : model.name}
-                          aside={
-                            // Fixed slots keep the icons in columns when a model lacks one.
-                            <span className="flex shrink-0 items-center gap-1.5 font-mono text-caption text-note">
-                              <span className="flex size-3.5 items-center justify-center">
-                                {model.supports_vision && (
-                                  <Eye className="size-3.5" aria-label="Vision" role="img">
-                                    <title>Can read images</title>
-                                  </Eye>
-                                )}
-                              </span>
-                              <span className="flex size-3.5 items-center justify-center">
-                                {model.supports_tools && (
-                                  <Wrench className="size-3" aria-label="Tools" role="img">
-                                    <title>Can use tools</title>
-                                  </Wrench>
-                                )}
-                              </span>
-                              <span
-                                className="min-w-[3.25rem] text-right"
-                                title={`${model.context_window.toLocaleString()}-token context window`}
-                              >
-                                {formatTokens(model.context_window)}
-                              </span>
+      <FloatingPanel open={isOpen} anchorRef={triggerRef} panelRef={panelRef} width={352}
+        height={canThink ? 432 : 378} className="w-[352px] p-1">
+        {isError ? (
+          <div className="space-y-2 p-3 text-center">
+            <p className="text-small text-muted">Unable to reach model service.</p>
+            <Button variant="outline" size="xs" mono onClick={() => refetch()}>
+              Retry connection
+            </Button>
+          </div>
+        ) : (
+          <>
+            {unavailable && (
+              <p role="status" className="px-3 pt-2 text-small text-muted">
+                Your preferred model is unavailable.{activeModel && ` Using ${activeModel.name}.`}
+              </p>
+            )}
+            <div className="shrink-0 p-1">
+              <SearchField
+                ref={searchRef}
+                role="combobox"
+                aria-label="Search models or providers"
+                aria-expanded="true"
+                aria-autocomplete="list"
+                aria-controls={LIST_ID}
+                aria-activedescendant={activeOptionId}
+                placeholder="Search models or providers"
+                autoComplete="off"
+                value={search}
+                onChange={(event) => {
+                  setSearch(event.target.value);
+                  setActiveIndex(0);
+                }}
+                onKeyDown={(event) => {
+                  if (!event.nativeEvent.isComposing) handleListKeyDown(event, true);
+                }}
+              />
+            </div>
+            <div
+              ref={listRef}
+              id={LIST_ID}
+              role="listbox"
+              aria-label="Available models"
+              className="min-h-0 max-h-80 overflow-y-auto"
+            >
+              {visibleGroups.map(([provider, items]) => (
+                <div key={provider} role="group" aria-label={provider}>
+                  <MenuLabel>{provider}</MenuLabel>
+                  {items.map((model) => {
+                    const index = visibleModels.indexOf(model);
+                    const isSelected = model.id === (activeModel?.id || selectedModelId);
+                    const isActive = index === activeIndex;
+                    return (
+                      <MenuItem
+                        as="div"
+                        key={model.id}
+                        id={OPTION_ID(model.id)}
+                        data-index={index}
+                        role="option"
+                        aria-selected={isSelected}
+                        tabIndex={-1}
+                        title={model.description || undefined}
+                        onMouseMove={() => setActiveIndex(index)}
+                        onClick={() => select(model)}
+                        selected={isSelected}
+                        active={isActive}
+                        label={model.connection_id ? `${model.name} · Your key` : model.name}
+                        aside={
+                          // Fixed slots keep the icons in columns when a model lacks one.
+                          <span className="flex shrink-0 items-center gap-1.5 font-mono text-caption text-note">
+                            <span className="flex size-3.5 items-center justify-center">
+                              {model.supports_vision && (
+                                <Eye className="size-3.5" aria-label="Vision" role="img">
+                                  <title>Can read images</title>
+                                </Eye>
+                              )}
                             </span>
-                          }
-                        />
-                      );
-                    })}
-                  </div>
-                ))}
-              </div>
+                            <span className="flex size-3.5 items-center justify-center">
+                              {model.supports_tools && (
+                                <Wrench className="size-3" aria-label="Tools" role="img">
+                                  <title>Can use tools</title>
+                                </Wrench>
+                              )}
+                            </span>
+                            <span
+                              className="min-w-[3.25rem] text-right"
+                              title={`${model.context_window.toLocaleString()}-token context window`}
+                            >
+                              {formatTokens(model.context_window)}
+                            </span>
+                          </span>
+                        }
+                      />
+                    );
+                  })}
+                </div>
+              ))}
+            </div>
+            {modelCount === 0 && (
+              <p role="status" className="px-3 py-2 text-small text-muted">
+                {isLoading ? 'Loading models…' : search.trim() ? 'No matching models or providers.' : 'No models available.'}
+              </p>
             )}
-            {canThink && !isError && (
-              <div className="mt-1 flex items-center justify-between gap-3 border-t border-line px-2 pb-1 pt-2">
-                <span
-                  id="thinking-mode-label"
-                  className="font-mono text-caption uppercase tracking-widest text-note"
-                >
-                  Thinking
-                </span>
-                <SegmentedControl
-                  options={THINKING_OPTIONS}
-                  value={thinkingMode}
-                  onChange={setThinkingMode}
-                  ariaLabelledBy="thinking-mode-label"
-                />
-              </div>
-            )}
-      </MenuPopover>
+          </>
+        )}
+        {canThink && !isError && (
+          <div className="mt-1 flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-line px-2 pb-1 pt-2">
+            <span
+              id="thinking-mode-label"
+              className="font-mono text-caption uppercase tracking-widest text-note"
+            >
+              Thinking
+            </span>
+            <SegmentedControl
+              options={THINKING_OPTIONS}
+              value={thinkingMode}
+              onChange={setThinkingMode}
+              ariaLabelledBy="thinking-mode-label"
+            />
+          </div>
+        )}
+      </FloatingPanel>
     </div>
   );
 };

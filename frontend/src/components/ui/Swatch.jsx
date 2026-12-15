@@ -9,8 +9,8 @@ export const Swatch = ({ label, pressed, className, ...props }) => (
     title={label}
     aria-pressed={Boolean(pressed)}
     className={cn(
-      'flex size-7 items-center justify-center rounded-bench border p-[3px] transition-colors disabled:cursor-not-allowed disabled:opacity-40',
-      pressed ? 'border-ink' : 'border-line hover:border-line-strong',
+      'flex size-7 items-center justify-center overflow-hidden rounded-bench p-0 transition-colors disabled:cursor-not-allowed disabled:opacity-40',
+      pressed ? 'border-2 border-ink' : 'border border-line hover:border-line-strong',
       className
     )}
     {...props}

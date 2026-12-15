@@ -1,5 +1,6 @@
+import { OPEN_MODEL_SELECTOR_EVENT } from '../../lib/keys';
 import { Suspense, useEffect } from 'react';
-import { Outlet, useLocation, useNavigate } from 'react-router';
+import { Outlet, useLocation } from 'react-router';
 import { Sidebar } from './Sidebar';
 import { TopBar } from './TopBar';
 import { InspectorDrawer } from './InspectorDrawer';
@@ -7,12 +8,12 @@ import { ErrorBoundary } from '../ui/ErrorBoundary';
 import { Skeleton } from '../ui/Skeleton';
 import { useUIStore } from '../../store/useUIStore';
 import { useChatStore } from '../../store/useChatStore';
-import { isTemporarySearch } from '../../lib/temporaryChat';
-import { useSessionDetail } from '../../hooks/useSessions';
-import { useActiveSession } from '../../hooks/useActiveSession';
+import { useWorkspaceRoute } from '../../hooks/useWorkspaceRoute';
+import { useStartQuickChat } from '../../hooks/useStartQuickChat';
+import { MOBILE_QUERY } from '../../lib/constants';
 
 const isMobileViewport = () =>
-  typeof window !== 'undefined' && window.matchMedia('(max-width: 767px)').matches;
+  typeof window !== 'undefined' && window.matchMedia(MOBILE_QUERY).matches;
 
 const isTypingTarget = (target) => {
   if (!(target instanceof HTMLElement)) return false;
@@ -20,9 +21,10 @@ const isTypingTarget = (target) => {
 };
 
 export const AppShell = () => {
-  const navigate = useNavigate();
   const location = useLocation();
-  const { sessionId, authenticated, enabled } = useActiveSession();
+  const route = useWorkspaceRoute();
+  const { authenticated } = route;
+  const startQuickChat = useStartQuickChat();
 
   const sidebarOpen = useUIStore((state) => state.sidebarOpen);
   const setSidebarOpen = useUIStore((state) => state.setSidebarOpen);
@@ -33,18 +35,6 @@ export const AppShell = () => {
   const toggleCommand = useUIStore((state) => state.toggleCommand);
   const toggleShortcuts = useUIStore((state) => state.toggleShortcuts);
   const openSettings = useUIStore((state) => state.openSettings);
-  const requestComposerFocus = useUIStore((state) => state.requestComposerFocus);
-
-  const sessionQuery = useSessionDetail(sessionId, { enabled });
-  const sessionTitle = sessionId
-    ? sessionQuery.data?.session?.title ||
-      (sessionQuery.isLoading ? 'Loading chat…' : 'Untitled chat')
-    : 'New chat';
-
-  // The URL decides whether this is a temporary chat (guests never get one).
-  useEffect(() => {
-    useChatStore.getState().setIsTemporaryChat(authenticated && isTemporarySearch(location.search));
-  }, [authenticated, location.search]);
 
   useEffect(() => {
     if (!isMobileViewport()) return;
@@ -83,10 +73,14 @@ export const AppShell = () => {
           openSettings('general');
           return;
         }
+        if (key === 'm' && event.shiftKey) {
+          event.preventDefault();
+          window.dispatchEvent(new Event(OPEN_MODEL_SELECTOR_EVENT));
+          return;
+        }
         if (key === 'o' && event.shiftKey) {
           event.preventDefault();
-          navigate('/');
-          requestComposerFocus();
+          startQuickChat();
           return;
         }
       }
@@ -117,10 +111,9 @@ export const AppShell = () => {
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [
-    navigate,
     authenticated,
     openSettings,
-    requestComposerFocus,
+    startQuickChat,
     toggleCommand,
     toggleShortcuts,
     toggleSidebar,
@@ -133,11 +126,11 @@ export const AppShell = () => {
 
   return (
     <div className="flex h-[100dvh] w-full overflow-hidden bg-canvas text-ink">
-      <Sidebar />
+      <Sidebar route={route} />
       <div className="flex min-w-0 flex-1 flex-col">
-        <TopBar sessionTitle={sessionTitle} />
+        <TopBar route={route} />
         <div className="flex min-h-0 flex-1">
-          <main className="flex min-h-0 min-w-0 flex-1 flex-col" aria-label="Workspace">
+          <main className="workspace-main flex min-h-0 min-w-0 flex-1 flex-col" aria-label="Workspace">
             <ErrorBoundary compact>
               <Suspense
                 fallback={
@@ -146,11 +139,11 @@ export const AppShell = () => {
                   </div>
                 }
               >
-                <Outlet />
+                <Outlet context={route} />
               </Suspense>
             </ErrorBoundary>
           </main>
-          <InspectorDrawer />
+          <InspectorDrawer sessionQuery={route.sessionQuery} />
         </div>
       </div>
     </div>

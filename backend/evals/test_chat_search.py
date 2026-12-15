@@ -94,16 +94,6 @@ async def test_chat_search_keyword_and_title():
             )
             db.add_all([summary3, ep3])
 
-            # Session 4: Temporary / Incognito session (must NEVER appear in search or saved list)
-            sess4 = DbSession(user_id=user.id, title="Secret Incognito Session", is_temporary=True)
-            db.add(sess4)
-            await db.flush()
-            db.add(Message(
-                session_id=sess4.id,
-                role="user",
-                content="Top secret libpq-dev temporary note"
-            ))
-
             await db.commit()
 
         # 1. Search by title keyword: "Deployment"
@@ -124,14 +114,13 @@ async def test_chat_search_keyword_and_title():
         assert "postgresql-client-16" in data_msg[0]["snippet"]
         assert data_msg[0]["role"] == "user"
 
-        # 3. Deep search for word in assistant reply: "libpq-dev" (temporary session must be excluded)
+        # 3. Deep search for word in assistant reply: "libpq-dev"
         res_reply = await client.get("/api/chat/search?q=libpq-dev", headers=auth_headers)
         assert res_reply.status_code == 200
         data_reply = res_reply.json()
         assert len(data_reply) >= 1
         assert data_reply[0]["title"] == "General ChitChat"
         assert "Assistant" in data_reply[0]["snippet"]
-        assert all(item["title"] != "Secret Incognito Session" for item in data_reply)
 
         # 4. Semantic search across EpisodeSummary via Hybrid RRF
         with patch("app.api.chat.get_embedding", return_value=japan_emb):
@@ -143,3 +132,43 @@ async def test_chat_search_keyword_and_title():
         # 5. Search with special characters (SQL injection / wildcard test)
         res_special = await client.get("/api/chat/search?q=%25", headers=auth_headers) # %
         assert res_special.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_chat_search_scoped_to_space():
+    from app.db.models import Space
+
+    transport = ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        unique = uuid.uuid4().hex[:6]
+        email = f"space_search_{unique}@example.com"
+        reg_res = await client.post("/api/auth/register", json={"email": email, "password": "Password123!"})
+        assert reg_res.status_code == 200
+        auth_headers = {"Authorization": f"Bearer {reg_res.json()['access_token']}"}
+        word = f"zebracrossing{unique}"
+
+        async with AsyncSessionLocal() as db:
+            user = (await db.execute(select(User).where(User.email == email))).scalar_one()
+            space_a = Space(user_id=user.id, name="A")
+            space_b = Space(user_id=user.id, name="B")
+            db.add_all([space_a, space_b])
+            await db.flush()
+            in_a = DbSession(user_id=user.id, space_id=space_a.id, title="Chat in A")
+            in_b = DbSession(user_id=user.id, space_id=space_b.id, title="Chat in B")
+            loose = DbSession(user_id=user.id, title="Loose chat")
+            db.add_all([in_a, in_b, loose])
+            await db.flush()
+            for sess in (in_a, in_b, loose):
+                db.add(Message(session_id=sess.id, role="user", content=f"About {word} please"))
+            await db.commit()
+            ids = {"a": str(in_a.id), "b": str(in_b.id), "loose": str(loose.id)}
+            space_a_id = str(space_a.id)
+
+        with patch("app.api.chat.get_embedding", return_value=None):
+            everywhere = await client.get(f"/api/chat/search?q={word}", headers=auth_headers)
+            scoped = await client.get(f"/api/chat/search?q={word}&space_id={space_a_id}", headers=auth_headers)
+            quick = await client.get(f"/api/chat/search?q={word}&quick_only=true", headers=auth_headers)
+
+        assert {r["session_id"] for r in everywhere.json()} == set(ids.values())
+        assert [r["session_id"] for r in scoped.json()] == [ids["a"]]
+        assert [r["session_id"] for r in quick.json()] == [ids["loose"]]

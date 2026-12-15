@@ -13,6 +13,7 @@ from app.providers.base import BaseLLMProvider
 from app.providers.models import LLMChunk, LLMChunkType
 
 AGENT = "app.orchestrator.agent.AgentOrchestrator"
+TURN = "app.services.chat_turns.ChatTurnPersistence"
 EMPTY_MEMORY = {"memory_enabled": False, "core_profile": "", "space_profile": "", "recent_digest": "", "references": []}
 EMPTY_SCOPE = {"space_name": None, "space_instruction": "", "space_files": [], "session_files": [],
                "always_search_kb": True, "strict_kb_only": False}
@@ -38,8 +39,8 @@ async def stop_after(tokens, *, undo_on_stop=True):
         patch(f"{AGENT}._build_memory_context", AsyncMock(side_effect=lambda: dict(EMPTY_MEMORY, references=[]))),
         patch(f"{AGENT}._fetch_space_and_session_context", AsyncMock(side_effect=lambda: dict(EMPTY_SCOPE))),
         patch(f"{AGENT}._load_context_summary", AsyncMock(return_value=("", None))),
-        patch(f"{AGENT}._persist_turn", persist),
-        patch(f"{AGENT}._discard_unanswered_user_message", discard),
+        patch(f"{TURN}.save_reply", persist),
+        patch(f"{TURN}.discard_unanswered_prompt", discard),
     ]
     for p in patches:
         p.start()
@@ -100,8 +101,8 @@ async def test_stop_while_preparing_the_turn_undoes_the_message():
     patches = [
         patch("app.orchestrator.agent.LLMProviderRegistry.get_provider", return_value=SlowProvider([])),
         patch(f"{AGENT}._build_memory_context", slow_memory),
-        patch(f"{AGENT}._persist_turn", persist),
-        patch(f"{AGENT}._discard_unanswered_user_message", discard),
+        patch(f"{TURN}.save_reply", persist),
+        patch(f"{TURN}.discard_unanswered_prompt", discard),
     ]
     for p in patches:
         p.start()
@@ -135,8 +136,8 @@ async def test_stop_as_stream_close_keeps_the_text_so_far():
         patch(f"{AGENT}._build_memory_context", AsyncMock(side_effect=lambda: dict(EMPTY_MEMORY, references=[]))),
         patch(f"{AGENT}._fetch_space_and_session_context", AsyncMock(side_effect=lambda: dict(EMPTY_SCOPE))),
         patch(f"{AGENT}._load_context_summary", AsyncMock(return_value=("", None))),
-        patch(f"{AGENT}._persist_turn", persist),
-        patch(f"{AGENT}._discard_unanswered_user_message", discard),
+        patch(f"{TURN}.save_reply", persist),
+        patch(f"{TURN}.discard_unanswered_prompt", discard),
     ]
     for p in patches:
         p.start()

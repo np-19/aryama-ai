@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { ArrowDown } from 'lucide-react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { MessageItem } from './MessageItem';
-import { ChatColumn } from '../layout/ChatColumn';
+import { usePrefersReducedMotion } from '../../lib/motion';
 import { ErrorBoundary } from '../ui/ErrorBoundary';
 import { Button } from '../ui/Button';
 
@@ -78,6 +78,7 @@ export const MessageList = ({
 
   const totalSize = virtualizer.getTotalSize();
 
+  const reducedMotion = usePrefersReducedMotion();
   const scrollToLatest = useCallback(
     (behavior = 'auto') => {
       const scroller = scrollerRef.current;
@@ -112,7 +113,7 @@ export const MessageList = ({
   const jumpToLatest = () => {
     autoScrollRef.current = true;
     setShowJump(false);
-    scrollToLatest('smooth');
+    scrollToLatest(reducedMotion ? 'instant' : 'smooth');
   };
 
   const virtualItems = shouldVirtualize ? virtualizer.getVirtualItems() : [];
@@ -128,7 +129,7 @@ export const MessageList = ({
           aria-relevant="additions text"
           aria-busy={isStreaming}
           aria-label="Conversation"
-          className="min-h-0 flex-1 overflow-y-auto"
+          className="motion-content min-h-0 flex-1 overflow-y-auto"
         >
           {shouldVirtualize ? (
             <div className="relative w-full" style={{ height: totalSize }}>
@@ -143,7 +144,7 @@ export const MessageList = ({
                     className="absolute inset-x-0 top-0"
                     style={{ transform: `translateY(${virtualRow.start}px)` }}
                   >
-                    <ChatColumn className="py-1">
+                    <div className="chat-air-column">
                       {renderMessage(
                         message,
                         virtualRow.index,
@@ -153,13 +154,13 @@ export const MessageList = ({
                         onRegenerate,
                         options
                       )}
-                    </ChatColumn>
+                    </div>
                   </div>
                 );
               })}
             </div>
           ) : (
-            <ChatColumn className="pb-6 pt-2">
+            <div className="chat-air-column pb-14 pt-6">
               {messages.map((message, index) =>
                 renderMessage(
                   message,
@@ -171,7 +172,7 @@ export const MessageList = ({
                   options
                 )
               )}
-            </ChatColumn>
+            </div>
           )}
         </div>
 
@@ -179,9 +180,8 @@ export const MessageList = ({
           <Button
             variant="secondary"
             size="xs"
-            mono
             onClick={jumpToLatest}
-            className="absolute bottom-4 left-1/2 z-10 -translate-x-1/2 bg-panel"
+            className="absolute bottom-5 left-1/2 z-10 -translate-x-1/2 rounded-full bg-panel px-3.5 shadow-md"
           >
             <ArrowDown />
             Jump to latest

@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useCallback, useRef } from 'react';
 import { ExternalLink, X } from 'lucide-react';
 import { Modal } from '../ui/Modal';
 import { useUIStore } from '../../store/useUIStore';
@@ -13,28 +13,29 @@ export const Lightbox = () => {
   if (lightboxUrl) lastUrlRef.current = lightboxUrl;
   const displayUrl = lightboxUrl || lastUrlRef.current;
 
-  const close = () => setLightboxUrl(null);
+  const close = useCallback(() => setLightboxUrl(null), [setLightboxUrl]);
 
   return (
     <Modal
       open={Boolean(lightboxUrl)}
       onClose={close}
       ariaLabel="Artifact preview"
-      backdropClassName="bg-black/85"
+      scrimClassName="bg-black/85"
       className="max-w-[min(1100px,94vw)] border-line-strong p-0"
     >
       <div className="flex items-center justify-between gap-3 border-b border-line bg-panel px-3 py-2">
         <span className="label">Artifact preview</span>
-        <div className="flex items-center gap-1">
+        <div className="flex shrink-0 items-center gap-1">
           {displayUrl && (
             <a
               href={displayUrl}
               target="_blank"
               rel="noreferrer"
-              className="flex h-7 items-center gap-1.5 px-2 font-mono text-caption uppercase tracking-[0.1em] text-muted transition-colors hover:bg-hover hover:text-ink"
+              aria-label="Open original"
+              className="flex min-h-9 items-center gap-1.5 whitespace-nowrap px-2 text-small font-medium text-muted transition-colors hover:bg-hover hover:text-ink"
             >
-              <ExternalLink className="size-3" />
-              <span className="hidden sm:inline">Open original</span>
+              <ExternalLink className="size-3" aria-hidden="true" />
+              <span>Open original</span>
             </a>
           )}
           <IconButton
@@ -51,7 +52,7 @@ export const Lightbox = () => {
         {displayUrl && (
           <img
             src={displayUrl}
-            alt="Generated image"
+            alt="Image preview"
             className="max-h-[74vh] w-auto max-w-full object-contain"
           />
         )}
@@ -59,7 +60,7 @@ export const Lightbox = () => {
 
       <div className="flex items-center justify-between border-t border-line bg-panel px-3 py-1.5">
         <span className="font-mono text-caption uppercase tracking-[0.12em] text-note">
-          Image / Generated
+          Image
         </span>
         <span className="font-mono text-caption uppercase tracking-[0.1em] text-note">
           Esc to close

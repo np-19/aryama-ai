@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { INSPECTOR_OVERLAY_QUERY, MOBILE_QUERY } from '../lib/constants';
 import { getStoredThemeMode, THEME_KEY } from '../lib/theme';
 import {
   ACCENT_KEY,
@@ -34,6 +35,20 @@ const writeBoolPref = (key, value) => {
     /* ignore */
   }
 };
+
+// Desktop panels can stay open behind a dialog. Overlay panels share the modal surface.
+const closeWorkspaceOverlays = (except) => ({
+  ...(except !== 'sidebar' && typeof window !== 'undefined' && window.matchMedia(MOBILE_QUERY).matches ? { sidebarOpen: false } : {}),
+  ...(except !== 'inspector' && typeof window !== 'undefined' && window.matchMedia(INSPECTOR_OVERLAY_QUERY).matches ? { inspectorTab: null } : {}),
+  commandOpen: false,
+  shortcutsOpen: false,
+  settingsOpen: false,
+});
+
+const panelOpening = (panel, query) =>
+  typeof window !== 'undefined' && window.matchMedia(query).matches
+    ? closeWorkspaceOverlays(panel)
+    : {};
 
 const initialSidebarOpen =
   typeof window !== 'undefined' ? window.matchMedia('(min-width: 768px)').matches : true;
@@ -73,33 +88,41 @@ export const useUIStore = create((set, get) => ({
   },
 
   sidebarOpen: initialSidebarOpen,
-  setSidebarOpen: (sidebarOpen) => set({ sidebarOpen }),
-  toggleSidebar: () => set((state) => ({ sidebarOpen: !state.sidebarOpen })),
+  closeWorkspaceOverlays: () => set(closeWorkspaceOverlays()),
+  setSidebarOpen: (sidebarOpen) => set({
+    ...(sidebarOpen ? panelOpening('sidebar', MOBILE_QUERY) : {}),
+    sidebarOpen,
+  }),
+  toggleSidebar: () => get().setSidebarOpen(!get().sidebarOpen),
 
   inspectorTab: null,
   lastInspectorTab: 'activity',
   setInspectorTab: (inspectorTab) =>
-    set({ inspectorTab, ...(inspectorTab ? { lastInspectorTab: inspectorTab } : {}) }),
-  openInspector: (inspectorTab = 'activity') =>
-    set({ inspectorTab, lastInspectorTab: inspectorTab }),
-  toggleInspector: (tab) =>
-    set((state) => {
-      const targetTab = tab || state.lastInspectorTab || 'activity';
-      if (state.inspectorTab === targetTab) {
-        return { inspectorTab: null };
-      }
-      return { inspectorTab: targetTab, lastInspectorTab: targetTab };
-    }),
-  closeInspector: () => set({ inspectorTab: null }),
+    set(inspectorTab ? {
+      ...panelOpening('inspector', INSPECTOR_OVERLAY_QUERY),
+      inspectorTab,
+      lastInspectorTab: inspectorTab,
+    } : { inspectorTab: null }),
+  openInspector: (tab = 'activity') => get().setInspectorTab(tab),
+  toggleInspector: (tab) => {
+    const { inspectorTab, lastInspectorTab } = get();
+    const target = tab || lastInspectorTab;
+    get().setInspectorTab(inspectorTab === target ? null : target);
+  },
+  closeInspector: () => get().setInspectorTab(null),
 
   activeTool: null,
-  setActiveTool: (activeTool) =>
-    set({ activeTool, inspectorTab: 'activity', lastInspectorTab: 'activity' }),
+  setActiveTool: (activeTool) => set({
+    ...panelOpening('inspector', INSPECTOR_OVERLAY_QUERY),
+    activeTool, inspectorTab: 'activity', lastInspectorTab: 'activity',
+  }),
   clearActiveTool: () => set({ activeTool: null }),
 
   activeSource: null,
-  setActiveSource: (activeSource) =>
-    set({ activeSource, inspectorTab: 'sources', lastInspectorTab: 'sources' }),
+  setActiveSource: (activeSource) => set({
+    ...panelOpening('inspector', INSPECTOR_OVERLAY_QUERY),
+    activeSource, inspectorTab: 'sources', lastInspectorTab: 'sources',
+  }),
   clearActiveSource: () => set({ activeSource: null }),
 
   showTurnTokens: readBoolPref(SHOW_TURN_TOKENS_KEY, false),
@@ -118,26 +141,27 @@ export const useUIStore = create((set, get) => ({
   settingsTab: 'general',
   setSettingsTab: (settingsTab) => set({ settingsTab: settingsTab || 'general' }),
   setSettingsOpen: (settingsOpen, settingsTab = 'general') =>
-    set((state) => ({ settingsOpen, settingsTab: settingsTab || state.settingsTab })),
-  openSettings: (tab = 'general') => set({ settingsOpen: true, settingsTab: tab }),
+    set((state) => ({
+      ...(settingsOpen ? closeWorkspaceOverlays() : {}),
+      settingsOpen, settingsTab: settingsTab || state.settingsTab,
+    })),
+  openSettings: (tab = 'general') => get().setSettingsOpen(true, tab),
   closeSettings: () => set({ settingsOpen: false }),
 
   commandOpen: false,
-  setCommandOpen: (commandOpen) => set({ commandOpen }),
-  toggleCommand: () => set((state) => ({ commandOpen: !state.commandOpen })),
+  setCommandOpen: (commandOpen) => set(commandOpen ? { ...closeWorkspaceOverlays(), commandOpen } : { commandOpen }),
+  toggleCommand: () => get().setCommandOpen(!get().commandOpen),
 
   shortcutsOpen: false,
-  setShortcutsOpen: (shortcutsOpen) => set({ shortcutsOpen }),
-  toggleShortcuts: () => set((state) => ({ shortcutsOpen: !state.shortcutsOpen })),
+  setShortcutsOpen: (shortcutsOpen) => set(shortcutsOpen ? { ...closeWorkspaceOverlays(), shortcutsOpen } : { shortcutsOpen }),
+  toggleShortcuts: () => get().setShortcutsOpen(!get().shortcutsOpen),
   closeShortcuts: () => set({ shortcutsOpen: false }),
 
   lightboxUrl: null,
   setLightboxUrl: (lightboxUrl) => set({ lightboxUrl }),
 
   unsavedChatModalOpen: false,
-  unsavedChatModalContext: 'new_chat',
-  setUnsavedChatModalOpen: (unsavedChatModalOpen, unsavedChatModalContext = 'new_chat') =>
-    set({ unsavedChatModalOpen, unsavedChatModalContext }),
+  setUnsavedChatModalOpen: (unsavedChatModalOpen) => set({ unsavedChatModalOpen }),
 
   composerFocusRequested: false,
   requestComposerFocus: () => set({ composerFocusRequested: true }),
