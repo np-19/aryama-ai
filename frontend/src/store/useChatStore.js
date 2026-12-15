@@ -108,6 +108,8 @@ export const useChatStore = create((set, get) => ({
 
   addToolStart: ({ tool, args }) =>
     set((state) => ({
+      reasoningEndedAt:
+        state.reasoningStartedAt && !state.reasoningEndedAt ? Date.now() : state.reasoningEndedAt,
       currentTools: [
         ...state.currentTools,
         {
@@ -162,8 +164,15 @@ export const useChatStore = create((set, get) => ({
 
   getTurnSnapshot: () => {
     const state = get();
+    const reasoning = state.streamingReasoning.trim() || null;
+    const reasoningDurationMs =
+      reasoning && state.reasoningStartedAt
+        ? Math.max(0, (state.reasoningEndedAt || Date.now()) - state.reasoningStartedAt)
+        : null;
     return {
       content: state.streamingContent,
+      reasoning,
+      reasoningDurationMs,
       tools: state.currentTools,
       images: state.currentImages,
       usage: state.currentUsage,

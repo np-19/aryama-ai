@@ -74,6 +74,8 @@ export const normalizeHistory = (messages = []) => {
           ...versionsFrom(next),
           role: 'model',
           content: modelText,
+          reasoning: nextMeta.reasoning || null,
+          reasoningDurationMs: nextMeta.reasoning_duration_ms ?? null,
           tools: Array.isArray(nextMeta.tools)
             ? nextMeta.tools.map(normalizeTool)
             : [],
@@ -94,6 +96,8 @@ export const normalizeHistory = (messages = []) => {
         ...versionsFrom(current),
         role: 'model',
         content: current.content || '',
+        reasoning: currentMeta.reasoning || null,
+        reasoningDurationMs: currentMeta.reasoning_duration_ms ?? null,
         tools: Array.isArray(currentMeta.tools)
           ? currentMeta.tools.map(normalizeTool)
           : [],

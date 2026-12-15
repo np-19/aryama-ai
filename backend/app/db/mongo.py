@@ -208,9 +208,24 @@ async def append_guest_reply(session_id: str, prompt_id: str, reply: Dict[str, A
 
 async def discard_trailing_guest_user_message(session_id: str, prompt_id: str) -> bool:
     """Atomically undo the exact prompt that was stopped before its reply."""
-    result = await get_guest_db()["guest_sessions"].update_one(
+    collection = get_guest_db()["guest_sessions"]
+    result = await collection.update_one(
         _trailing_guest_prompt(session_id, prompt_id),
         {"$pop": {"messages": 1}, "$set": {"updated_at": datetime.now(timezone.utc)}},
+    )
+    if result.modified_count > 0:
+        await collection.delete_one({"_id": session_id, "messages": {"$size": 0}})
+    return result.modified_count > 0
+
+
+async def update_guest_session_title(session_id: str, title: str, expected_title: Optional[str] = None) -> bool:
+    """Update a guest chat's title, optionally only if it still matches expected_title."""
+    query: Dict[str, Any] = {"_id": session_id}
+    if expected_title is not None:
+        query["title"] = expected_title
+    result = await get_guest_db()["guest_sessions"].update_one(
+        query,
+        {"$set": {"title": title}},
     )
     return result.modified_count > 0
 

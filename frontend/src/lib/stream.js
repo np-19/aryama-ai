@@ -35,6 +35,7 @@ export const streamChatResponse = async ({
   documentFile,
   truncateFromMessageId = null,
   skipSaveUserMessage = false,
+  isRetry = false,
   signal,
   onEvent,
   _isRetry = false
@@ -53,6 +54,7 @@ export const streamChatResponse = async ({
   if (thinking) form.append('thinking', thinking);
   if (truncateFromMessageId) form.append('truncate_from_message_id', truncateFromMessageId);
   if (skipSaveUserMessage) form.append('skip_save_user_message', 'true');
+  if (isRetry) form.append('is_retry', 'true');
   if (Array.isArray(attachments) && attachments.length > 0) {
     attachments.forEach((item) => {
       const fileObj = item?.file || item;
@@ -99,6 +101,7 @@ export const streamChatResponse = async ({
             documentFile,
             truncateFromMessageId,
             skipSaveUserMessage,
+            isRetry,
             signal,
             onEvent,
             _isRetry: true

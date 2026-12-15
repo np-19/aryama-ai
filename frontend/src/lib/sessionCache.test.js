@@ -93,4 +93,24 @@ describe('writeTurnToCache', () => {
     expect(store.data.messages).toHaveLength(2);
     expect(store.data.messages[1]).toMatchObject({ id: 'm2', role: 'model' });
   });
+
+  it('applies a generated title when provided', () => {
+    const { client, store } = makeQueryClient();
+    store.data = {
+      session: { id: 's1', title: 'raw prompt words' },
+      messages: []
+    };
+
+    writeTurnToCache({
+      queryClient: client,
+      sessionId: 's1',
+      newMsg: turn(),
+      text: 'raw prompt words',
+      userMsgId: 'user-1',
+      snapshot: {},
+      title: 'Clean Generated Title'
+    });
+
+    expect(store.data.session).toMatchObject({ id: 's1', title: 'Clean Generated Title' });
+  });
 });

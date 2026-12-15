@@ -163,9 +163,10 @@ export const MessageItem = ({
   const usage = message.usage || null;
   const visibleTools = tools.filter((tool) => !isUtilityTool(tool.name));
   const runningTool = visibleTools.find((tool) => tool.status === 'running');
-  const showReasoning = isStreaming && Boolean(streamingReasoning);
+  const reasoningText = isStreaming ? streamingReasoning : message.reasoning || '';
+  const showReasoning = Boolean(reasoningText);
   // The thinking trace stands in for the "Generating" line while the model thinks.
-  const thinkingNow = showReasoning && !reasoningEndedAt && !runningTool;
+  const thinkingNow = isStreaming && showReasoning && !reasoningEndedAt && !runningTool;
 
   const startEdit = () => {
     setEditDraft(message.content || '');
@@ -306,9 +307,11 @@ export const MessageItem = ({
       <div className="min-w-0 max-w-[68ch]">
         {showReasoning && (
           <ThinkingTrace
-            text={streamingReasoning}
-            startedAt={reasoningStartedAt}
-            endedAt={reasoningEndedAt}
+            text={reasoningText}
+            startedAt={isStreaming ? reasoningStartedAt : null}
+            endedAt={isStreaming ? reasoningEndedAt : null}
+            durationMs={isStreaming ? null : message.reasoningDurationMs ?? null}
+            isStreaming={isStreaming}
           />
         )}
 
@@ -350,14 +353,22 @@ export const MessageItem = ({
           />
         ) : thinkingNow ? null : isStreaming ? (
           <div className="flex items-center gap-2 py-1 text-small text-muted">
-            <span className="size-1.5 animate-pulse rounded-full bg-accent" />
-            <span>
-              {runningTool
-                ? toolRunningText(runningTool.name)
-                : activeAttachments.length > 0
-                  ? `Reading ${activeAttachments.length} ${activeAttachments.length === 1 ? 'file' : 'files'}`
-                  : 'Thinking…'}
-            </span>
+            <span
+              className={cn(
+                'animate-pulse rounded-full bg-accent',
+                runningTool || activeAttachments.length > 0 ? 'size-1.5' : 'size-2'
+              )}
+              aria-hidden="true"
+            />
+            {runningTool ? (
+              <span>{toolRunningText(runningTool.name)}</span>
+            ) : activeAttachments.length > 0 ? (
+              <span>
+                {`Reading ${activeAttachments.length} ${activeAttachments.length === 1 ? 'file' : 'files'}`}
+              </span>
+            ) : (
+              <span className="sr-only">Generating response</span>
+            )}
           </div>
         ) : (
           <p className="font-mono text-caption text-note">

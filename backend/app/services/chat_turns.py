@@ -17,19 +17,28 @@ logger = logging.getLogger(__name__)
 
 
 async def save_account_prompt(
-    db: AsyncSession, chat: DbSession, prompt: Message, edited_prompt: Optional[Message],
+    db: AsyncSession,
+    chat: DbSession,
+    prompt: Message,
+    edited_prompt: Optional[Message],
+    *,
+    preserve_branch: bool = True,
 ) -> Optional[str]:
     """Commit the new prompt and return the version to restore if Stop undoes it."""
     db.add(prompt)
     restore_id = None
     if edited_prompt is not None:
         await db.flush()
-        answered = await db.scalar(select(func.count(Message.id)).where(Message.parent_id == edited_prompt.id))
+        answered = (
+            await db.scalar(select(func.count(Message.id)).where(Message.parent_id == edited_prompt.id))
+            if preserve_branch
+            else 0
+        )
         await select_version(db, chat, prompt)
         if answered:
             restore_id = str(edited_prompt.id)
         else:
-            # An unanswered version has no conversation to restore.
+            # Retries and unanswered versions do not create a branch.
             await db.delete(edited_prompt)
     chat.updated_at = datetime.now(timezone.utc)
     await db.commit()
@@ -99,6 +108,17 @@ class ChatTurnPersistence:
                             await session.execute(delete(Document).where(
                                 Document.session_id == sid, Document.storage_key.in_(attachment_keys)
                             ))
+                    if chat is not None:
+                        has_remaining_msg = (
+                            await session.scalar(select(Message.id).where(Message.session_id == sid).limit(1))
+                            is not None
+                        )
+                        has_remaining_doc = (
+                            await session.scalar(select(Document.id).where(Document.session_id == sid).limit(1))
+                            is not None
+                        )
+                        if not has_remaining_msg and not has_remaining_doc:
+                            await session.delete(chat)
                     await session.commit()
                     await delete_stored_attachments(attachment_keys)
         except Exception as e:
@@ -118,6 +138,8 @@ class ChatTurnPersistence:
         interrupted: bool = False,
         user_message_already_persisted: bool = False,
         stop_reason: Optional[str] = None,
+        reasoning: Optional[str] = None,
+        reasoning_duration_ms: Optional[int] = None,
     ) -> Optional[str]:
         if self.session_deleted():
             return None
@@ -204,6 +226,10 @@ class ChatTurnPersistence:
                         # "stopped" = the user pressed Stop; otherwise an error cut the reply short.
                         "stop_reason": stop_reason or ("error" if interrupted else None),
                     }
+                    if reasoning:
+                        model_meta_payload["reasoning"] = reasoning
+                        if reasoning_duration_ms is not None:
+                            model_meta_payload["reasoning_duration_ms"] = reasoning_duration_ms
                     if replacing_reply:
                         model_msg = await session.scalar(
                             select(Message)
@@ -276,19 +302,24 @@ class ChatTurnPersistence:
             else:
                 from app.db.mongo import append_guest_turn, append_guest_reply, replace_latest_guest_reply
                 model_turn_id = self.regenerate_message_id or str(uuid.uuid4())
+                guest_model_meta = {
+                    "tools": turn_executed_tools,
+                    "images": turn_images,
+                    "model": self.model_id,
+                    "usage": turn_usage,
+                    "interrupted": bool(interrupted),
+                    # "stopped" = the user pressed Stop; otherwise an error cut the reply short.
+                    "stop_reason": stop_reason or ("error" if interrupted else None),
+                }
+                if reasoning:
+                    guest_model_meta["reasoning"] = reasoning
+                    if reasoning_duration_ms is not None:
+                        guest_model_meta["reasoning_duration_ms"] = reasoning_duration_ms
                 model_turn = {
                     "id": model_turn_id,
                     "role": "model",
                     "content": final_text,
-                    "metadata": {
-                        "tools": turn_executed_tools,
-                        "images": turn_images,
-                        "model": self.model_id,
-                        "usage": turn_usage,
-                        "interrupted": bool(interrupted),
-                        # "stopped" = the user pressed Stop; otherwise an error cut the reply short.
-                        "stop_reason": stop_reason or ("error" if interrupted else None),
-                    },
+                    "metadata": guest_model_meta,
                     "created_at": datetime.now(timezone.utc).isoformat()
                 }
                 if replacing_reply:

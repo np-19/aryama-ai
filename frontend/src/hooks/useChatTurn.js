@@ -6,6 +6,8 @@ import { useLocation, useNavigate } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { useChatStore } from '../store/useChatStore';
+import { clearGuestSessionId, getGuestSessionId } from '../lib/api';
+import { QUICK_CHAT_PATH } from '../lib/constants';
 import { streamChatResponse } from '../lib/stream';
 import { normalizeTurnUsage } from '../lib/inspector';
 import { createId, normalizeHistory } from '../lib/messages';
@@ -104,6 +106,7 @@ export const useChatTurn = ({ sessionId, activeSpaceId, authenticated, history }
       const {
         truncateFromMessageId = null,
         skipSaveUserMessage = false,
+        isRetry = false,
         // The thread before an edit or regenerate, to go back to if no answer comes.
         earlier = null
       } = options;
@@ -119,8 +122,10 @@ export const useChatTurn = ({ sessionId, activeSpaceId, authenticated, history }
       const thinking = chatSettings.thinkingOverride ?? (authenticated ? null : chatSettings.thinkingMode);
       let effectiveModel = activeModel;
       let currentSessionId = sessionId;
+      const createdSession = !sessionId;
       let resolvedUserMsgId = userMsgId;
       let resolvedModelMsgId = null;
+      let generatedTitle = null;
       const targetSpaceId = activeSpaceId;
       let completed = false;
       let duration = null;
@@ -169,6 +174,7 @@ export const useChatTurn = ({ sessionId, activeSpaceId, authenticated, history }
           attachments: normalizedAttachments,
           truncateFromMessageId,
           skipSaveUserMessage,
+          isRetry,
           signal: controller.signal,
           onEvent: (event) => {
             if (!isActive()) return;
@@ -245,6 +251,7 @@ export const useChatTurn = ({ sessionId, activeSpaceId, authenticated, history }
               effectiveModel = event.model || effectiveModel;
               duration = event.duration_ms ?? null;
               if (event.message_id) resolvedModelMsgId = event.message_id;
+              if (event.title) generatedTitle = event.title;
               stopReason = event.stop_reason || null;
               if (event.usage) setCurrentUsage(event.usage);
             } else if (event.type === 'error') {
@@ -275,6 +282,8 @@ export const useChatTurn = ({ sessionId, activeSpaceId, authenticated, history }
               ...(replaced?.versions && { versions: replaced.versions }),
               role: 'model',
               content: snapshot.content,
+              reasoning: snapshot.reasoning || null,
+              reasoningDurationMs: snapshot.reasoningDurationMs ?? null,
               tools: snapshot.tools,
               images: snapshot.images,
               usage: normalizeTurnUsage({
@@ -302,11 +311,19 @@ export const useChatTurn = ({ sessionId, activeSpaceId, authenticated, history }
               userMsgId: resolvedUserMsgId,
               snapshot,
               truncateFromMessageId,
-              skipSaveUserMessage
+              skipSaveUserMessage,
+              title: generatedTitle
             });
 
             if (currentSessionId) {
               queryClient.invalidateQueries({ queryKey: ['session', currentSessionId] });
+              if (createdSession && !generatedTitle) {
+                const savedSessionId = currentSessionId;
+                window.setTimeout(() => {
+                  queryClient.invalidateQueries({ queryKey: ['session', savedSessionId] });
+                  queryClient.invalidateQueries({ queryKey: ['sessions'] });
+                }, 2500);
+              }
             }
             queryClient.invalidateQueries({ queryKey: ['usage'] });
           } else if (earlier && (!hasContent || (previousReply && !controller.signal.aborted))) {
@@ -333,6 +350,8 @@ export const useChatTurn = ({ sessionId, activeSpaceId, authenticated, history }
                 ...(previousReply?.versions && { versions: previousReply.versions }),
                 role: 'model',
                 content: snapshot?.content || '',
+                reasoning: snapshot?.reasoning || null,
+                reasoningDurationMs: snapshot?.reasoningDurationMs ?? null,
                 tools: snapshot?.tools || [],
                 images: snapshot?.images || [],
                 usage: null,
@@ -354,18 +373,38 @@ export const useChatTurn = ({ sessionId, activeSpaceId, authenticated, history }
             }
           } else if (controller.signal.aborted) {
             // Stopped before any text: undo the message and put it back in the
-            // composer. The backend deletes it too.
+            // composer. The backend deletes it (and the empty session if brand new).
             failedTurnRef.current = null;
             setMessages((previous) => previous.filter((m) => m.id !== resolvedUserMsgId));
             setPrompt(text);
+            if (createdSession && currentSessionId) {
+              useChatStore.getState().setActiveSessionId(null);
+              if (!authenticated && getGuestSessionId() === currentSessionId) {
+                clearGuestSessionId();
+              }
+              queryClient.removeQueries({ queryKey: ['session', currentSessionId] });
+              const returnPath = targetSpaceId ? `/s/${targetSpaceId}` : QUICK_CHAT_PATH;
+              acknowledgedPath.current = returnPath;
+              navigate(returnPath, { replace: true });
+            }
             toast.info('Stopped. Your message is back in the composer.');
-          } else if (!hasContent && !skipSaveUserMessage) {
-            // Failed before any reply: move the message out of the thread and back into
-            // the composer. The backend has dropped it too. Retry still resends it,
-            // attachments included.
+          } else if (!skipSaveUserMessage && (!completed || !hasContent)) {
+            // Failed before completing: move the message out of the thread and back into
+            // the composer. The backend has dropped it (and the empty session if brand new).
+            // Retry still resends it, attachments included.
             failedTurnRef.current = { text, attachments: normalizedAttachments };
             setMessages((previous) => previous.filter((m) => m.id !== resolvedUserMsgId));
             setPrompt(text);
+            if (createdSession && currentSessionId && !completed) {
+              useChatStore.getState().setActiveSessionId(null);
+              if (!authenticated && getGuestSessionId() === currentSessionId) {
+                clearGuestSessionId();
+              }
+              queryClient.removeQueries({ queryKey: ['session', currentSessionId] });
+              const returnPath = targetSpaceId ? `/s/${targetSpaceId}` : QUICK_CHAT_PATH;
+              acknowledgedPath.current = returnPath;
+              navigate(returnPath, { replace: true });
+            }
           } else {
             // If the answer never arrived, remember this exact turn so Retry
             // resends it instead of an older message.
@@ -426,6 +465,7 @@ export const useChatTurn = ({ sessionId, activeSpaceId, authenticated, history }
       // from it there too (a client-only id matches nothing and is ignored).
       const failedTurn = failedTurnRef.current;
       failedTurnRef.current = null;
+      let isRetry = false;
       if (failedTurn?.userMsgId) {
         const failedId = failedTurn.userMsgId;
         setMessages((previous) => {
@@ -433,6 +473,7 @@ export const useChatTurn = ({ sessionId, activeSpaceId, authenticated, history }
           return idx < 0 ? previous : previous.slice(0, idx);
         });
         truncateFromMessageId = truncateFromMessageId || failedId;
+        isRetry = true;
       }
 
       const normalizedAtts = Array.isArray(attachmentsOrFile)
@@ -467,7 +508,8 @@ export const useChatTurn = ({ sessionId, activeSpaceId, authenticated, history }
 
       const turnId = createId();
       void runTurn(text, attachmentsOrFile, turnId, userMsgId, {
-        truncateFromMessageId
+        truncateFromMessageId,
+        isRetry
       });
       return true;
     },

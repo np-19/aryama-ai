@@ -78,3 +78,22 @@ it('previews an embedded image by keyboard and preserves its separate linked des
   await user.keyboard('{Escape}');
   expect(thumbnail).toHaveFocus();
 });
+
+it('renders a collapsed saved thinking trace that expands on click', async () => {
+  const user = userEvent.setup();
+  render(<MessageItem message={{
+    id: 'reply',
+    role: 'model',
+    content: 'The answer is 42.',
+    reasoning: 'Checking factors of 42.',
+    reasoningDurationMs: 4200
+  }} />);
+
+  const toggle = screen.getByRole('button', { name: 'Thought for 4s' });
+  expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.queryByText('Checking factors of 42.')).not.toBeInTheDocument();
+
+  await user.click(toggle);
+  expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  expect(screen.getByText('Checking factors of 42.')).toBeInTheDocument();
+});

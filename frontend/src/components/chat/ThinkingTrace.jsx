@@ -3,15 +3,22 @@ import { ChevronDown } from 'lucide-react';
 import { PlainButton } from '../ui/ListRow';
 import { cn } from '../../lib/cn';
 
-const seconds = (from, to) => Math.max(1, Math.round((to - from) / 1000));
+const formatSeconds = (ms) => {
+  if (ms === null || ms === undefined || !Number.isFinite(Number(ms))) return '';
+  const secs = Math.max(1, Math.round(Number(ms) / 1000));
+  if (secs >= 60) {
+    return `${Math.floor(secs / 60)}m ${secs % 60}s`;
+  }
+  return `${secs}s`;
+};
 
-// What a reasoning model is thinking before it answers. Shown live while the reply
-// streams; the backend does not save it.
-export const ThinkingTrace = ({ text, startedAt, endedAt }) => {
+// What a reasoning model thought before answering. Shown live while streaming
+// and kept collapsed above the reply once saved.
+export const ThinkingTrace = ({ text, startedAt, endedAt, durationMs = null, isStreaming = false }) => {
   const [open, setOpen] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const bodyRef = useRef(null);
-  const thinking = !endedAt;
+  const thinking = Boolean(isStreaming && startedAt && !endedAt);
 
   useEffect(() => {
     if (!thinking) return undefined;
@@ -26,31 +33,41 @@ export const ThinkingTrace = ({ text, startedAt, endedAt }) => {
     }
   }, [open, thinking, text]);
 
-  if (!text || !startedAt) return null;
+  if (!text || !text.trim()) return null;
 
-  const elapsed = seconds(startedAt, endedAt || now);
+  const elapsedMs =
+    startedAt != null
+      ? Math.max(0, (endedAt || now) - startedAt)
+      : durationMs;
+  const elapsedLabel = formatSeconds(elapsedMs);
   const latest = text.trim().split('\n').filter(Boolean).pop() || '';
 
   return (
-    <div className="mb-3">
-      <div className="flex items-center gap-2 py-1 text-small text-muted">
-        <span
-          className={cn(
-            'size-1.5 shrink-0 rounded-full bg-accent',
-            thinking ? 'animate-pulse' : 'opacity-75'
-          )}
-          aria-hidden="true"
-        />
-        <span>{thinking ? `Thinking · ${elapsed}s` : `Thought for ${elapsed}s`}</span>
+    <div data-testid="thinking-trace" className="mb-3">
+      <div className="flex items-center">
         <PlainButton
           aria-expanded={open}
           onClick={() => setOpen((value) => !value)}
-          className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-caption font-medium text-muted transition-colors hover:bg-hover hover:text-ink"
+          className="inline-flex min-w-0 items-center gap-2 rounded-md py-1 pr-2 text-left text-small text-muted transition-colors hover:text-ink"
         >
-          <span>{open ? 'Hide' : 'Show'}</span>
+          <span
+            className={cn(
+              'size-1.5 shrink-0 rounded-full',
+              thinking ? 'animate-pulse bg-accent' : 'bg-line-strong'
+            )}
+            aria-hidden="true"
+          />
+          <span className="font-medium">
+            {thinking ? 'Thinking' : elapsedLabel ? `Thought for ${elapsedLabel}` : 'Thought'}
+          </span>
+          {thinking && elapsedLabel && (
+            <span className="font-mono text-caption tabular-nums text-faint">
+              {elapsedLabel}
+            </span>
+          )}
           <ChevronDown
             aria-hidden="true"
-            className={cn('size-3.5 transition-transform', open && 'rotate-180')}
+            className={cn('size-3.5 shrink-0 text-faint transition-transform duration-150', open && 'rotate-180')}
           />
         </PlainButton>
       </div>

@@ -6,7 +6,7 @@ import { useUIStore } from '../../store/useUIStore';
 import { MessageItem } from './MessageItem';
 import { StepsBlock } from './StepsBlock';
 import { SourcesButton } from './SourcesButton';
-import { collectSources, stepDetail, stepsTitle } from '../../lib/toolBlocks';
+import { collectSources, stepDetail, stepsDuration, stepsTitle } from '../../lib/toolBlocks';
 import { REAL_WEB_RUN } from './__fixtures__/toolRun';
 
 // Tools as the frontend sees them after a history reload.
@@ -30,12 +30,14 @@ describe('toolBlocks helpers', () => {
     expect(stepDetail({ name: 'unknown', args: {} })).toBe('');
   });
 
-  it('sums durations in the title', () => {
+  it('describes the tool summary and sums durations', () => {
     const steps = realTools();
     const total = REAL_WEB_RUN.reduce((s, t) => s + t.duration_ms, 0);
-    expect(stepsTitle(steps, false)).toBe(`5 steps · ${(total / 1000).toFixed(1)} s`);
-    expect(stepsTitle(steps.slice(0, 1), false)).toMatch(/^1 step · /);
-    expect(stepsTitle(steps, true)).toBe('working…');
+    expect(stepsTitle(steps, false)).toBe('Used 5 tools');
+    expect(stepsDuration(steps)).toBe(`${(total / 1000).toFixed(1)}s`);
+    expect(stepsTitle(steps.slice(0, 1), false)).toBe('Searched the web');
+    expect(stepsTitle(steps, true)).toBe('Working…');
+    expect(stepsTitle([{ name: 'fetch_web_page', status: 'running' }], true)).toBe('Reading web page…');
   });
 
   it('collects unique pages, read pages first', () => {
@@ -82,33 +84,33 @@ describe('StepsBlock', () => {
     const user = userEvent.setup();
     const { container } = render(<StepsBlock tools={[clock, ...realTools()]} />);
     const sec = container.querySelector('section[data-kind="steps"]');
-    expect(sec.textContent).toMatch(/5 steps · \d+\.\d s/);
+    expect(sec.textContent).toMatch(/Used 5 tools\d+\.\ds/);
 
     const list = screen.getByTestId('steps-list');
     expect(list.querySelectorAll('li')).toHaveLength(5); // clock hidden
     expect(list.dataset.fold).toBe('hidden');
     expect(list.textContent).not.toContain('Clock');
     expect(list.textContent).toContain('Web search');
-    expect(list.textContent).toContain('7.2 s');
+    expect(list.textContent).toContain('7.2s');
 
     const toggle = within(screen.getByTestId('steps-toggle')).getByRole('button');
-    expect(toggle).toHaveTextContent('Steps');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
     await user.click(toggle);
     expect(list.dataset.fold).toBeUndefined();
-    expect(toggle).toHaveTextContent('Hide');
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
   });
 
-  it('is open, says working…, and can be toggled while a tool runs', async () => {
+  it('is open, shows running action, and can be toggled while a tool runs', async () => {
     const user = userEvent.setup();
     const tools = realTools().slice(0, 2);
     tools.push({ id: 'r', name: 'fetch_web_page', args: { url: 'https://a.dev/p' }, status: 'running', result: null });
     const { container, rerender } = render(<StepsBlock tools={tools} isStreaming />);
-    expect(container.textContent).toContain('working…');
+    expect(container.textContent).toContain('Reading web page…');
     expect(screen.getByTestId('steps-list').dataset.fold).toBeUndefined();
     const toggle = within(screen.getByTestId('steps-toggle')).getByRole('button');
-    expect(toggle).toHaveTextContent('Hide');
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
     expect(screen.queryByTestId('steps-status')).toBeNull(); // no "streaming" label
-    expect(container.querySelector('[data-status="running"]')).toHaveTextContent('▣');
+    expect(container.querySelector('[data-status="running"]')).toBeTruthy();
 
     await user.click(toggle);
     expect(screen.getByTestId('steps-list').dataset.fold).toBe('hidden');
@@ -142,8 +144,8 @@ describe('StepsBlock', () => {
 
   it('shows only the steps toggle', () => {
     render(<StepsBlock tools={realTools()} />);
-    expect(screen.getByRole('button', { name: 'Steps' })).toBeInTheDocument();
-    for (const name of ['Source', 'Copy', 'Expand']) {
+    expect(within(screen.getByTestId('steps-toggle')).getByRole('button')).toBeInTheDocument();
+    for (const name of ['Source', 'Copy', 'Expand', 'Hide']) {
       expect(screen.queryByRole('button', { name })).toBeNull();
     }
   });
@@ -229,7 +231,7 @@ describe('compaction step', () => {
     expect(screen.getByText('summarizing 42 older messages')).toBeInTheDocument();
 
     rerender(<StepsBlock tools={[step('completed')]} isStreaming />);
-    expect(screen.getByText('Compacted conversation')).toBeInTheDocument();
+    expect(within(screen.getByTestId('steps-list')).getByText('Compacted conversation')).toBeInTheDocument();
     expect(screen.getByText('42 older messages summarized')).toBeInTheDocument();
   });
 });

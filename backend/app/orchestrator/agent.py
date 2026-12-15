@@ -427,7 +427,8 @@ class AgentOrchestrator:
         own handler only covers the loop itself.
         """
         self._live = {"text": [], "tools": [], "images": [], "mem_ctx": {}, "usage": dict,
-                      "img_atts": [], "saved": False}
+                      "img_atts": [], "saved": False, "reasoning": [],
+                      "reasoning_started": None, "reasoning_ended": None}
         try:
             async for event in self._run_turn(
                 user_prompt,
@@ -452,6 +453,21 @@ class AgentOrchestrator:
                                             image_attachment_metas, image_attachment_meta)
             raise
 
+    def _extract_reasoning(self) -> tuple[Optional[str], Optional[int]]:
+        """Return (capped_reasoning_text, duration_ms) for the current turn, or (None, None)."""
+        live = self._live
+        raw = "".join(live.get("reasoning") or []).strip()
+        if not raw:
+            return None, None
+        max_chars = 32_000
+        if len(raw) > max_chars:
+            raw = raw[: max_chars - 1].rstrip() + "…"
+        started = live.get("reasoning_started")
+        if started is None:
+            return raw, None
+        ended = live.get("reasoning_ended") or time.perf_counter()
+        return raw, max(0, round((ended - started) * 1000))
+
     async def _handle_stop(self, user_prompt, undo_on_stop, user_message_already_persisted,
                            image_attachment_metas, image_attachment_meta) -> None:
         if self._session_deleted():
@@ -461,6 +477,7 @@ class AgentOrchestrator:
         if partial_text.strip() or not undo_on_stop:
             # Some text arrived (or this re-ran an existing message, which must not be
             # deleted): keep it as a stopped reply, possibly empty.
+            reasoning_text, reasoning_ms = self._extract_reasoning()
             await self.turn_persistence.save_reply(
                 final_text=partial_text,
                 user_prompt=user_prompt,
@@ -474,6 +491,8 @@ class AgentOrchestrator:
                 interrupted=True,
                 stop_reason="stopped",
                 user_message_already_persisted=user_message_already_persisted,
+                reasoning=reasoning_text,
+                reasoning_duration_ms=reasoning_ms,
             )
         else:
             # Nothing answered yet: undo the message (the app puts it back in the composer).
@@ -517,7 +536,8 @@ class AgentOrchestrator:
         turn_images = []
         # What run_stream needs if the user presses Stop mid-turn.
         self._live = {"text": [], "tools": turn_executed_tools, "images": turn_images,
-                      "mem_ctx": {}, "usage": dict, "img_atts": [], "saved": False}
+                      "mem_ctx": {}, "usage": dict, "img_atts": [], "saved": False,
+                      "reasoning": [], "reasoning_started": None, "reasoning_ended": None}
         turn_input_tokens = 0
         turn_output_tokens = 0
         turn_cached_tokens = 0
@@ -805,6 +825,7 @@ class AgentOrchestrator:
         async def finish_reply(stop_reason: Optional[str] = None) -> str:
             text = "".join(full_text)
             usage = _build_turn_usage()
+            reasoning_text, reasoning_ms = self._extract_reasoning()
             message_id = await self.turn_persistence.save_reply(
                 final_text=text,
                 user_prompt=user_prompt,
@@ -818,6 +839,8 @@ class AgentOrchestrator:
                 interrupted=bool(stop_reason),
                 stop_reason=stop_reason,
                 user_message_already_persisted=user_message_already_persisted,
+                reasoning=reasoning_text,
+                reasoning_duration_ms=reasoning_ms,
             )
             self._live["saved"] = True
             done = {"type": "done", "duration_ms": round((time.perf_counter() - start_time) * 1000, 1),
@@ -937,6 +960,8 @@ class AgentOrchestrator:
                 async for chunk in llm_stream:
                     if chunk.type == LLMChunkType.TOKEN and chunk.text:
                         text_accumulator.append(chunk.text)
+                        if self._live.get("reasoning_started") is not None and self._live.get("reasoning_ended") is None:
+                            self._live["reasoning_ended"] = time.perf_counter()
                         full_text.append(chunk.text)
                         observed_output_chars += len(chunk.text)
                         yield f"data: {json.dumps({'type': 'token', 'text': chunk.text})}\n\n"
@@ -947,9 +972,15 @@ class AgentOrchestrator:
                             if loop_cut is not None:
                                 break
                     elif chunk.type == LLMChunkType.REASONING and chunk.text:
+                        if self._live.get("reasoning_started") is None:
+                            self._live["reasoning_started"] = time.perf_counter()
+                        self._live["reasoning_ended"] = None
+                        self._live["reasoning"].append(chunk.text)
                         observed_output_chars += len(chunk.text)
                         yield f"data: {json.dumps({'type': 'reasoning', 'text': chunk.text})}\n\n"
                     elif chunk.type == LLMChunkType.TOOL_CALL and chunk.tool_call:
+                        if self._live.get("reasoning_started") is not None and self._live.get("reasoning_ended") is None:
+                            self._live["reasoning_ended"] = time.perf_counter()
                         call = chunk.tool_call
                         function_calls.append({
                             "id": call.get("id") or str(uuid.uuid4()),
@@ -1025,31 +1056,11 @@ class AgentOrchestrator:
 
                 if stream_failed:
                     await llm_stream.aclose()
-                    nothing_answered = not (
-                        "".join(full_text).strip() or turn_executed_tools or turn_images
-                    )
-                    if not turn_persisted and nothing_answered and undo_on_stop:
-                        # Failed before any reply: undo the message, as Stop does. The app
-                        # moves it back into the composer.
-                        if user_message_already_persisted:
+                    if not turn_persisted:
+                        # Incomplete/failed turns are never saved to the DB; discard the
+                        # prompt (and the empty session row if it was the first turn).
+                        if undo_on_stop and user_message_already_persisted:
                             await self.turn_persistence.discard_unanswered_prompt()
-                        turn_persisted = self._live["saved"] = True
-                    elif not turn_persisted:
-                        partial_text = "".join(full_text)
-                        turn_usage = _build_turn_usage()
-                        await self.turn_persistence.save_reply(
-                            final_text=partial_text,
-                            user_prompt=user_prompt,
-                            turn_executed_tools=turn_executed_tools,
-                            turn_images=turn_images,
-                            turn_usage=turn_usage,
-                            mem_ctx=mem_ctx,
-                            image_attachment_metas=image_attachment_metas,
-                            image_attachment_meta=image_attachment_meta,
-                            current_img_atts=current_img_atts,
-                            interrupted=True,
-                            user_message_already_persisted=user_message_already_persisted,
-                        )
                         turn_persisted = self._live["saved"] = True
                     break
 

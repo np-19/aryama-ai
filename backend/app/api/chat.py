@@ -19,6 +19,11 @@ from app.db.chat_history import session_scope, visible_chat_session
 from app.db.models import Session as DbSession, Message, User, SessionSummary, EpisodeSummary, Space, Document, UserPreference
 from app.services.document_ingest import ingest_scoped_document
 from app.services.chat_turns import save_account_prompt
+from app.services.session_titles import (
+    fallback_session_title,
+    generate_and_save_session_title,
+    track_background_title_task,
+)
 from app.services.user_preferences import write_preferences
 from app.providers.models import normalize_thinking
 from app.services.attachment_storage import (
@@ -598,14 +603,18 @@ async def get_session_history(
     db: AsyncSession = Depends(get_db)
 ):
     if current_user:
-        stmt = select(DbSession).where((DbSession.id == session_id) & (DbSession.user_id == current_user.id))
+        stmt = select(DbSession).where(
+            (DbSession.id == session_id) & visible_chat_session(current_user.id)
+        )
         res = await db.execute(stmt)
         session = res.scalar_one_or_none()
         if not session:
             # Check if this is an unowned guest session and auto-claim it for current_user
             claimed_id = await claim_guest_session(session_id, current_user.id, db)
             if claimed_id:
-                stmt = select(DbSession).where((DbSession.id == claimed_id) & (DbSession.user_id == current_user.id))
+                stmt = select(DbSession).where(
+                    (DbSession.id == claimed_id) & visible_chat_session(current_user.id)
+                )
                 res = await db.execute(stmt)
                 session = res.scalar_one_or_none()
 
@@ -635,6 +644,8 @@ async def get_session_history(
                 for m in msgs
                 if m.get("role") in ["user", "model", "assistant"]
             ]
+            if not valid_messages:
+                raise HTTPException(status_code=404, detail="Session not found")
 
             return {
                 "session": {
@@ -938,6 +949,7 @@ async def chat_stream(
     timezone: Optional[str] = Form(None),
     truncate_from_message_id: Optional[str] = Form(None),
     skip_save_user_message: Optional[bool] = Form(False),
+    is_retry: Optional[bool] = Form(False),
     current_user: Optional[User] = Depends(get_current_user_optional),
     db: AsyncSession = Depends(get_db),
     response: Response = None
@@ -1066,6 +1078,8 @@ async def chat_stream(
 
     # 3. Resolve or create session
     resolved_session_id = session_id
+    is_new_session = False
+    initial_title: Optional[str] = None
     regenerate_message_id = None
     restore_prompt_id = None
     resolved_space_id = None
@@ -1095,7 +1109,8 @@ async def chat_stream(
                 if not sp_res.scalar_one_or_none():
                     raise HTTPException(status_code=404, detail="Space not found")
 
-            initial_title = " ".join(raw_display_prompt.split()[:6]) or "New Chat"
+            initial_title = fallback_session_title(raw_display_prompt)
+            is_new_session = True
             session = DbSession(
                 user_id=current_user.id,
                 space_id=space_uuid,
@@ -1195,7 +1210,9 @@ async def chat_stream(
                     if model_spec.supports_thinking and thinking is not None:
                         remembered_preferences["thinking_mode"] = normalize_thinking(thinking)
                     await write_preferences(db, current_user.id, **remembered_preferences)
-                restore_prompt_id = await save_account_prompt(db, session, new_user_msg, edited_msg)
+                restore_prompt_id = await save_account_prompt(
+                    db, session, new_user_msg, edited_msg, preserve_branch=not is_retry
+                )
             except Exception:
                 if not reused_attachments:
                     await delete_stored_attachments(item.get("storage_key") for item in all_user_att_metas)
@@ -1235,12 +1252,14 @@ async def chat_stream(
                 if skip_save_user_message and truncate_from_message_id:
                     raise HTTPException(status_code=404, detail="Session not found")
                 # Initialize document if not yet saved
-                initial_title = " ".join(raw_display_prompt.split()[:6]) or "New Chat"
+                initial_title = fallback_session_title(raw_display_prompt)
+                is_new_session = True
                 guest_doc = await create_or_update_guest_session(session_id=session_id, title=initial_title, model=model)
             resolved_session_id = str(guest_doc["_id"])
         else:
             resolved_session_id = str(uuid.uuid4())
-            initial_title = " ".join(raw_display_prompt.split()[:6]) or "New Chat"
+            initial_title = fallback_session_title(raw_display_prompt)
+            is_new_session = True
             await create_or_update_guest_session(session_id=resolved_session_id, title=initial_title, model=model)
 
         existing_guest_user = None
@@ -1339,6 +1358,25 @@ async def chat_stream(
         # Deleting this chat cancels the reply (see delete_session).
         stream = active_streams.register(resolved_session_id)
         orchestrator.active_stream = stream
+        title_task: Optional[asyncio.Task] = None
+        reply_chunks: List[str] = []
+        reply_chars = 0
+        turn_completed = False
+        user_id_str = str(current_user.id) if current_user else None
+
+        def _start_title_task(reply_preview: str) -> asyncio.Task:
+            task = asyncio.create_task(
+                generate_and_save_session_title(
+                    session_id=resolved_session_id,
+                    user_id=user_id_str,
+                    user_prompt=raw_display_prompt,
+                    assistant_reply=reply_preview,
+                    expected_title=initial_title,
+                )
+            )
+            track_background_title_task(task)
+            return task
+
         try:
             yield f"data: {_json.dumps({'type': 'session_init', 'session_id': resolved_session_id, 'user_message_id': saved_user_msg_id, 'attachments': visible_attachments, 'preferences': remembered_preferences})}\n\n"
             async for chunk in orchestrator.run_stream(
@@ -1353,8 +1391,37 @@ async def chat_stream(
                 # Stop before any text undoes a new message, never one being regenerated.
                 undo_on_stop=not skip_save_user_message,
             ):
+                if is_new_session and chunk.startswith("data: "):
+                    try:
+                        payload = _json.loads(chunk[6:])
+                    except Exception:
+                        payload = None
+                    if isinstance(payload, dict):
+                        ev_type = payload.get("type")
+                        if ev_type == "token" and title_task is None:
+                            token_text = payload.get("text") or ""
+                            if token_text:
+                                reply_chunks.append(token_text)
+                                reply_chars += len(token_text)
+                                if reply_chars >= 160:
+                                    title_task = _start_title_task("".join(reply_chunks))
+                        elif ev_type == "done":
+                            turn_completed = True
+                            if payload.get("message_id") and not payload.get("stop_reason"):
+                                if title_task is None and reply_chunks:
+                                    title_task = _start_title_task("".join(reply_chunks))
+                                if title_task is not None and title_task.done() and not title_task.cancelled():
+                                    try:
+                                        generated_title = title_task.result()
+                                    except Exception:
+                                        generated_title = None
+                                    if generated_title:
+                                        payload["title"] = generated_title
+                                        chunk = f"data: {_json.dumps(payload)}\n\n"
                 yield chunk
         finally:
+            if title_task is not None and not title_task.done() and not turn_completed:
+                title_task.cancel()
             active_streams.unregister(stream)
 
     return StreamingResponse(

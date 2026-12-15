@@ -11,13 +11,14 @@ export const writeTurnToCache = ({
   userMsgId,
   snapshot = {},
   truncateFromMessageId = null,
-  skipSaveUserMessage = false
+  skipSaveUserMessage = false,
+  title: generatedTitle = null
 }) => {
   if (!queryClient || !sessionId) return;
 
   queryClient.setQueryData(['session', sessionId], (old) => {
     const prev = old?.messages || [];
-    const title = old?.session?.title || text.slice(0, 30) || 'Chat';
+    const title = generatedTitle || old?.session?.title || text.slice(0, 30) || 'Chat';
     const baseMsgs = truncateFromMessageId
       ? (() => {
           const cut = prev.findIndex((m) => m.id === truncateFromMessageId);
@@ -37,7 +38,15 @@ export const writeTurnToCache = ({
         usage: snapshot.usage || null,
         memories_used: snapshot.memoriesUsed || [],
         interrupted: Boolean(newMsg.interrupted),
-        stop_reason: newMsg.stopReason || null
+        stop_reason: newMsg.stopReason || null,
+        ...(newMsg.reasoning
+          ? {
+              reasoning: newMsg.reasoning,
+              ...(newMsg.reasoningDurationMs != null
+                ? { reasoning_duration_ms: newMsg.reasoningDurationMs }
+                : {})
+            }
+          : {})
       },
       created_at: newMsg.createdAt
     };
@@ -61,7 +70,9 @@ export const writeTurnToCache = ({
         ];
 
     return {
-      session: old?.session || { id: sessionId, title },
+      session: old?.session
+        ? { ...old.session, ...(generatedTitle ? { title: generatedTitle } : {}) }
+        : { id: sessionId, title },
       messages: appendedMsgs
     };
   });

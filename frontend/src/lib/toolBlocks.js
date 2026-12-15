@@ -2,7 +2,7 @@
 // message's tool events (`message.tools`, see lib/messages.js normalizeTool and
 // store addToolEnd); the model never writes these blocks.
 
-import { isUtilityTool } from './constants';
+import { isUtilityTool, toolLabel } from './constants';
 
 const firstLine = (text) =>
   String(text || '')
@@ -40,16 +40,55 @@ export const stepDetail = (tool) => {
 /** Tools shown in the steps block (utility tools stay hidden, as before). */
 export const visibleSteps = (tools = []) => tools.filter((tool) => !isUtilityTool(tool?.name));
 
-export const stepsTitle = (steps, working) => {
-  if (working) return 'working…';
-  const total = steps.reduce((sum, tool) => sum + (Number(tool.duration_ms) || 0), 0);
-  return `${steps.length} ${steps.length === 1 ? 'step' : 'steps'} · ${(total / 1000).toFixed(1)} s`;
+const SINGLE_STEP_DONE = {
+  search_web: 'Searched the web',
+  fetch_web_page: 'Read web page',
+  execute_python_code: 'Ran Python',
+  search_knowledge_base: 'Searched files',
+  remember_fact: 'Saved to memory',
+  forget_fact: 'Updated memory',
+  search_past_conversations: 'Searched past chats',
+  compact_context: 'Compacted conversation'
 };
 
-export const formatStepDuration = (ms) =>
-  ms === null || ms === undefined || !Number.isFinite(Number(ms))
-    ? ''
-    : `${(Number(ms) / 1000).toFixed(1)} s`;
+const SINGLE_STEP_RUNNING = {
+  search_web: 'Searching the web…',
+  fetch_web_page: 'Reading web page…',
+  execute_python_code: 'Running Python…',
+  search_knowledge_base: 'Searching files…',
+  remember_fact: 'Saving to memory…',
+  forget_fact: 'Updating memory…',
+  search_past_conversations: 'Searching past chats…',
+  compact_context: 'Compacting conversation…'
+};
+
+export const formatStepDuration = (ms) => {
+  if (ms === null || ms === undefined || !Number.isFinite(Number(ms))) return '';
+  const totalSeconds = Number(ms) / 1000;
+  if (totalSeconds >= 60) {
+    const mins = Math.floor(totalSeconds / 60);
+    const secs = Math.round(totalSeconds % 60);
+    return `${mins}m ${secs}s`;
+  }
+  return `${totalSeconds.toFixed(1)}s`;
+};
+
+export const stepsDuration = (steps = []) => {
+  const total = steps.reduce((sum, tool) => sum + (Number(tool.duration_ms) || 0), 0);
+  return total > 0 ? formatStepDuration(total) : '';
+};
+
+export const stepsTitle = (steps, working) => {
+  if (working) {
+    const active = steps.find((tool) => tool?.status === 'running');
+    return (active && SINGLE_STEP_RUNNING[active.name]) || 'Working…';
+  }
+  if (steps.length === 1) {
+    const only = steps[0];
+    return SINGLE_STEP_DONE[only?.name] || toolLabel(only?.name);
+  }
+  return `Used ${steps.length} tools`;
+};
 
 export const domainOf = (url) => {
   try {
