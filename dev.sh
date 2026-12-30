@@ -24,8 +24,34 @@ fi
 
 pids=()
 cleanup() {
+  trap - EXIT
   if (( ${#pids[@]} )); then
-    kill "${pids[@]}" 2>/dev/null || true
+    trap 'kill -KILL "${pids[@]}" 2>/dev/null || true; exit 130' INT TERM
+    kill -TERM "${pids[@]}" 2>/dev/null || true
+    local deadline=$((SECONDS + 5))
+    while (( SECONDS < deadline )); do
+      local alive=()
+      local pid
+      for pid in "${pids[@]}"; do
+        if kill -0 "$pid" 2>/dev/null; then
+          alive+=("$pid")
+        fi
+      done
+      if (( ${#alive[@]} == 0 )); then
+        break
+      fi
+      sleep 0.2
+    done
+    local remaining=()
+    local pid
+    for pid in "${pids[@]}"; do
+      if kill -0 "$pid" 2>/dev/null; then
+        remaining+=("$pid")
+      fi
+    done
+    if (( ${#remaining[@]} )); then
+      kill -KILL "${remaining[@]}" 2>/dev/null || true
+    fi
     wait "${pids[@]}" 2>/dev/null || true
   fi
 }

@@ -193,6 +193,7 @@ class GetToolResultInput(BaseModel):
 
 @tool_registry.register(
     name="get_tool_result",
+    scope="results",
     description="Full saved output of a tool you ran earlier in this chat, by its <tool_history> id.",
     parameters_model=GetToolResultInput,
     is_safe=True,

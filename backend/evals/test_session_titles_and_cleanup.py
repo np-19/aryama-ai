@@ -258,8 +258,8 @@ async def test_mid_response_error_discards_turn_instead_of_saving():
         )
         events = [chunk async for chunk in orch.run_stream("hi", chat_history=[], user_message_already_persisted=True)]
 
-    assert any('"type": "error"' in e for e in events)
-    assert not any('"type": "done"' in e for e in events)
+    assert any(e["type"] == "error" for e in events)
+    assert not any(e["type"] == "done" for e in events)
     persist.assert_not_awaited()
     discard.assert_awaited_once()
 
@@ -300,7 +300,7 @@ async def test_reasoning_trace_is_persisted_in_reply_metadata():
         )
         events = [chunk async for chunk in orch.run_stream("what is 6*7", chat_history=[], user_message_already_persisted=True)]
 
-    assert any('"type": "done"' in e for e in events)
+    assert any(e["type"] == "done" for e in events)
     persist.assert_awaited_once()
     kwargs = persist.await_args.kwargs
     assert kwargs["reasoning"] == "Step 1: check inputs.\nStep 2: compute result."

@@ -255,10 +255,10 @@ class GitHubClient:
             f"/repos/{quote(owner, safe='')}/{quote(repo, safe='')}/git/trees/{quote(sha, safe='')}?recursive=1",
             token=token,
         )
-        return {
-            "truncated": bool(data.get("truncated")),
-            "tree": data.get("tree") if isinstance(data.get("tree"), list) else [],
-        }
+        tree = data.get("tree")
+        if not isinstance(tree, list) or not isinstance(data.get("truncated"), bool):
+            raise GitHubApiError(502, "GitHub returned an incomplete tree response.")
+        return {"truncated": data["truncated"], "tree": tree}
 
     async def download_tarball(self, owner: str, repo: str, ref: str, token: Optional[str] = None) -> bytes:
         headers: Dict[str, str] = {

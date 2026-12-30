@@ -195,8 +195,7 @@ async def test_agent_usage_aggregation_and_context_tracking(first_estimated, las
         orch = AgentOrchestrator(db=None, session_id="guest-usage-test", user_id=None, model_id="gemini-3.5-flash-lite")
         events = []
         async for raw in orch.run_stream("What is 2+2?"):
-            if raw.startswith("data: "):
-                events.append(json.loads(raw[6:]))
+            events.append(raw)
 
     done_events = [e for e in events if e.get("type") == "done"]
     assert len(done_events) == 1
@@ -390,7 +389,7 @@ async def test_chat_stream_accepts_timezone_form_field():
 
     async def fake_run_stream(self, **kwargs):
         assert self.client_timezone == "Asia/Kolkata"
-        yield f"data: {json.dumps({'type': 'done', 'usage': {}})}\n\n"
+        yield {'type': 'done', 'usage': {}}
 
     transport = ASGITransport(app=app)
     created_user_id = None
@@ -457,7 +456,7 @@ async def test_chat_stream_empty_prompt_validation():
 
     async def fake_run_stream(self, user_prompt, **kwargs):
         assert user_prompt == "Describe this image."
-        yield f"data: {json.dumps({'type': 'done', 'usage': {}})}\n\n"
+        yield {'type': 'done', 'usage': {}}
 
     transport = ASGITransport(app=app)
     guest_sid = None

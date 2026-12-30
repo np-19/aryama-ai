@@ -7,9 +7,11 @@ summary is reused until the next compaction.
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, patch
 
+import json
 import pytest
 
-from app.orchestrator.agent import AgentOrchestrator, build_system_instruction
+from app.orchestrator.agent import AgentOrchestrator
+from app.orchestrator.prompts import build_system_instruction
 from app.orchestrator.context_compactor import (
     SUMMARY_SYSTEM,
     render_transcript,
@@ -93,10 +95,10 @@ async def run(history, *, summary=("", None), window_share=None):
         patch("app.orchestrator.agent.LLMProviderRegistry.get_provider", return_value=provider),
         patch(f"{AGENT}._build_memory_context", AsyncMock(side_effect=lambda: dict(EMPTY_MEMORY, references=[]))),
         patch(f"{AGENT}._fetch_space_and_session_context", AsyncMock(side_effect=lambda: dict(EMPTY_SCOPE))),
-        patch(f"{TURN}.save_reply", AsyncMock(return_value=None)),
+        patch(f"{TURN}.save_reply", AsyncMock(return_value="saved-id")),
         patch(f"{AGENT}._load_context_summary", AsyncMock(return_value=summary)),
         patch(f"{AGENT}._save_context_summary", save),
-        patch("app.orchestrator.agent.AuditLogger.log_call", AsyncMock(return_value=None)),
+        patch("app.orchestrator.tool_executor.AuditLogger.log_call", AsyncMock(return_value=None)),
     ]
     if window_share is not None:
         patches.append(patch("app.orchestrator.agent.HISTORY_SHARE", window_share))
@@ -109,7 +111,7 @@ async def run(history, *, summary=("", None), window_share=None):
     finally:
         for p in reversed(patches):
             p.stop()
-    return provider, saved, "".join(events)
+    return provider, saved, json.dumps(events)
 
 
 @pytest.mark.asyncio

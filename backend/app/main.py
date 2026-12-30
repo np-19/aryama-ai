@@ -37,6 +37,9 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
+        from app.services.source_sync import source_sync_scheduler
+
+        await source_sync_scheduler.close()
         await close_embeddings_client()
         await close_job_queues()
         await close_redis()

@@ -1,0 +1,220 @@
+"""Regression tests for overlapping syncs and failed writes."""
+import asyncio
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+
+from app.services import source_sync as sync
+from evals.test_agent_loop import AgentOrchestrator, ToolThenAnswer
+
+
+async def test_edit_during_inline_sync_gets_another_pass(monkeypatch):
+    started, finish = asyncio.Event(), asyncio.Event()
+    calls = []
+
+    async def work(db, *, source_id, user_id):
+        calls.append(source_id)
+        started.set()
+        await finish.wait()
+
+    monkeypatch.setattr(sync, "AsyncSessionLocal", MagicMock())
+    monkeypatch.setattr(sync, "sync_space_source", work)
+    queue = sync.SourceSyncScheduler(prefer_inline=True)
+    await queue.schedule("source", "user")
+    await asyncio.wait_for(started.wait(), 2)
+    await queue.schedule("source", "user")
+    await asyncio.sleep(0)
+    finish.set()
+    await asyncio.gather(*queue._tasks)
+    assert calls == ["source", "source"]
+
+
+async def test_failed_guest_write_never_reports_done():
+    agent = AgentOrchestrator(db=None, session_id="guest", user_id=None, provider=ToolThenAnswer())
+    with patch("app.db.mongo.append_guest_turn", AsyncMock(side_effect=RuntimeError("write failed"))):
+        events = [event async for event in agent.run_stream("6 times 7")]
+    assert events[-1]["type"] == "error"
+    assert events[-1]["code"] == "persistence_failed"
+    assert not any(event["type"] == "done" for event in events)
+
+
+@pytest.mark.parametrize("truncated,limit", [(True, 1024), (False, 1)])
+async def test_incomplete_repository_snapshot_never_removes_documents(monkeypatch, truncated, limit):
+    source = SimpleNamespace(config={"owner": "x", "repo": "y"}, connection_id=None, user_id="u", id="s")
+    client = AsyncMock()
+    client.get_repo.return_value = {"default_branch": "main", "html_url": "repo"}
+    client.get_recursive_tree.return_value = {
+        "tree": [{"type": "blob", "path": "main.py", "sha": "abc", "size": 4}],
+        "truncated": truncated,
+    }
+    db = AsyncMock()
+    db.execute.return_value = MagicMock()
+    monkeypatch.setattr(sync, "MAX_REPO_TOTAL_BYTES", limit)
+    monkeypatch.setattr(sync, "resolve_github_access_token", AsyncMock(return_value=None))
+    with pytest.raises(ValueError, match="incomplete"):
+        await sync._sync_github_repo_source(db, source, github_config=object(), github_client=client)
+    db.execute.assert_not_awaited()
+
+
+@pytest.mark.parametrize("fail_old_sync", [False, True])
+async def test_stale_note_job_cannot_publish_or_fail_a_new_revision(monkeypatch, fail_old_sync):
+    """Exercise real transaction boundaries with independent worker and editor sessions."""
+    from uuid import uuid4
+
+    from sqlalchemy import delete, select
+    from app.db.database import AsyncSessionLocal
+    from app.db.models import Document, Space, SpaceSource, User
+    from app.services import document_ingest
+
+    uid, space_id, sid = uuid4(), uuid4(), uuid4()
+    monkeypatch.setattr(document_ingest, "_embed_chunks_concurrently", AsyncMock())
+    async with AsyncSessionLocal.begin() as db:
+        db.add(User(id=uid, email=f"{uid}@example.com", password_hash="test"))
+        await db.flush()
+        db.add(Space(id=space_id, user_id=uid, name="Sync test"))
+        await db.flush()
+        db.add(SpaceSource(id=sid, user_id=uid, space_id=space_id, title="Note", kind="note",
+                           config={"content": "old"}, status="queued"))
+
+    original = sync._sync_note_source
+
+    async def edit_during_ingest(db, snapshot):
+        await original(db, snapshot)
+        async with AsyncSessionLocal.begin() as editor:
+            note = await editor.get(SpaceSource, sid)
+            note.config = {"content": "new"}
+            note.status = "queued"
+        if fail_old_sync:
+            raise ValueError("stale job failed")
+
+    try:
+        monkeypatch.setattr(sync, "_sync_note_source", edit_during_ingest)
+        async with AsyncSessionLocal() as worker:
+            await sync.sync_space_source(worker, source_id=str(sid), user_id=str(uid))
+        async with AsyncSessionLocal() as db:
+            note = await db.get(SpaceSource, sid)
+            assert note.status == "queued"
+            assert note.config["content"] == "new"
+            assert await db.scalar(select(Document).where(Document.source_id == sid)) is None
+        monkeypatch.setattr(sync, "_sync_note_source", original)
+        async with AsyncSessionLocal() as worker:
+            await sync.sync_space_source(worker, source_id=str(sid), user_id=str(uid))
+        async with AsyncSessionLocal() as db:
+            note = await db.get(SpaceSource, sid)
+            assert note.status == "ready"
+            assert note.sync_cursor == sync._sha256("new")
+            doc = await db.scalar(select(Document).where(Document.source_id == sid))
+            assert doc.content_hash == note.sync_cursor
+    finally:
+        async with AsyncSessionLocal.begin() as db:
+            await db.execute(delete(User).where(User.id == uid))
+
+
+@pytest.mark.parametrize("file_limit,byte_limit,expected", [(1, 100, "partial"), (5, 4, "partial"), (5, 8, "ready")])
+async def test_repo_limits_are_explicit_and_preserve_unchanged_files(monkeypatch, file_limit, byte_limit, expected):
+    source = SimpleNamespace(config={"owner": "x", "repo": "y"}, connection_id=None, user_id="u",
+                             id="s", space_id="space")
+    client = AsyncMock()
+    client.get_repo.return_value = {
+        "default_branch": "main", "html_url": "repo", "owner": "x", "repo": "y", "private": False,
+    }
+    client.get_branch_head_sha.return_value = "revision"
+    client.get_recursive_tree.return_value = {
+        "tree": [{"type": "blob", "path": f"{key}.py", "sha": key, "size": 4} for key in ("a", "b")],
+        "truncated": False,
+    }
+    client.get_blob_text.return_value = "x=10"
+    files, issues = MagicMock(), MagicMock()
+    files.fetchall.return_value = [SimpleNamespace(external_path="b.py", content_hash="b", id="unchanged")]
+    issues.fetchall.return_value = []
+    db = AsyncMock()
+    db.execute.side_effect = [files, issues]
+    db.scalar.return_value = 2
+    monkeypatch.setattr(sync, "MAX_REPO_FILES", file_limit)
+    monkeypatch.setattr(sync, "MAX_REPO_TOTAL_BYTES", byte_limit)
+    monkeypatch.setattr(sync, "resolve_github_access_token", AsyncMock(return_value=None))
+    ingest = AsyncMock()
+    monkeypatch.setattr(sync, "ingest_source_document", ingest)
+    await sync._sync_github_repo_source(db, source, github_config=object(), github_client=client)
+    assert source.status == expected
+    assert source.config["truncated"] == (expected == "partial")
+    assert source.sync_cursor == "revision"
+    assert db.execute.await_count == 2
+    assert ingest.await_args.kwargs["external_path"] == "a.py"
+
+
+async def test_tool_scope_applies_to_declaration_and_dispatch():
+    from app.orchestrator.loop_limiter import LoopLimiter
+    from app.orchestrator.registry import tool_registry
+    from app.orchestrator.tool_executor import ToolExecutor
+    from app.orchestrator.turn_state import TurnState
+
+    turn = TurnState(mem_ctx={"memory_enabled": False})
+    executor = ToolExecutor(turn, LoopLimiter(max_turns=4), "user", "chat", "space", "prompt",
+                            has_documents=True, has_github=False, strict_kb=True)
+    names = {tool.name for tool in executor.declarations()}
+    assert "search_knowledge_base" in names
+    for name in ("search_web", "fetch_web_page", "remember_fact", "get_space_progress",
+                 "search_past_conversations", "github_list_tree", "get_tool_result"):
+        assert name not in names
+        with pytest.raises(ValueError, match="unavailable"):
+            await executor.invoke(tool_registry.get_definition(name), {})
+    turn.mem_ctx = {"memory_enabled": True, "allow_history": False}
+    names = {tool.name for tool in executor.declarations()}
+    assert {"get_space_progress", "remember_fact"} <= names
+    assert "search_past_conversations" not in names
+
+
+def test_ui_spec_budget_is_consistent_within_a_batch():
+    from app.orchestrator.loop_limiter import LoopLimiter
+    from app.orchestrator.tool_executor import ToolExecutor
+    from app.orchestrator.turn_state import TurnState
+
+    executor = ToolExecutor(TurnState(), LoopLimiter(), None, "session", None, None, False, False, False)
+    offered = executor.declarations()
+    spec = {"name": "get_ui_spec", "args": {"tier": "svg"}}
+    calls = [spec, spec, {"name": "calculator", "args": {"expression": "1"}}]
+    assert executor.validate_batch(calls, offered, 1, "model").error == "tool_limit"
+    assert executor.validate_batch(calls, offered, 2, "model").calls == calls
+    malformed = {"name": "get_ui_spec", "args": "svg"}
+    assert executor.validate_batch([malformed], offered, 1, "model").recovery
+
+
+async def test_stale_guest_lease_returns_nonretryable_error():
+    agent = AgentOrchestrator(db=None, session_id="guest", user_id=None, provider=ToolThenAnswer(),
+                              prompt_id="old-prompt")
+    with patch("app.db.mongo.append_guest_reply", AsyncMock(return_value=False)):
+        events = [event async for event in agent.run_stream("6 times 7", user_message_already_persisted=True)]
+    assert events[-1]["code"] == "reply_superseded"
+    assert events[-1]["retryable"] is False
+    assert not any(event["type"] == "done" for event in events)
+
+
+async def test_authenticated_stream_serializes_saved_and_failed_replies_once():
+    import json
+    from app.services.chat_turns import ChatTurnPersistence, SaveFailure
+    from evals.test_versions import open_chat
+
+    async def stream(chat, **form):
+        response = await chat.client.post("/api/chat/stream", data=form, headers=chat.auth)
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith("text/event-stream")
+        events = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
+        assert events[0]["type"] == "session_init"
+        assert events[0]["session_id"] == response.headers["X-Session-ID"]
+        assert any(event["type"] == "token" for event in events)
+        return events
+
+    async with open_chat() as chat:
+        with patch("app.api.chat.generate_and_save_session_title", AsyncMock(return_value="Saved title")):
+            saved = await stream(chat, prompt="first")
+        assert saved[-1]["type"] == "done"
+        assert saved[-1]["message_id"]
+        assert saved[-1]["title"] == "Saved title"
+        with patch.object(ChatTurnPersistence, "save_reply", AsyncMock(return_value=SaveFailure.WRITE_FAILED)):
+            failed = await stream(chat, prompt="second", session_id=saved[0]["session_id"])
+        assert failed[-1]["type"] == "error"
+        assert failed[-1]["code"] == "persistence_failed"
+        assert failed[-1]["retryable"] is True
+        assert not any(event["type"] == "done" for event in failed)

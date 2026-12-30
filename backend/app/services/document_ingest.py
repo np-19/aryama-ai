@@ -506,6 +506,7 @@ async def ingest_source_document(
     storage_key: Optional[str] = None,
     doc_metadata: Optional[Dict[str, Any]] = None,
     chunks: Optional[List[Dict[str, Any]]] = None,
+    pending_chunks: Optional[List[DocumentChunk]] = None,
 ) -> Document:
     """Replaces any prior synced document for (source_id, external_path) and inserts chunks + embeddings."""
     if source_id is not None and external_path is not None:
@@ -545,6 +546,9 @@ async def ingest_source_document(
         if str(c.get("chunk_text", "")).strip()
     ]
     if chunk_rows:
-        await _embed_chunks_concurrently(chunk_rows)
-        db.add_all(chunk_rows)
+        if pending_chunks is not None:
+            pending_chunks.extend(chunk_rows)
+        else:
+            await _embed_chunks_concurrently(chunk_rows)
+            db.add_all(chunk_rows)
     return doc_record

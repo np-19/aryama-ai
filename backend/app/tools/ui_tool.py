@@ -218,6 +218,7 @@ class GetUISpecInput(BaseModel):
 
 @tool_registry.register(
     name="get_ui_spec",
+    scope="ui",
     description="Load the exact syntax, component catalog, and CSS theme variables for a UI tier ('openui', 'widget', 'svg', or 'html') before rendering it.",
     parameters_model=GetUISpecInput,
     is_safe=True,
@@ -304,6 +305,7 @@ class ManageArtifactInput(BaseModel):
 
 @tool_registry.register(
     name="manage_artifact",
+    scope="ui",
     description="Create or iteratively update a versioned Artifact (interactive HTML/Canvas simulation inline in chat or standalone app in the split-pane workspace). Call get_ui_spec('html') first for HTML apps.",
     parameters_model=ManageArtifactInput,
     is_safe=True,

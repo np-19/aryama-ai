@@ -10,7 +10,11 @@ from app.db.models import SpaceSource
 from app.services.source_sync import sync_space_source
 
 
-async def run_source_worker_loop(stopped: asyncio.Event) -> None:
+async def run_source_worker_loop(
+    stopped: asyncio.Event,
+    *,
+    force_stopped: asyncio.Event | None = None,
+) -> None:
     async def process(job):
         try:
             source_id = uuid.UUID(str(job.data.get("source_id") or ""))
@@ -28,4 +32,4 @@ async def run_source_worker_loop(stopped: asyncio.Event) -> None:
                     ).values(status="queued"))
             raise
 
-    await run_job_worker(SOURCE_JOBS, process, stopped)
+    await run_job_worker(SOURCE_JOBS, process, stopped, force_stopped=force_stopped)

@@ -78,7 +78,7 @@ async def _run(history, prompt):
     with patch("app.orchestrator.agent.LLMProviderRegistry.get_provider", return_value=provider), \
          patch("app.db.mongo.append_guest_turn", AsyncMock(return_value=None)):
         orch = AgentOrchestrator(db=None, session_id="tool-history-test", user_id=None, model_id="gemini-3.5-flash-lite")
-        events = [json.loads(raw[6:]) async for raw in orch.run_stream(prompt, chat_history=history) if raw.startswith("data: ")]
+        events = [raw async for raw in orch.run_stream(prompt, chat_history=history)]
     return provider, events
 
 

@@ -290,6 +290,7 @@ def _search_ddg_fallback(query: str, num_results: int) -> List[Dict[str, str]]:
 
 @tool_registry.register(
     name="search_web",
+    scope="web",
     description="Search the web for current events, docs and facts. Can also return extracted page text.",
     parameters_model=WebSearchInput,
     is_safe=True,
@@ -359,6 +360,7 @@ def _validate_public_url(url: str) -> str:
 
 @tool_registry.register(
     name="fetch_web_page",
+    scope="web",
     description="Read the main text of a web page.",
     parameters_model=PageFetchInput,
     is_safe=True,

@@ -271,7 +271,7 @@ def test_visual_intent_hint_routes_svg_mermaid_widget_and_skips_plain_chat():
 
 
 def test_system_prompt_has_high_recall_genui_guidance():
-    from app.orchestrator.agent import build_system_instruction
+    from app.orchestrator.prompts import build_system_instruction
 
     prompt = build_system_instruction("normal")
     assert "False positives are acceptable; false negatives are not" in prompt

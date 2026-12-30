@@ -1,4 +1,5 @@
 """Persistence for the prompt opened by a Chat stream and its eventual reply."""
+from enum import Enum, auto
 import asyncio
 import logging
 import uuid
@@ -103,6 +104,13 @@ async def discard_account_prompt(session, sid, prompt_id, restore_prompt_id=None
     return set()
 
 
+class SaveFailure(Enum):
+    SESSION_DELETED = auto()
+    SUPERSEDED = auto()
+    EMPTY_REGENERATION = auto()
+    WRITE_FAILED = auto()
+
+
 class ChatTurnPersistence:
     def __init__(
         self, *, session_id, user_id, model_id, prompt_id, edited_message_id,
@@ -160,15 +168,15 @@ class ChatTurnPersistence:
         stop_reason: Optional[str] = None,
         reasoning: Optional[str] = None,
         reasoning_duration_ms: Optional[int] = None,
-    ) -> Optional[str]:
+    ) -> str | SaveFailure:
         if self.session_deleted():
-            return None
+            return SaveFailure.SESSION_DELETED
         replacing_reply = self.regenerate_message_id is not None
         if replacing_reply and (
             (not (final_text or "").strip() and not turn_images)
             or (interrupted and stop_reason in (None, "error"))
         ):
-            return None
+            return SaveFailure.EMPTY_REGENERATION
         try:
             if self.user_id:
                 async with AsyncSessionLocal() as session:
@@ -179,7 +187,7 @@ class ChatTurnPersistence:
                         chat = await session.get(DbSession, sid, with_for_update=True)
                         lease = await session.get(ChatTurnLease, sid)
                         if not chat or not lease or lease.lease_id != self.lease_id:
-                            return None
+                            return SaveFailure.SUPERSEDED
 
                     last_seq_stmt = (
                         select(func.coalesce(func.max(Message.turn_seq), 0))
@@ -203,7 +211,7 @@ class ChatTurnPersistence:
                         )
                     existing_user_msg = (await session.execute(user_msg_stmt.limit(1))).scalar_one_or_none()
                     if self.prompt_id and existing_user_msg is None:
-                        return None
+                        return SaveFailure.SUPERSEDED
                     answered = False
                     if existing_user_msg is not None and not replacing_reply:
                         answered = await session.scalar(
@@ -213,7 +221,7 @@ class ChatTurnPersistence:
                         ) > 0
                         if answered and not (final_text or "").strip() and not turn_images:
                             # A regenerate that produced nothing: the earlier reply stays.
-                            return None
+                            return SaveFailure.SUPERSEDED
 
                     if not existing_user_msg and not user_message_already_persisted:
                         current_turn_seq = last_seq + 1
@@ -269,7 +277,7 @@ class ChatTurnPersistence:
                         )
                         if (model_msg is None or str(model_msg.id) != self.regenerate_message_id
                                 or model_msg.parent_id != prompt_id or model_msg.role not in ("model", "assistant")):
-                            return None
+                            return SaveFailure.SUPERSEDED
                         old_meta = model_msg.meta or {}
                         model_meta_payload["regenerated_at"] = datetime.now(timezone.utc).isoformat()
                         model_meta_payload["previous_attempts"] = [
@@ -306,7 +314,6 @@ class ChatTurnPersistence:
                             await select_version(session, sess_obj, model_msg)
 
                     await session.commit()
-                    await session.refresh(model_msg)
 
                     if (
                         not interrupted
@@ -351,12 +358,12 @@ class ChatTurnPersistence:
                     replaced = await replace_latest_guest_reply(
                         str(self.session_id), model_turn_id, final_text, model_turn["metadata"], lease_id=self.guest_lease_id
                     )
-                    return model_turn_id if replaced else None
+                    return model_turn_id if replaced else SaveFailure.SUPERSEDED
                 if user_message_already_persisted:
                     if not self.prompt_id:
-                        return None
+                        return SaveFailure.SUPERSEDED
                     saved = await append_guest_reply(self.session_id, self.prompt_id, model_turn, lease_id=self.guest_lease_id)
-                    return model_turn_id if saved else None
+                    return model_turn_id if saved else SaveFailure.SUPERSEDED
                 else:
                     all_att_metas = list(image_attachment_metas or [])
                     if not all_att_metas and image_attachment_meta:
@@ -381,4 +388,4 @@ class ChatTurnPersistence:
                 return model_turn_id
         except Exception as save_err:
             logger.error("Could not persist the chat turn (%s)", type(save_err).__name__)
-            return None
+            return SaveFailure.WRITE_FAILED

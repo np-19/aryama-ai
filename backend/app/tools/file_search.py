@@ -168,6 +168,7 @@ class FileSearchInput(BaseModel):
 
 @tool_registry.register(
     name="search_knowledge_base",
+    scope="documents",
     description=(
         "Search sources attached to this Space or chat (files, notes, web URLs, and GitHub repositories). Returns passages with citations."
     ),
@@ -544,6 +545,7 @@ class ReadSpaceSourceInput(BaseModel):
 
 @tool_registry.register(
     name="read_space_source",
+    scope="documents",
     description=(
         "Read ordered passages or specific pages from a Space/session file, note, or URL source (best for summaries, overviews, and reading sections sequentially)."
     ),

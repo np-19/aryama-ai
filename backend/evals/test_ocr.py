@@ -188,7 +188,7 @@ async def test_ingest_scoped_document_reuses_preparsed_output(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_store_chat_uploads_preserves_guest_ocr_metadata():
-    from app.api.chat import _store_chat_uploads
+    from app.services.chat_preparation import _store_chat_uploads
 
     parsed_pdf = {
         "total_pages": 1,

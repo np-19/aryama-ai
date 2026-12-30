@@ -1,4 +1,4 @@
-from typing import Callable, Any, Dict, List, Optional
+from typing import Literal, Callable, Any, Dict, List, Optional
 from pydantic import BaseModel
 
 GUEST_ALLOWED_TOOLS = frozenset({
@@ -10,11 +10,15 @@ GUEST_ALLOWED_TOOLS = frozenset({
     "manage_artifact",
 })
 
+ToolScope = Literal["public", "web", "documents", "github", "memory", "history", "progress", "results", "ui"]
+
+
 class ToolDefinition(BaseModel):
     name: str
     description: str
     parameters_schema: Dict[str, Any]
     is_safe: bool = True
+    scope: ToolScope = "public"
     timeout_seconds: float = 10.0
 
 class ToolRegistry:
@@ -28,7 +32,8 @@ class ToolRegistry:
         description: str,
         parameters_model: type[BaseModel],
         is_safe: bool = True,
-        timeout_seconds: float = 10.0
+        timeout_seconds: float = 10.0,
+        scope: ToolScope = "public",
     ):
         """Decorator to register a function as an agent tool with Pydantic parameter schema."""
         def decorator(func: Callable):
@@ -60,6 +65,7 @@ class ToolRegistry:
             self._tools[name] = func
             self._definitions[name] = ToolDefinition(
                 name=name,
+                scope=scope,
                 description=description,
                 parameters_schema=clean_schema,
                 is_safe=is_safe,
@@ -74,12 +80,16 @@ class ToolRegistry:
     def get_definition(self, name: str) -> Optional[ToolDefinition]:
         return self._definitions.get(name)
 
+    def definitions(self, for_guest: bool = False) -> list[ToolDefinition]:
+        return [
+            definition for definition in self._definitions.values()
+            if not for_guest or definition.name in GUEST_ALLOWED_TOOLS
+        ]
+
     def list_gemini_declarations(self, for_guest: bool = False) -> List[Dict[str, Any]]:
         """Exports tools in Gemini FunctionDeclaration format."""
         declarations = []
-        for defn in self._definitions.values():
-            if for_guest and defn.name not in GUEST_ALLOWED_TOOLS:
-                continue
+        for defn in self.definitions(for_guest):
             declarations.append({
                 "name": defn.name,
                 "description": defn.description,

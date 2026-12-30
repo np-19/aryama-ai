@@ -123,7 +123,7 @@ async def test_chat_search_keyword_and_title():
         assert "Assistant" in data_reply[0]["snippet"]
 
         # 4. Semantic search across EpisodeSummary via Hybrid RRF
-        with patch("app.api.chat.get_embedding", return_value=japan_emb):
+        with patch("app.api.chat_search.get_embedding", return_value=japan_emb):
             res_sem = await client.get("/api/chat/search?q=holidays+in+Asia", headers=auth_headers)
             assert res_sem.status_code == 200
             data_sem = res_sem.json()
@@ -164,7 +164,7 @@ async def test_chat_search_scoped_to_space():
             ids = {"a": str(in_a.id), "b": str(in_b.id), "loose": str(loose.id)}
             space_a_id = str(space_a.id)
 
-        with patch("app.api.chat.get_embedding", return_value=None):
+        with patch("app.api.chat_search.get_embedding", return_value=None):
             everywhere = await client.get(f"/api/chat/search?q={word}", headers=auth_headers)
             scoped = await client.get(f"/api/chat/search?q={word}&space_id={space_a_id}", headers=auth_headers)
             quick = await client.get(f"/api/chat/search?q={word}&quick_only=true", headers=auth_headers)

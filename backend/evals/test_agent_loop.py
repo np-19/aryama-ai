@@ -5,7 +5,8 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from app.orchestrator.agent import AgentOrchestrator, build_system_instruction
+from app.orchestrator.agent import AgentOrchestrator
+from app.orchestrator.prompts import build_system_instruction
 from app.services.chat_turns import ChatTurnPersistence
 from app.providers.base import BaseLLMProvider
 from app.providers.models import LLMChunk, LLMChunkType, Role
@@ -36,7 +37,7 @@ async def test_tool_call_runs_and_result_goes_back_to_the_model():
     with patch("app.orchestrator.agent.LLMProviderRegistry.get_provider", return_value=provider), \
          patch("app.db.mongo.append_guest_turn", AsyncMock(return_value=None)):
         orch = AgentOrchestrator(db=None, session_id="agent-loop-test", user_id=None, model_id="gemini-3.5-flash-lite")
-        events = [json.loads(raw[6:]) async for raw in orch.run_stream("what is 6 times 7?") if raw.startswith("data: ")]
+        events = [raw async for raw in orch.run_stream("what is 6 times 7?")]
 
     types = [e["type"] for e in events]
     assert "tool_start" in types and "tool_end" in types
@@ -74,12 +75,12 @@ async def test_text_before_tool_call_is_kept_in_stream_stop_buffer_and_saved_rep
     with patch("app.orchestrator.agent.LLMProviderRegistry.get_provider", return_value=provider), \
          patch("app.db.mongo.append_guest_turn", AsyncMock(side_effect=save_turn)):
         orch = AgentOrchestrator(db=None, session_id="agent-loop-test", user_id=None, model_id="gemini-3.5-flash-lite")
-        events = [json.loads(raw[6:]) async for raw in orch.run_stream("what is 6 times 7?") if raw.startswith("data: ")]
+        events = [raw async for raw in orch.run_stream("what is 6 times 7?")]
 
     expected = "First, I will calculate. The result is 42."
     assert "".join(e["text"] for e in events if e["type"] == "token") == expected
     assert saved[0]["model_message"]["content"] == expected
-    assert "".join(orch._live["text"]) == expected
+    assert "".join(orch.turn.text) == expected
 
 
 class Looping(BaseLLMProvider):
@@ -109,7 +110,7 @@ async def _run(provider, saved):
     with patch("app.orchestrator.agent.LLMProviderRegistry.get_provider", return_value=provider), \
          patch("app.db.mongo.append_guest_turn", AsyncMock(side_effect=lambda **kw: saved.append(kw))):
         orch = AgentOrchestrator(db=None, session_id="agent-loop-test", user_id=None, model_id="gemini-3.5-flash-lite")
-        return [json.loads(raw[6:]) async for raw in orch.run_stream("generate 1000 tokens") if raw.startswith("data: ")]
+        return [raw async for raw in orch.run_stream("generate 1000 tokens")]
 
 
 @pytest.mark.asyncio
@@ -199,14 +200,14 @@ async def _run_signed_in_web(provider, dispatch, persist, audit, *, prompt="What
          patch.object(AgentOrchestrator, "_fetch_space_and_session_context", AsyncMock(return_value=dict(EMPTY_SCOPE))), \
          patch.object(AgentOrchestrator, "_load_context_summary", AsyncMock(return_value=("", None))), \
          patch.object(ChatTurnPersistence, "save_reply", persist), \
-         patch("app.orchestrator.agent.AsyncSessionLocal"), \
-         patch("app.orchestrator.agent.AuditLogger.log_call", audit), \
-         patch("app.orchestrator.agent.TimeoutSentinel.execute_with_timeout", dispatch):
+         patch("app.orchestrator.tool_executor.AsyncSessionLocal"), \
+         patch("app.orchestrator.tool_executor.AuditLogger.log_call", audit), \
+         patch("app.orchestrator.tool_executor.TimeoutSentinel.execute_with_timeout", dispatch):
         orch = AgentOrchestrator(
             db=None, session_id="web-test", user_id="signed-in-user", space_id=space_id,
             regenerate_message_id=regenerate_message_id,
         )
-        return [json.loads(raw[6:]) async for raw in orch.run_stream(
+        return [raw async for raw in orch.run_stream(
             prompt, chat_history=history, image_attachment_metas=attachments,
         )]
 
@@ -396,7 +397,7 @@ async def test_web_requests_reuse_prior_results_and_stop_after_a_search_outage(s
 
     provider = WebThenAnswer()
     dispatch = AsyncMock(side_effect=[search_result, page_result])
-    persist = AsyncMock(return_value=None)
+    persist = AsyncMock(return_value="reply-id")
     audit = AsyncMock()
     events = await _run_signed_in_web(provider, dispatch, persist, audit)
 

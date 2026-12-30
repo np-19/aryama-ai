@@ -67,7 +67,50 @@ async def close_job_queues() -> None:
     await asyncio.gather(*(queue.close() for queue in queues), return_exceptions=True)
 
 
-async def run_job_worker(name, processor, stopped: asyncio.Event, *, concurrency: int = 1) -> None:
+async def _close_worker_bounded(
+    worker: Worker,
+    *,
+    force_stopped: asyncio.Event | None = None,
+    grace_seconds: float = 3.0,
+) -> None:
+    """Pause the worker, wait briefly for active jobs, then force-close if still running."""
+    try:
+        await worker.pause(do_not_wait_active=True)
+    except Exception:
+        pass
+
+    active = [t for t in getattr(worker, "processing", ()) if not t.done()]
+    force = bool(force_stopped and force_stopped.is_set())
+    if active and not force and grace_seconds > 0:
+        processing_done = asyncio.ensure_future(
+            asyncio.wait(active, return_when=asyncio.ALL_COMPLETED)
+        )
+        waiters: list[asyncio.Future] = [processing_done]
+        force_task = asyncio.create_task(force_stopped.wait()) if force_stopped is not None else None
+        if force_task is not None:
+            waiters.append(force_task)
+        try:
+            await asyncio.wait(waiters, timeout=grace_seconds, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for waiter in waiters:
+                if not waiter.done():
+                    waiter.cancel()
+            await asyncio.gather(*waiters, return_exceptions=True)
+
+    force = bool(force_stopped and force_stopped.is_set())
+    still_running = any(not t.done() for t in getattr(worker, "processing", ()))
+    await worker.close(force=force or still_running)
+
+
+async def run_job_worker(
+    name,
+    processor,
+    stopped: asyncio.Event,
+    *,
+    concurrency: int = 1,
+    force_stopped: asyncio.Event | None = None,
+    close_timeout: float = 3.0,
+) -> None:
     if stopped.is_set():
         return
 
@@ -89,7 +132,7 @@ async def run_job_worker(name, processor, stopped: asyncio.Event, *, concurrency
     try:
         await stopped.wait()
     finally:
-        await worker.close()
+        await _close_worker_bounded(worker, force_stopped=force_stopped, grace_seconds=close_timeout)
 
 
 async def import_legacy_jobs() -> int:

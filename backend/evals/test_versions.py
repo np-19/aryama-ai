@@ -180,7 +180,6 @@ async def test_a_turn_without_an_answer_goes_back_to_the_earlier_version():
             db=None, session_id=chat.sid, user_id=user_id, provider=chat.provider,
             prompt_id=after[2]["id"], regenerate_message_id=after[3]["id"],
         )
-        orch._live = {"text": [], "tools": [], "images": [], "mem_ctx": {}, "usage": dict, "img_atts": []}
         await orch._handle_stop("more", False, True, None, None)
         assert texts(await chat.history()) == whole
 
@@ -239,7 +238,7 @@ async def test_search_finds_hidden_versions_but_memory_does_not():
         await chat.send("tell me about peru", "llamas", truncate_from_message_id=first[0]["id"])
 
         async def search(q):
-            with patch("app.api.chat.get_embedding", new=AsyncMock(return_value=None), create=True):
+            with patch("app.api.chat_search.get_embedding", new=AsyncMock(return_value=None), create=True):
                 res = await chat.client.get("/api/chat/search", params={"q": q}, headers=chat.auth)
             return [r for r in res.json() if r["session_id"] == chat.sid]
 

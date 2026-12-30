@@ -37,6 +37,7 @@ class SearchMemoriesInput(BaseModel):
 
 @tool_registry.register(
     name="remember_fact",
+    scope="memory",
     description="Save a lasting fact, preference or constraint about the user to long-term memory.",
     parameters_model=RememberFactInput,
     is_safe=True,
@@ -91,6 +92,7 @@ async def remember_fact(
 
 @tool_registry.register(
     name="forget_fact",
+    scope="memory",
     description="Permanently delete a saved memory. Only when the user explicitly asks you to forget something.",
     parameters_model=ForgetFactInput,
     is_safe=False,
@@ -121,6 +123,7 @@ async def forget_fact(
 
 @tool_registry.register(
     name="search_memories",
+    scope="memory",
     description="Search the user's saved facts and preferences.",
     parameters_model=SearchMemoriesInput,
     is_safe=True,
@@ -260,6 +263,7 @@ def _extract_search_tokens(query: str) -> List[str]:
 
 @tool_registry.register(
     name="search_past_conversations",
+    scope="history",
     description=(
         "Search earlier chats for past topics, decisions or discussions."
     ),

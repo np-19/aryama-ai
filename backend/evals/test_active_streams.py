@@ -6,7 +6,7 @@ import pytest
 
 from app.core import active_streams
 from app.orchestrator.agent import AgentOrchestrator
-from app.services.chat_turns import ChatTurnPersistence
+from app.services.chat_turns import ChatTurnPersistence, SaveFailure
 
 
 async def test_deleting_a_session_cancels_its_reply():
@@ -53,8 +53,6 @@ async def test_other_sessions_keep_streaming():
 async def test_stop_handling_saves_nothing_for_a_deleted_chat():
     orch = AgentOrchestrator.__new__(AgentOrchestrator)
     orch.active_stream = active_streams.ActiveStream(session_id="s2", task=None, deleted=True)
-    orch._live = {"text": ["partial"], "tools": [], "images": [], "mem_ctx": {},
-                  "usage": dict, "img_atts": [], "saved": False}
     save_reply = AsyncMock()
     discard_prompt = AsyncMock()
     persistence = ChatTurnPersistence(
@@ -67,7 +65,7 @@ async def test_stop_handling_saves_nothing_for_a_deleted_chat():
     save_reply.assert_not_awaited()
     discard_prompt.assert_not_awaited()
     # The final save is skipped too.
-    assert await persistence.save_reply("text", "prompt", [], [], {}, {}) is None
+    assert await persistence.save_reply("text", "prompt", [], [], {}, {}) is SaveFailure.SESSION_DELETED
 
 
 async def test_guest_stop_and_reply_match_the_streams_prompt_atomically(monkeypatch):

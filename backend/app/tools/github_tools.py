@@ -119,6 +119,7 @@ class GitHubListTreeInput(BaseModel):
 
 @tool_registry.register(
     name="github_list_tree",
+    scope="github",
     description="List files and directories in a GitHub repository attached to this Space.",
     parameters_model=GitHubListTreeInput,
     is_safe=True,
@@ -173,6 +174,7 @@ class GitHubReadFileInput(BaseModel):
 
 @tool_registry.register(
     name="github_read_file",
+    scope="github",
     description="Read exact file contents (with optional line range) from a GitHub repository attached to this Space.",
     parameters_model=GitHubReadFileInput,
     is_safe=True,
@@ -230,6 +232,7 @@ class GitHubListCommitsInput(BaseModel):
 
 @tool_registry.register(
     name="github_list_commits",
+    scope="github",
     description="List recent commits in a GitHub repository attached to this Space.",
     parameters_model=GitHubListCommitsInput,
     is_safe=True,
@@ -270,6 +273,7 @@ class GitHubGetPrOrIssueInput(BaseModel):
 
 @tool_registry.register(
     name="github_get_pr_or_issue",
+    scope="github",
     description="List recent issues/PRs or inspect a specific issue or pull request (including changed files and diff) in an attached GitHub repo.",
     parameters_model=GitHubGetPrOrIssueInput,
     is_safe=True,

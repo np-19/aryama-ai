@@ -147,7 +147,7 @@ async def test_stop_as_stream_close_keeps_the_text_so_far():
         stream = orch.run_stream("explain https", chat_history=[], user_message_already_persisted=True)
         tokens = 0
         async for raw in stream:
-            if '"type": "token"' in raw:
+            if raw["type"] == "token":
                 tokens += 1
                 if tokens == 2:
                     break

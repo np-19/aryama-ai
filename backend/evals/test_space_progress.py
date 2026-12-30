@@ -22,7 +22,7 @@ from app.db.models import (
     User,
     UserMemory,
 )
-from app.orchestrator import agent
+from app.orchestrator import agent, turn_context
 from app.orchestrator.registry import tool_registry
 from app.tools.progress_tool import get_space_progress, update_space_progress
 from app.workers import memory_worker
@@ -153,7 +153,7 @@ async def test_build_memory_context_injects_progress_and_confirmed_project_facts
     await db.commit()
 
     orchestrator = agent.AgentOrchestrator(db, str(chat.id), str(user.id), str(space.id), provider=Mock())
-    with patch.object(agent, "AsyncSessionLocal", return_value=nullcontext(db)):
+    with patch.object(turn_context, "AsyncSessionLocal", return_value=nullcontext(db)):
         ctx = await orchestrator._build_memory_context("explain pointers")
 
     assert "1.2 Machine Architecture" in ctx["space_progress"]

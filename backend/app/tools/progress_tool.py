@@ -96,6 +96,7 @@ def _normalize_progress_items(
 
 @tool_registry.register(
     name="update_space_progress",
+    scope="progress",
     description=(
         "Record or update structured learning/project progress for the current Space. "
         "Reuse existing topic_key or topic names from <SpaceProgress> to update in place."
@@ -169,6 +170,7 @@ async def update_space_progress(
 
 @tool_registry.register(
     name="get_space_progress",
+    scope="progress",
     description="Read the current Space's tracked topics, statuses, notes, and next steps.",
     parameters_model=GetSpaceProgressInput,
     is_safe=True,

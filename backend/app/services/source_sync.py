@@ -5,15 +5,19 @@ import hashlib
 import io
 import logging
 import tarfile
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, List, Optional
 import uuid
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.jobs import enqueue_source_sync_task
 from app.db.database import AsyncSessionLocal
-from app.db.models import Document, SpaceSource
-from app.services.document_ingest import chunk_code_or_markdown, ingest_source_document
+from app.db.models import Document, DocumentChunk, SpaceSource
+from app.services.document_ingest import (
+    _embed_chunks_concurrently,
+    chunk_code_or_markdown,
+    ingest_source_document,
+)
 from app.services.github_client import GitHubApiError, GitHubClient
 from app.services.github_config import GitHubConfig, read_github_config
 from app.services.github_connections import resolve_github_access_token
@@ -162,6 +166,7 @@ async def _sync_url_source(
         if (row.external_path or "") not in fetched_urls:
             await db.execute(delete(Document).where(Document.id == row.id))
 
+    pending_chunks: List[DocumentChunk] = []
     for page in pages:
         prev = existing_by_url.get(page["url"])
         if prev and prev.content_hash == page["content_hash"]:
@@ -193,7 +198,12 @@ async def _sync_url_source(
             canonical_url=page["url"],
             content_hash=page["content_hash"],
             chunks=chunks,
+            pending_chunks=pending_chunks,
         )
+
+    if pending_chunks:
+        await _embed_chunks_concurrently(pending_chunks)
+        db.add_all(pending_chunks)
 
     if source.title == raw_url and pages[0].get("title"):
         source.title = pages[0]["title"][:250]
@@ -237,7 +247,15 @@ async def _sync_github_repo_source(
     branch = str(cfg.get("branch") or "").strip() or repo_meta["default_branch"]
     commit_sha = await gh_client.get_branch_head_sha(owner, repo, branch, token=token)
     tree_res = await gh_client.get_recursive_tree(owner, repo, commit_sha, token=token)
-    tree = tree_res["tree"]
+    if tree_res.get("truncated") is not False:
+        raise ValueError("GitHub tree is incomplete. Existing index retained.")
+    tree = tree_res.get("tree")
+    if not isinstance(tree, list) or any(
+        not isinstance(entry, dict) or not entry.get("type") or not entry.get("path")
+        or (entry["type"] == "blob" and not entry.get("sha"))
+        for entry in tree
+    ):
+        raise ValueError("GitHub tree is incomplete. Existing index retained.")
 
     all_eligible = [
         entry
@@ -246,7 +264,17 @@ async def _sync_github_repo_source(
         and should_index_repo_path(str(entry.get("path") or ""), int(entry.get("size") or 0), path_prefix)
     ]
     truncated = len(all_eligible) > MAX_REPO_FILES
-    eligible = all_eligible[:MAX_REPO_FILES]
+    eligible = []
+    remaining = MAX_REPO_TOTAL_BYTES
+    for entry in all_eligible[:MAX_REPO_FILES]:
+        size = int(entry.get("size") or 0)
+        if size > remaining:
+            if not eligible:
+                raise ValueError("Repository index would be incomplete. Narrow the path prefix.")
+            truncated = True
+            break
+        eligible.append(entry)
+        remaining -= size
 
     existing_files = (await db.execute(
         select(Document.id, Document.external_path, Document.content_hash).where(
@@ -256,7 +284,7 @@ async def _sync_github_repo_source(
         )
     )).fetchall()
     existing_by_path = {row.external_path or "": row for row in existing_files}
-    eligible_paths = {str(e["path"]) for e in eligible}
+    eligible_paths = {str(e["path"]) for e in all_eligible}
 
     for row in existing_files:
         if (row.external_path or "") not in eligible_paths:
@@ -278,6 +306,8 @@ async def _sync_github_repo_source(
             tar_gz,
             lambda rel_path, size: rel_path in needed and size <= MAX_REPO_FILE_BYTES,
         )
+        if needed.difference(extracted):
+            raise ValueError("GitHub archive is incomplete. Existing index retained.")
         for rel_path, buf in extracted.items():
             if not _looks_binary(buf):
                 file_contents[rel_path] = buf.decode("utf-8", errors="replace")
@@ -293,6 +323,7 @@ async def _sync_github_repo_source(
 
         await asyncio.gather(*(_fetch_blob(e) for e in to_fetch))
 
+    pending_chunks: List[DocumentChunk] = []
     total_bytes = 0
     for entry in to_fetch:
         entry_path = str(entry["path"])
@@ -301,7 +332,7 @@ async def _sync_github_repo_source(
             continue
         total_bytes += len(text.encode("utf-8"))
         if total_bytes > MAX_REPO_TOTAL_BYTES:
-            break
+            raise ValueError("Repository index would be incomplete. Narrow the path prefix.")
 
         ext = entry_path.rsplit(".", 1)[-1].lower() if "." in entry_path else "txt"
         canonical_url = f"{repo_meta['html_url']}/blob/{commit_sha}/{entry_path}"
@@ -336,6 +367,7 @@ async def _sync_github_repo_source(
             content_hash=str(entry.get("sha") or ""),
             doc_metadata={"repo": f"{owner}/{repo}", "branch": branch, "commit_sha": commit_sha},
             chunks=chunks,
+            pending_chunks=pending_chunks,
         )
 
     existing_issue_pr_docs = (await db.execute(
@@ -401,6 +433,7 @@ async def _sync_github_repo_source(
                 content_hash=content_hash,
                 doc_metadata={"repo": f"{owner}/{repo}", "number": item["number"], "state": item["state"]},
                 chunks=chunks,
+                pending_chunks=pending_chunks,
             )
     elif existing_issue_pr_docs:
         await db.execute(
@@ -410,6 +443,10 @@ async def _sync_github_repo_source(
                 Document.source_kind.in_(["github_issue", "github_pr"]),
             )
         )
+
+    if pending_chunks:
+        await _embed_chunks_concurrently(pending_chunks)
+        db.add_all(pending_chunks)
 
     item_count = await db.scalar(
         select(func.count(Document.id)).where(
@@ -426,7 +463,7 @@ async def _sync_github_repo_source(
         "html_url": repo_meta["html_url"],
         "truncated": truncated,
     }
-    source.status = "ready"
+    source.status = "partial" if truncated else "ready"
     source.sync_cursor = commit_sha
     source.item_count = int(item_count or 0)
     source.error_message = None
@@ -449,14 +486,27 @@ async def sync_space_source(
         return
 
     source = await db.scalar(
-        select(SpaceSource).where(SpaceSource.id == sid, SpaceSource.user_id == uid)
+        select(SpaceSource).where(
+            SpaceSource.id == sid, SpaceSource.user_id == uid,
+            SpaceSource.kind.in_(("note", "url", "github_repo")), SpaceSource.status != "disconnected",
+        ).execution_options(populate_existing=True).with_for_update()
     )
-    if not source or source.kind == "file" or source.status == "disconnected":
+    if not source:
         return
 
+    # Each attempt claims a distinct revision, including overlapping worker retries.
+    source.updated_at = datetime.now(timezone.utc)
     source.status = "syncing"
     source.error_message = None
     await db.commit()
+    revision = source.updated_at
+    db.expunge(source)
+    # Keep the snapshot detached while ingest flushes documents. Publish both
+    # together only if no edit, disconnection or later attempt won the race.
+    claim = select(SpaceSource.id).where(
+        SpaceSource.id == sid, SpaceSource.user_id == uid,
+        SpaceSource.updated_at == revision, SpaceSource.status == "syncing",
+    ).with_for_update()
 
     try:
         if source.kind == "note":
@@ -467,10 +517,17 @@ async def sync_space_source(
             await _sync_github_repo_source(
                 db, source, github_config=github_config, github_client=github_client,
             )
+        if await db.scalar(claim) is None:
+            await db.rollback()
+            return
+        db.add(source)
         await db.commit()
     except Exception as exc:
         await db.rollback()
-        fresh = await db.scalar(select(SpaceSource).where(SpaceSource.id == sid))
+        if await db.scalar(claim) is None:
+            await db.rollback()
+            return
+        fresh = await db.get(SpaceSource, sid)
         if fresh:
             fresh.status = "error"
             fresh.error_message = str(exc)[:500]
@@ -484,25 +541,33 @@ class SourceSyncScheduler:
     def __init__(self, *, prefer_inline: bool = False):
         self.prefer_inline = prefer_inline
         self._in_flight: set[str] = set()
+        self._pending: set[str] = set()
         self._tasks: set[asyncio.Task] = set()
 
     async def _run_in_process(self, source_id: str, user_id: str) -> None:
-        if source_id in self._in_flight:
-            return
-        self._in_flight.add(source_id)
         try:
-            async with AsyncSessionLocal() as db:
-                await sync_space_source(db, source_id=source_id, user_id=user_id)
-        except Exception as exc:
-            logger.warning("[source-sync] background fallback sync failed (%s): %s", source_id, exc)
+            while True:
+                self._pending.discard(source_id)
+                try:
+                    async with AsyncSessionLocal() as db:
+                        await sync_space_source(db, source_id=source_id, user_id=user_id)
+                except Exception as exc:
+                    logger.warning("[source-sync] background fallback sync failed (%s): %s", source_id, exc)
+                if source_id not in self._pending:
+                    return
         finally:
             self._in_flight.discard(source_id)
+            self._pending.discard(source_id)
 
     async def schedule(self, source_id: str, user_id: str) -> Dict[str, str]:
         if not self.prefer_inline:
             queued = await enqueue_source_sync_task({"source_id": str(source_id), "user_id": str(user_id)})
             if queued:
                 return {"mode": "queued"}
+        if source_id in self._in_flight:
+            self._pending.add(source_id)
+            return {"mode": "in_process"}
+        self._in_flight.add(source_id)
         task = asyncio.create_task(self._run_in_process(str(source_id), str(user_id)))
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
@@ -510,6 +575,13 @@ class SourceSyncScheduler:
 
     async def sync_now(self, db: AsyncSession, source_id: str, user_id: str) -> None:
         await sync_space_source(db, source_id=str(source_id), user_id=str(user_id))
+
+    async def close(self) -> None:
+        tasks = list(self._tasks)
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
 
 
 source_sync_scheduler = SourceSyncScheduler()

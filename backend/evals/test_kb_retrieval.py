@@ -16,7 +16,8 @@ from sqlalchemy.schema import CreateTable
 
 from app.core import embeddings
 from app.db.models import Document, DocumentChunk, Space, SpaceSource, User
-from app.orchestrator.agent import AgentOrchestrator, build_system_instruction
+from app.orchestrator.agent import AgentOrchestrator
+from app.orchestrator.prompts import build_system_instruction
 from app.providers.base import BaseLLMProvider
 from app.providers.models import LLMChunk, LLMChunkType
 from app.services import document_ingest, file_index
@@ -330,7 +331,7 @@ async def test_plan_kb_preretrieval_modes_and_rewriter_fallback(monkeypatch):
 
     # 4. Large corpus + conversational prompt -> rewriter timeout falls back to cleaned domain query (not raw prompt)
     monkeypatch.setattr("app.orchestrator.agent.settings.GEMINI_API_KEY", "fake-key")
-    monkeypatch.setattr("app.orchestrator.agent.generate_with_gemini_fallback", AsyncMock(side_effect=TimeoutError()))
+    monkeypatch.setattr("app.orchestrator.turn_context.generate_with_gemini_fallback", AsyncMock(side_effect=TimeoutError()))
     p4 = await orch._plan_kb_preretrieval("Based on the uploaded files, please explain token rotation.", [], large_scope)
     assert p4["mode"] == "search"
     assert "uploaded" not in p4["queries"][0].lower()
@@ -370,7 +371,7 @@ async def test_space_context_placement_manifest_and_always_search_false():
          patch.object(AgentOrchestrator, "_load_context_summary", AsyncMock(return_value=("", None))), \
          patch("app.orchestrator.agent.ChatTurnPersistence.save_reply", AsyncMock(return_value="m1")):
         orch = AgentOrchestrator(db=None, session_id="00000000-0000-0000-0000-000000000001", user_id="00000000-0000-0000-0000-000000000002", space_id="00000000-0000-0000-0000-000000000003")
-        events = [json.loads(raw[6:]) async for raw in orch.run_stream("How does retry backoff work?")]
+        events = [raw async for raw in orch.run_stream("How does retry backoff work?")]
 
     assert not any(e["type"] == "tool_start" for e in events)
     assert "search_knowledge_base" in captured["tools"]

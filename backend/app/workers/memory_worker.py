@@ -24,7 +24,7 @@ from app.db.models import (
     MemorySessionEvidence, Document,
     MemoryTombstone,
 )
-from app.core.embeddings import get_embedding
+from app.core.embeddings import close_embeddings_client, get_embedding
 from app.core.jobs import MEMORY_JOBS, close_job_queues, enqueue_memory_task, import_legacy_jobs, run_job_worker
 from app.core.queue import close_redis
 from app.services.memory_service import (
@@ -537,13 +537,34 @@ async def process_memory_task(task_type: str, payload: dict) -> None:
 async def run_worker():
     """Run BullMQ consumers alongside periodic PostgreSQL maintenance."""
     stopped = asyncio.Event()
+    force_stopped = asyncio.Event()
     loop = asyncio.get_running_loop()
+
+    def _handle_shutdown_signal() -> None:
+        if not stopped.is_set():
+            logger.info("Shutdown signal received; stopping workers...")
+            stopped.set()
+        elif not force_stopped.is_set():
+            logger.info("Second shutdown signal received; forcing immediate worker stop.")
+            force_stopped.set()
+
     for sig in (signal.SIGINT, signal.SIGTERM):
-        loop.add_signal_handler(sig, stopped.set)
+        loop.add_signal_handler(sig, _handle_shutdown_signal)
 
     async def maintain():
         while not stopped.is_set():
-            await run_periodic_maintenance()
+            maint_task = asyncio.create_task(run_periodic_maintenance())
+            force_task = asyncio.create_task(force_stopped.wait())
+            done, pending = await asyncio.wait(
+                (maint_task, force_task), return_when=asyncio.FIRST_COMPLETED,
+            )
+            for t in pending:
+                t.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
+            if maint_task in done:
+                await maint_task
+            if stopped.is_set():
+                break
             try:
                 await asyncio.wait_for(stopped.wait(), timeout=60)
             except TimeoutError:
@@ -559,11 +580,12 @@ async def run_worker():
         count = await import_legacy_jobs()
         logger.info("BullMQ worker started; imported %s legacy jobs", count)
         async with asyncio.TaskGroup() as tasks:
-            tasks.create_task(run_job_worker(MEMORY_JOBS, process, stopped))
-            tasks.create_task(run_source_worker_loop(stopped))
-            tasks.create_task(run_file_index_worker(stopped))
+            tasks.create_task(run_job_worker(MEMORY_JOBS, process, stopped, force_stopped=force_stopped))
+            tasks.create_task(run_source_worker_loop(stopped, force_stopped=force_stopped))
+            tasks.create_task(run_file_index_worker(stopped, force_stopped=force_stopped))
             tasks.create_task(maintain())
     finally:
+        await close_embeddings_client()
         await close_job_queues()
         await close_redis()
 

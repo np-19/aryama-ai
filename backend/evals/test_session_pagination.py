@@ -9,7 +9,8 @@ from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session
 from sqlalchemy.schema import CreateTable
 
-from app.api.chat import list_sessions, list_sessions_page, search_conversations
+from app.api.chat import list_sessions, list_sessions_page
+from app.api.chat_search import search_conversations
 from app.db.models import Document, Session as ChatSession, Space
 
 
@@ -194,7 +195,7 @@ async def test_sessions_page_space_scope_and_invalid_cursor(paged_workspace):
 @pytest.mark.asyncio
 async def test_title_search_uses_the_same_quick_chat_visibility_as_history(paged_workspace, monkeypatch):
     db, owner, _, queries = paged_workspace
-    monkeypatch.setattr("app.api.chat.get_embedding", AsyncMock(return_value=None))
+    monkeypatch.setattr("app.api.chat_search.get_embedding", AsyncMock(return_value=None))
 
     page = await list_sessions_page(limit=20, cursor=None, space_id=None, quick_only=True, current_user=owner, db=db)
     start_idx = len(queries)

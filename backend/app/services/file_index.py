@@ -192,7 +192,11 @@ async def index_space_file(source_id, user_id, last_attempt, ocr, ocr_max_pages,
         raise
 
 
-async def run_file_index_worker(stopped: asyncio.Event):
+async def run_file_index_worker(
+    stopped: asyncio.Event,
+    *,
+    force_stopped: asyncio.Event | None = None,
+):
     config = read_ocr_config()
     ocr = create_gemini_ocr(config=config)
 
@@ -265,6 +269,10 @@ async def run_file_index_worker(stopped: asyncio.Event):
 
     async with asyncio.TaskGroup() as group:
         group.create_task(run_job_worker(
-            FILE_JOBS, process, stopped, concurrency=settings.SPACE_FILE_INDEX_CONCURRENCY,
+            FILE_JOBS,
+            process,
+            stopped,
+            concurrency=settings.SPACE_FILE_INDEX_CONCURRENCY,
+            force_stopped=force_stopped,
         ))
         group.create_task(dispatch())

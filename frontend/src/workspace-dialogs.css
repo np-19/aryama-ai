@@ -110,6 +110,7 @@
 .settings-row-control > .workspace-dialog-seg {
   width: auto;
   min-width: 13.5rem;
+  max-width: 100%;
 }
 .workspace-dialog-seg-compact { width: auto; }
 .workspace-dialog-seg-compact > button {
@@ -224,7 +225,7 @@
 .settings-row p { margin-top: 0.2rem; color: var(--muted); font-size: var(--text-small); }
 .settings-row-control > button { min-height: 2.5rem; }
 .settings-row-control { justify-self: end; min-width: 0; }
-.settings-row-control > [role="group"]:not(.settings-hues) {
+.settings-row-control > [role="group"]:not(.settings-hues):not(.workspace-dialog-seg) {
   width: 12.5rem;
   max-width: 100%;
   gap: 0;
@@ -295,6 +296,9 @@
   }
   .workspace-form-dialog-body {
     padding: 1rem 1rem 1.25rem;
+  }
+  .settings-row-control:has(> .workspace-dialog-seg) {
+    justify-self: stretch;
   }
   .settings-row-control > .workspace-dialog-seg {
     width: 100%;
