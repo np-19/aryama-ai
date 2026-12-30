@@ -21,7 +21,6 @@ from app.orchestrator.context_compactor import (
 from app.providers.base import BaseLLMProvider
 from app.providers.models import LLMChunk, LLMChunkType
 
-AGENT = "app.orchestrator.agent.AgentOrchestrator"
 TURN = "app.services.chat_turns.ChatTurnPersistence"
 EMPTY_MEMORY = {"memory_enabled": True, "core_profile": "", "space_profile": "", "recent_digest": "", "references": []}
 EMPTY_SCOPE = {"space_name": None, "space_instruction": "", "space_files": [], "session_files": [],
@@ -93,11 +92,11 @@ async def run(history, *, summary=("", None), window_share=None):
 
     patches = [
         patch("app.orchestrator.agent.LLMProviderRegistry.get_provider", return_value=provider),
-        patch(f"{AGENT}._build_memory_context", AsyncMock(side_effect=lambda: dict(EMPTY_MEMORY, references=[]))),
-        patch(f"{AGENT}._fetch_space_and_session_context", AsyncMock(side_effect=lambda: dict(EMPTY_SCOPE))),
+        patch("app.services.memory_context.MemoryContext.load", AsyncMock(side_effect=lambda prompt: dict(EMPTY_MEMORY, references=[]))),
+        patch("app.orchestrator.turn_context.TurnContext.load_scope", AsyncMock(side_effect=lambda: dict(EMPTY_SCOPE))),
         patch(f"{TURN}.save_reply", AsyncMock(return_value="saved-id")),
-        patch(f"{AGENT}._load_context_summary", AsyncMock(return_value=summary)),
-        patch(f"{AGENT}._save_context_summary", save),
+        patch("app.orchestrator.turn_context.TurnContext.load_summary", AsyncMock(return_value=summary)),
+        patch("app.orchestrator.turn_context.TurnContext.save_summary", save),
         patch("app.orchestrator.tool_executor.AuditLogger.log_call", AsyncMock(return_value=None)),
     ]
     if window_share is not None:

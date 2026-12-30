@@ -657,9 +657,10 @@ async def chat_stream(
             track_background_title_task(task)
             return task
 
+        events = None
         try:
             yield f"data: {_json.dumps({'type': 'session_init', 'session_id': chat.resolved_session_id, 'user_message_id': chat.saved_user_msg_id, 'attachments': visible_attachments, 'preferences': chat.remembered_preferences})}\n\n"
-            async for payload in orchestrator.run_stream(
+            events = orchestrator.run_stream(
                 user_prompt=chat.prompt,
                 chat_history=chat.history,
                 image_bytes=image_bytes,
@@ -670,7 +671,8 @@ async def chat_stream(
                 user_message_already_persisted=True,
                 # Stop before any text undoes a new message, never one being regenerated.
                 undo_on_stop=not skip_save_user_message,
-            ):
+            )
+            async for payload in events:
                 if chat.is_new_session:
                     ev_type = payload.get("type")
                     if ev_type == "token" and title_task is None:
@@ -699,21 +701,25 @@ async def chat_stream(
         finally:
             if title_task is not None and not title_task.done() and not turn_completed:
                 title_task.cancel()
-            active_streams.unregister(stream)
-            if lease_task is not None:
-                lease_task.cancel()
-                with anyio.CancelScope(shield=True):
-                    await asyncio.gather(lease_task, return_exceptions=True)
+            # Closing while sending an SSE frame leaves run_stream suspended.
+            # Finish the turn while it still owns the lease.
+            with anyio.CancelScope(shield=True):
+                try:
+                    if events is not None:
+                        await events.aclose()
+                    elif not skip_save_user_message:
+                        await orchestrator.turn_persistence.discard_unanswered_prompt()
+                finally:
+                    active_streams.unregister(stream)
                     try:
-                        await release_turn(uuid.UUID(chat.resolved_session_id), chat.lease_id)
+                        if lease_task is not None:
+                            lease_task.cancel()
+                            await asyncio.gather(lease_task, return_exceptions=True)
+                            await release_turn(uuid.UUID(chat.resolved_session_id), chat.lease_id)
+                        else:
+                            await release_guest_turn(chat.resolved_session_id, str(chat.lease_id))
                     except Exception as error:
                         logging.getLogger(__name__).warning("Could not release turn lease (%s)", type(error).__name__)
-            elif not current_user:
-                with anyio.CancelScope(shield=True):
-                    try:
-                        await release_guest_turn(chat.resolved_session_id, str(chat.lease_id))
-                    except Exception as error:
-                        logging.getLogger(__name__).warning("Could not release guest lease (%s)", type(error).__name__)
 
     return StreamingResponse(
         event_generator(),

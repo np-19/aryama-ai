@@ -6,6 +6,8 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Dict
 
+from pydantic import ValidationError
+
 from app.core.jobs import enqueue_memory_task
 from app.db.database import AsyncSessionLocal
 from app.orchestrator.audit import AuditLogger
@@ -15,15 +17,21 @@ from app.orchestrator.registry import tool_registry, ToolDefinition, ToolScope
 from app.orchestrator.timeout_guard import TimeoutSentinel
 from app.orchestrator.turn_state import TurnState
 from app.providers import LLMMessage, LLMToolDeclaration, Role
-from app.tools.web_search import SEARCH_UNAVAILABLE, search_results_for_model, web_request_key
-from app.tools.ui_tool import ui_tool_result_for_model
+from app.tools.web_search import SEARCH_UNAVAILABLE, web_request_key
 
 logger = logging.getLogger(__name__)
 
 
+@dataclass(frozen=True)
+class ValidatedCall:
+    definition: ToolDefinition
+    original: dict
+    arguments: dict
+
+
 @dataclass
 class ToolBatch:
-    calls: list[dict] = field(default_factory=list)
+    calls: list[ValidatedCall] = field(default_factory=list)
     recovery: str = ""
     error: str | None = None
     message: str = ""
@@ -41,46 +49,47 @@ class ToolExecutor:
     has_github: bool
     strict_kb: bool
     completed_web_requests: set = field(default_factory=set)
-    loaded_ui_specs: set[str] = field(default_factory=set)
+    free_lookups: set[tuple[str, str]] = field(default_factory=set)
     search_unavailable: bool = False
     recovery_attempted: bool = False
 
-    @staticmethod
-    def _spec_tier(call: dict) -> str:
-        if call["name"] == "get_ui_spec" and isinstance(call["args"], dict):
-            return str(call["args"].get("tier") or "")
-        return ""
-
     def validate_batch(self, calls: list[dict], offered, tools_left: int, model: str) -> ToolBatch:
-        # Count each first spec lookup once per tier, including within parallel batches.
-        seen = self.loaded_ui_specs.copy()
-        cost = 0
-        for call in calls:
-            tier = self._spec_tier(call)
-            if tier and tier not in seen:
-                seen.add(tier)
-            else:
-                cost += 1
-        if cost > tools_left:
-            return ToolBatch(error="tool_limit", message="This reply reached the tool limit and could not finish.")
-
+        """Validate and reserve the whole batch before any side effects."""
         names = {tool.name for tool in offered or []}
         accepted = []
+        free = set()
         for call in calls:
-            name = call["name"]
-            if isinstance(name, str) and name in names and isinstance(call["args"], dict):
-                accepted.append(call)
-            else:
-                self.loop_limiter.increment()
-                logger.warning("Rejected unavailable or malformed tool request from %s", model)
+            name, args = call.get("name"), call.get("args")
+            definition = tool_registry.get_definition(name) if isinstance(name, str) and name in names else None
+            if definition is None or not isinstance(args, dict):
+                continue
+            try:
+                inputs = definition.parameters_model.model_validate(args)
+            except ValidationError:
+                continue
+            values = inputs.model_dump(exclude_unset=True)
+            accepted.append(ValidatedCall(definition, call, values))
+            if definition.free_once_by:
+                key = (name, values[definition.free_once_by])
+                if key not in self.free_lookups:
+                    free.add(key)
+
+        # Invalid requests cost one. Only the first validated lookup per key is free.
+        cost = len(calls) - len(free)
+        if cost > tools_left or not self.loop_limiter.reserve(cost):
+            return ToolBatch(error="tool_limit", message="This reply reached the tool limit and could not finish.")
         if len(accepted) == len(calls):
+            self.free_lookups.update(free)
             return ToolBatch(calls=accepted)
+        logger.warning("Rejected unavailable or malformed tool request from %s", model)
         if self.recovery_attempted:
             return ToolBatch(error="invalid_tool", message="The model requested an invalid or unavailable tool again.")
         self.recovery_attempted = True
         # A signature may cover the whole batch. Never replay only part of it.
         if any(call.get("gemini_thought_signature") for call in calls):
             accepted = []
+        else:
+            self.free_lookups.update(free)
         return ToolBatch(calls=accepted, recovery=(
             "A tool request used an invalid or unavailable tool or arguments. "
             "Use only the tools offered for this reply or answer with the available information."
@@ -103,13 +112,13 @@ class ToolExecutor:
             case "progress":
                 return enabled and bool(self.space_id)
             case "results":
-                return bool(self.turn.tool_index)
+                return bool(self.turn.model.tool_index)
             case "public" | "ui":
                 return True
         return False
 
     def declarations(self) -> list[LLMToolDeclaration]:
-        if not self.turn.supports_tools or self.turn.lookup_query:
+        if not self.turn.model.supports_tools or self.turn.model.lookup_query:
             return []
         return [
             LLMToolDeclaration(name=tool.name, description=tool.description, parameters=tool.parameters_schema)
@@ -131,7 +140,7 @@ class ToolExecutor:
             )
 
         if scope == "results":
-            kwargs["tool_index"] = self.turn.tool_index
+            kwargs["tool_index"] = self.turn.model.tool_index
         if scope == "ui" and self.session_id:
             kwargs["session_id"] = self.session_id
         if scope not in {"documents", "github", "memory", "history", "progress"}:
@@ -167,19 +176,13 @@ class ToolExecutor:
         except Exception:
             logger.exception("Could not record tool call %s", name)
 
-    async def execute(self, function_calls: list[dict], pre_announced_ids: set[str]):
-        messages = self.turn.messages
+    async def execute(self, function_calls: list[ValidatedCall], pre_announced_ids: set[str]):
+        messages = self.turn.model.messages
         for call in function_calls:
-            tool_name = call["name"]
-            tool_args = call["args"]
-            call_id = call["id"]
-
-            # First UI spec lookup per tier is free; duplicate lookups count against the loop budget.
-            spec_tier = self._spec_tier(call)
-            if spec_tier and spec_tier not in self.loaded_ui_specs:
-                self.loaded_ui_specs.add(spec_tier)
-            else:
-                self.loop_limiter.increment()
+            definition = call.definition
+            tool_name = definition.name
+            tool_args = call.arguments
+            call_id = call.original["id"]
             tool_start_t = time.perf_counter()
             status = "SUCCESS"
             request_key = None
@@ -206,9 +209,6 @@ class ToolExecutor:
                 if call_id not in pre_announced_ids:
                     yield {'type': 'tool_start', 'tool': tool_name, 'args': tool_args}
 
-                definition = tool_registry.get_definition(tool_name)
-                if definition is None:
-                    raise ValueError("Unknown tool")
                 observation = await self.invoke(definition, tool_args)
             except asyncio.TimeoutError:
                 status = "TIMEOUT"
@@ -252,11 +252,8 @@ class ToolExecutor:
                 yield {'type': 'space_progress_updated', 'space_id': str(self.space_id), 'result': observation}
 
             # Append tool observation to conversation for next model step
-            model_result = observation
-            if tool_name == "search_web" and isinstance(observation, list):
-                model_result = search_results_for_model(observation)
-            elif tool_name in ("render_inline_ui", "manage_artifact"):
-                model_result = ui_tool_result_for_model(tool_name, observation)
+            formatter = definition.format_result
+            model_result = formatter(observation) if formatter else observation
             obs_content = json.dumps(model_result, ensure_ascii=False) if not isinstance(model_result, str) else model_result
             messages.append(LLMMessage(
                 role=Role.TOOL,

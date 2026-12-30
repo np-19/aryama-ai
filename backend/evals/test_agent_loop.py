@@ -196,9 +196,9 @@ async def test_reply_at_output_cap_is_marked_cut_off():
 async def _run_signed_in_web(provider, dispatch, persist, audit, *, prompt="What's the match result?",
                              history=None, space_id=None, regenerate_message_id=None, attachments=None):
     with patch("app.orchestrator.agent.LLMProviderRegistry.get_provider", return_value=provider), \
-         patch.object(AgentOrchestrator, "_build_memory_context", AsyncMock(return_value=dict(EMPTY_MEMORY))), \
-         patch.object(AgentOrchestrator, "_fetch_space_and_session_context", AsyncMock(return_value=dict(EMPTY_SCOPE))), \
-         patch.object(AgentOrchestrator, "_load_context_summary", AsyncMock(return_value=("", None))), \
+         patch("app.services.memory_context.MemoryContext.load", AsyncMock(return_value=dict(EMPTY_MEMORY))), \
+         patch("app.orchestrator.turn_context.TurnContext.load_scope", AsyncMock(return_value=dict(EMPTY_SCOPE))), \
+         patch("app.orchestrator.turn_context.TurnContext.load_summary", AsyncMock(return_value=("", None))), \
          patch.object(ChatTurnPersistence, "save_reply", persist), \
          patch("app.orchestrator.tool_executor.AsyncSessionLocal"), \
          patch("app.orchestrator.tool_executor.AuditLogger.log_call", audit), \

@@ -1,5 +1,5 @@
 from typing import Literal, Callable, Any, Dict, List, Optional
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 GUEST_ALLOWED_TOOLS = frozenset({
     "calculator",
@@ -17,6 +17,9 @@ class ToolDefinition(BaseModel):
     name: str
     description: str
     parameters_schema: Dict[str, Any]
+    parameters_model: type[BaseModel] = Field(exclude=True)
+    free_once_by: str | None = None
+    format_result: Callable[[Any], Any] | None = Field(default=None, exclude=True)
     is_safe: bool = True
     scope: ToolScope = "public"
     timeout_seconds: float = 10.0
@@ -34,6 +37,8 @@ class ToolRegistry:
         is_safe: bool = True,
         timeout_seconds: float = 10.0,
         scope: ToolScope = "public",
+        free_once_by: str | None = None,
+        format_result: Callable[[Any], Any] | None = None,
     ):
         """Decorator to register a function as an agent tool with Pydantic parameter schema."""
         def decorator(func: Callable):
@@ -68,6 +73,9 @@ class ToolRegistry:
                 scope=scope,
                 description=description,
                 parameters_schema=clean_schema,
+                parameters_model=parameters_model,
+                free_once_by=free_once_by,
+                format_result=format_result,
                 is_safe=is_safe,
                 timeout_seconds=timeout_seconds
             )

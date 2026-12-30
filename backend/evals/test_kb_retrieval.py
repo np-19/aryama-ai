@@ -308,11 +308,12 @@ async def test_read_space_source_paginates_and_reports_pending(kb_sqlite_db):
 
 @pytest.mark.asyncio
 async def test_plan_kb_preretrieval_modes_and_rewriter_fallback(monkeypatch):
-    orch = AgentOrchestrator(db=None, session_id="s1", user_id="u1", space_id="sp1")
+    from app.services.knowledge_retrieval import KnowledgeRetrieval
+    retrieval = KnowledgeRetrieval(session_id="s1", user_id="u1", space_id="sp1")
 
     # 1. Small corpus -> full_context
     small_scope = {**EMPTY_SCOPE, "total_ready_chars": 3500, "total_ready_chunks": 3, "space_sources": [{"title": "Doc.pdf", "kind": "file", "status": "ready", "filenames": ["Doc.pdf"]}]}
-    p1 = await orch._plan_kb_preretrieval("how does auth work?", [], small_scope)
+    p1 = await retrieval.plan("how does auth work?", [], small_scope)
     assert p1["mode"] == "full_context"
 
     # 2. Large corpus + page range -> read_pages
@@ -322,17 +323,17 @@ async def test_plan_kb_preretrieval_modes_and_rewriter_fallback(monkeypatch):
         "total_ready_chunks": 30,
         "space_sources": [{"title": "Spec.pdf", "kind": "file", "status": "ready", "filenames": ["Spec.pdf"], "preview": "API auth spec"}],
     }
-    p2 = await orch._plan_kb_preretrieval("explain pages 4-6 of Spec.pdf", [], large_scope)
+    p2 = await retrieval.plan("explain pages 4-6 of Spec.pdf", [], large_scope)
     assert p2["mode"] == "read_pages" and p2["document_name"] == "Spec.pdf" and (p2["page_start"], p2["page_end"]) == (4, 6)
 
     # 3. Large corpus + summary prompt -> overview
-    p3 = await orch._plan_kb_preretrieval("Summarize the files and context available in this Space.", [], large_scope)
+    p3 = await retrieval.plan("Summarize the files and context available in this Space.", [], large_scope)
     assert p3["mode"] == "overview"
 
     # 4. Large corpus + conversational prompt -> rewriter timeout falls back to cleaned domain query (not raw prompt)
     monkeypatch.setattr("app.orchestrator.agent.settings.GEMINI_API_KEY", "fake-key")
-    monkeypatch.setattr("app.orchestrator.turn_context.generate_with_gemini_fallback", AsyncMock(side_effect=TimeoutError()))
-    p4 = await orch._plan_kb_preretrieval("Based on the uploaded files, please explain token rotation.", [], large_scope)
+    monkeypatch.setattr("app.services.knowledge_retrieval.generate_with_gemini_fallback", AsyncMock(side_effect=TimeoutError()))
+    p4 = await retrieval.plan("Based on the uploaded files, please explain token rotation.", [], large_scope)
     assert p4["mode"] == "search"
     assert "uploaded" not in p4["queries"][0].lower()
     assert "token" in p4["queries"][0].lower() and "rotation" in p4["queries"][0].lower()
@@ -366,9 +367,9 @@ async def test_space_context_placement_manifest_and_always_search_false():
     }
 
     with patch("app.orchestrator.agent.LLMProviderRegistry.get_provider", return_value=CaptureProvider()), \
-         patch.object(AgentOrchestrator, "_build_memory_context", AsyncMock(return_value=dict(EMPTY_MEMORY))), \
-         patch.object(AgentOrchestrator, "_fetch_space_and_session_context", AsyncMock(return_value=scope_false)), \
-         patch.object(AgentOrchestrator, "_load_context_summary", AsyncMock(return_value=("", None))), \
+         patch("app.services.memory_context.MemoryContext.load", AsyncMock(return_value=dict(EMPTY_MEMORY))), \
+         patch("app.orchestrator.turn_context.TurnContext.load_scope", AsyncMock(return_value=scope_false)), \
+         patch("app.orchestrator.turn_context.TurnContext.load_summary", AsyncMock(return_value=("", None))), \
          patch("app.orchestrator.agent.ChatTurnPersistence.save_reply", AsyncMock(return_value="m1")):
         orch = AgentOrchestrator(db=None, session_id="00000000-0000-0000-0000-000000000001", user_id="00000000-0000-0000-0000-000000000002", space_id="00000000-0000-0000-0000-000000000003")
         events = [raw async for raw in orch.run_stream("How does retry backoff work?")]

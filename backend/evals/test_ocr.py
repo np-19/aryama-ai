@@ -198,6 +198,7 @@ async def test_store_chat_uploads_preserves_guest_ocr_metadata():
         "ocr_warnings": ["Page 2 skipped"],
     }
     stored = await _store_chat_uploads(
+        stored=[],
         db=None,
         user_id=None,
         session_id="guest-1",

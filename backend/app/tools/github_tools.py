@@ -1,4 +1,5 @@
 """Read-only live GitHub agent tools scoped strictly to attached Space repositories."""
+import asyncio
 from typing import Any, Dict, Literal, Optional
 from urllib.parse import quote
 import uuid
@@ -8,12 +9,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import SpaceSource
 from app.orchestrator.registry import tool_registry
-from app.services.github_client import GitHubClient
+from app.services.github_client import GitHubClient, GitHubApiError
+from app.services.github_search import in_scope, search, snapshots
 from app.services.github_config import read_github_config
 from app.services.github_connections import resolve_github_access_token
 
 GITHUB_TOOL_NAMES = frozenset({
     "github_list_tree",
+    "github_search_code",
     "github_read_file",
     "github_list_commits",
     "github_get_pr_or_issue",
@@ -67,7 +70,7 @@ async def _resolve_space_github_repo(
         for r in rows:
             cfg = r.config or {}
             full = f"{cfg.get('owner', '')}/{cfg.get('repo', '')}".lower()
-            if full == requested or str(cfg.get("repo", "")).lower() == requested:
+            if str(r.id) == requested or full == requested or str(cfg.get("repo", "")).lower() == requested:
                 target = r
                 break
         if not target:
@@ -101,6 +104,7 @@ async def _resolve_space_github_repo(
     return {
         "ok": True,
         "data": {
+            "scope": (uid, sid, str(target.id)),
             "client": gh_client,
             "owner": owner,
             "repo": repo,
@@ -109,6 +113,44 @@ async def _resolve_space_github_repo(
             "token": token,
         },
     }
+
+
+class GitHubSearchInput(BaseModel):
+    query: str = Field(min_length=1, max_length=200, description="One literal identifier, phrase or error message.")
+    repo: Optional[str] = Field(default=None, description="Attached owner/repo or source ID.")
+    path: Optional[str] = Field(default=None, description="Optional repository-relative directory or file.")
+    limit: int = Field(default=12, ge=1, le=30)
+
+
+@tool_registry.register(
+    name="github_search_code",
+    scope="github",
+    description="Find literal text case-insensitively in attached repository code and docs. Returns paths, lines and commit links. Read relevant sections with github_read_file.",
+    parameters_model=GitHubSearchInput,
+    timeout_seconds=60,
+)
+async def github_search_code(query: str, repo=None, path=None, limit=12, db=None, user_id=None,
+                             space_id=None, github_client=None, **kwargs):
+    if not query.strip() or len(query) > 200 or any(c in query for c in "\r\n\x00"):
+        return {"error": "Use one nonempty line of up to 200 characters."}
+    resolved = await _resolve_space_github_repo(db, user_id, space_id, repo, github_client=github_client)
+    if not resolved["ok"]:
+        return resolved["error"]
+    d = resolved["data"]
+    sub = (path or "").strip("/") or d["path_prefix"]
+    if sub and not in_scope(sub, d["path_prefix"]):
+        return {"error": "Invalid repository file path."}
+    try:
+        sha = await d["client"].get_branch_head_sha(d["owner"], d["repo"], d["branch"], token=d["token"])
+        snapshot = await snapshots.get(d, sha)
+        result = await asyncio.to_thread(
+            search, snapshot, f"{d['owner']}/{d['repo']}", sha, sub, query, min(30, max(1, limit))
+        )
+        return {**result, "branch": d["branch"]}
+    except (GitHubApiError, ValueError) as exc:
+        return {"error": str(exc)}
+    except Exception:
+        return {"error": "Could not search this snapshot. Use github_list_tree and github_read_file."}
 
 
 class GitHubListTreeInput(BaseModel):
@@ -143,6 +185,8 @@ async def github_list_tree(
         sha = await d["client"].get_branch_head_sha(d["owner"], d["repo"], d["branch"], token=d["token"])
         tree_res = await d["client"].get_recursive_tree(d["owner"], d["repo"], sha, token=d["token"])
         sub = (path or "").strip().strip("/")
+        if sub and not in_scope(sub, d["path_prefix"]):
+            return {"error": "Invalid repository file path."}
         filter_prefix = sub or d["path_prefix"]
         limit = min(200, max(1, int(max_entries or 120)))
         matched = [
@@ -196,7 +240,7 @@ async def github_read_file(
         return resolved["error"]
     d = resolved["data"]
     file_path = (path or "").strip().lstrip("/")
-    if not file_path or ".." in file_path:
+    if not in_scope(file_path, d["path_prefix"]):
         return {"error": "Invalid repository file path."}
 
     try:
@@ -253,6 +297,9 @@ async def github_list_commits(
         return resolved["error"]
     d = resolved["data"]
     clean_path = (path or "").strip().lstrip("/") or None
+    if clean_path and not in_scope(clean_path, d["path_prefix"]):
+        return {"error": "Invalid repository file path."}
+    clean_path = clean_path or d["path_prefix"] or None
     clamped = min(20, max(1, int(limit or 10)))
     try:
         commits = await d["client"].list_commits(

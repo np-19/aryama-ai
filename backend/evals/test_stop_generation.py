@@ -12,7 +12,6 @@ from app.orchestrator.agent import AgentOrchestrator
 from app.providers.base import BaseLLMProvider
 from app.providers.models import LLMChunk, LLMChunkType
 
-AGENT = "app.orchestrator.agent.AgentOrchestrator"
 TURN = "app.services.chat_turns.ChatTurnPersistence"
 EMPTY_MEMORY = {"memory_enabled": False, "core_profile": "", "space_profile": "", "recent_digest": "", "references": []}
 EMPTY_SCOPE = {"space_name": None, "space_instruction": "", "space_files": [], "session_files": [],
@@ -36,9 +35,9 @@ async def stop_after(tokens, *, undo_on_stop=True):
     discard = AsyncMock(return_value=None)
     patches = [
         patch("app.orchestrator.agent.LLMProviderRegistry.get_provider", return_value=SlowProvider(tokens)),
-        patch(f"{AGENT}._build_memory_context", AsyncMock(side_effect=lambda: dict(EMPTY_MEMORY, references=[]))),
-        patch(f"{AGENT}._fetch_space_and_session_context", AsyncMock(side_effect=lambda: dict(EMPTY_SCOPE))),
-        patch(f"{AGENT}._load_context_summary", AsyncMock(return_value=("", None))),
+        patch("app.services.memory_context.MemoryContext.load", AsyncMock(side_effect=lambda prompt: dict(EMPTY_MEMORY, references=[]))),
+        patch("app.orchestrator.turn_context.TurnContext.load_scope", AsyncMock(side_effect=lambda: dict(EMPTY_SCOPE))),
+        patch("app.orchestrator.turn_context.TurnContext.load_summary", AsyncMock(return_value=("", None))),
         patch(f"{TURN}.save_reply", persist),
         patch(f"{TURN}.discard_unanswered_prompt", discard),
     ]
@@ -93,14 +92,14 @@ async def test_stop_before_text_while_regenerating_keeps_the_message():
 @pytest.mark.asyncio
 async def test_stop_while_preparing_the_turn_undoes_the_message():
     """Stop before the model is called (memory/documents still loading)."""
-    async def slow_memory(self):
+    async def slow_memory(self, prompt):
         await asyncio.sleep(30)
 
     persist = AsyncMock(return_value=None)
     discard = AsyncMock(return_value=None)
     patches = [
         patch("app.orchestrator.agent.LLMProviderRegistry.get_provider", return_value=SlowProvider([])),
-        patch(f"{AGENT}._build_memory_context", slow_memory),
+        patch("app.services.memory_context.MemoryContext.load", slow_memory),
         patch(f"{TURN}.save_reply", persist),
         patch(f"{TURN}.discard_unanswered_prompt", discard),
     ]
@@ -133,9 +132,9 @@ async def test_stop_as_stream_close_keeps_the_text_so_far():
     discard = AsyncMock(return_value=None)
     patches = [
         patch("app.orchestrator.agent.LLMProviderRegistry.get_provider", return_value=SlowProvider(["HTTPS ", "is"])),
-        patch(f"{AGENT}._build_memory_context", AsyncMock(side_effect=lambda: dict(EMPTY_MEMORY, references=[]))),
-        patch(f"{AGENT}._fetch_space_and_session_context", AsyncMock(side_effect=lambda: dict(EMPTY_SCOPE))),
-        patch(f"{AGENT}._load_context_summary", AsyncMock(return_value=("", None))),
+        patch("app.services.memory_context.MemoryContext.load", AsyncMock(side_effect=lambda prompt: dict(EMPTY_MEMORY, references=[]))),
+        patch("app.orchestrator.turn_context.TurnContext.load_scope", AsyncMock(side_effect=lambda: dict(EMPTY_SCOPE))),
+        patch("app.orchestrator.turn_context.TurnContext.load_summary", AsyncMock(return_value=("", None))),
         patch(f"{TURN}.save_reply", persist),
         patch(f"{TURN}.discard_unanswered_prompt", discard),
     ]

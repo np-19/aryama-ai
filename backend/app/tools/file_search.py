@@ -74,7 +74,7 @@ def _build_scope_filter(
     if not scope_clauses:
         scope_clauses.append(Document.space_id.is_(None) & Document.session_id.is_(None))
 
-    base_filter = or_(*scope_clauses)
+    base_filter = or_(*scope_clauses) & (Document.source_kind != "github_file")
     if user_id:
         try:
             base_filter = base_filter & (Document.user_id == uuid.UUID(str(user_id)))
@@ -92,7 +92,7 @@ def _build_scope_filter(
     if source_kind and source_kind.strip():
         sk = source_kind.strip().lower()
         if sk in ("github_repo", "github"):
-            base_filter = base_filter & Document.source_kind.in_(["github_file", "github_issue", "github_pr"])
+            base_filter = base_filter & Document.source_kind.in_(["github_issue", "github_pr"])
         else:
             base_filter = base_filter & (Document.source_kind == sk)
 
@@ -170,7 +170,7 @@ class FileSearchInput(BaseModel):
     name="search_knowledge_base",
     scope="documents",
     description=(
-        "Search sources attached to this Space or chat (files, notes, web URLs, and GitHub repositories). Returns passages with citations."
+        "Search sources attached to this Space or chat (files, notes, web URLs, and synced GitHub issues/PRs). For code use github_search_code."
     ),
     parameters_model=FileSearchInput,
     is_safe=True,
@@ -203,7 +203,9 @@ async def search_knowledge_base(
 
         clean_q = (query or "").strip()
         query_vector = None
-        if clean_q:
+        if source_kind == "github_file":
+            return [{"message": "Search repository files with github_search_code."}]
+        if clean_q and not (source_kind or "").startswith("github"):
             try:
                 query_vector = await asyncio.wait_for(get_embedding(clean_q), timeout=2.5)
             except Exception as emb_err:

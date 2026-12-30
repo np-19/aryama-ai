@@ -125,20 +125,20 @@ async def test_recall_quality_and_space_policy(account):
     ])
     await db.commit()
     agent = AgentOrchestrator(db, str(uuid4()), str(user.id), provider=Mock())
-    with patch("app.orchestrator.turn_context.get_embedding", return_value=VECTOR):
-        ctx = await agent._build_memory_context("FastAPI")
+    with patch("app.services.memory_context.get_embedding", return_value=VECTOR):
+        ctx = await agent.memory.load("FastAPI")
         assert "Uses FastAPI" in ctx["core_profile"] and "Python backend" in ctx["core_profile"]
         assert "Travel" not in ctx["core_profile"] and "project" not in ctx["core_profile"]
         assert len(ctx["core_profile"]) < 3000
         agent.space_id = str(space.id)
-        ctx = await agent._build_memory_context("FastAPI")
+        ctx = await agent.memory.load("FastAPI")
         assert not ctx["core_profile"] and "project" in ctx["space_profile"]
         space.memory_mode = "off"
         await db.commit()
-        assert not (await agent._build_memory_context("FastAPI"))["memory_enabled"]
+        assert not (await agent.memory.load("FastAPI"))["memory_enabled"]
         agent.space_id = None
         agent.memory_excluded = True
-        assert not (await agent._build_memory_context("FastAPI"))["memory_enabled"]
+        assert not (await agent.memory.load("FastAPI"))["memory_enabled"]
 
 
 async def test_temporary_chat_visibility_and_cleanup(account):
@@ -172,7 +172,7 @@ async def test_disabled_learning_and_history_do_not_reappear(account):
     user.memory_history = False
     await db.commit()
     agent = AgentOrchestrator(db, str(uuid4()), str(user.id), provider=Mock())
-    assert not (await agent._build_memory_context())["recent_digest"]
+    assert not (await agent.memory.load())["recent_digest"]
     result = await remember_fact("A guess", db=db, user_id=user.id, allow_learning=False)
     assert result["status"] == "LEARNING_DISABLED"
 
@@ -254,9 +254,9 @@ async def test_unrelated_recall_excludes_shared_instruction_words(account):
     unrelated = [0.6, 0.8] + [0.0] * 1022
     prompt = "What is my synthetic telescope named? Answer with only the identifier or UNKNOWN."
     agent = AgentOrchestrator(db, str(uuid4()), str(user.id), provider=Mock())
-    with patch("app.orchestrator.turn_context.get_embedding", return_value=unrelated), \
+    with patch("app.services.memory_context.get_embedding", return_value=unrelated), \
          patch("app.tools.memory_tool.get_embedding", return_value=unrelated):
-        assert "RA91" not in (await agent._build_memory_context(prompt))["core_profile"]
+        assert "RA91" not in (await agent.memory.load(prompt))["core_profile"]
         assert await search_memories(prompt, db=db, user_id=user.id) == []
 
 
@@ -298,10 +298,10 @@ async def test_warm_query_reranks_live_facts_after_forgetting(account):
     await db.commit()
     agent = AgentOrchestrator(db, str(uuid4()), str(user.id), provider=Mock())
     query = "What is my feathered companion's identifier?"
-    with patch("app.orchestrator.turn_context.get_embedding", return_value=VECTOR) as embed, \
+    with patch("app.services.memory_context.get_embedding", return_value=VECTOR) as embed, \
          patch("app.tools.memory_tool.get_embedding", return_value=VECTOR) as tool_embed:
-        cold = await agent._build_memory_context(query)
-        warm = await agent._build_memory_context(query)
+        cold = await agent.memory.load(query)
+        warm = await agent.memory.load(query)
         assert "OR97" in cold["core_profile"]
         assert warm == cold
         assert embed.await_count == 1
@@ -309,7 +309,7 @@ async def test_warm_query_reranks_live_facts_after_forgetting(account):
 
         assert await service.delete_memory_with_tombstone(db, user.id, saved["memory_id"], forget_everywhere=True)
         await db.commit()
-        assert "OR97" not in (await agent._build_memory_context(query))["core_profile"]
+        assert "OR97" not in (await agent.memory.load(query))["core_profile"]
         assert await search_memories(query, db=db, user_id=user.id) == []
         assert embed.await_count == 1
         tool_embed.assert_not_called()
@@ -326,22 +326,22 @@ async def test_cold_exact_lookup_skips_embedding_only_for_one_confirmed_fact(acc
     db.add(original)
     await db.commit()
 
-    with patch("app.orchestrator.turn_context.get_embedding", return_value=VECTOR) as embed:
-        assert "ZONE91" in (await agent._build_memory_context(query))["core_profile"]
+    with patch("app.services.memory_context.get_embedding", return_value=VECTOR) as embed:
+        assert "ZONE91" in (await agent.memory.load(query))["core_profile"]
         embed.assert_not_called()
         paraphrase = "How do I compose an account of each getaway?"
-        assert "ZONE91" in (await agent._build_memory_context(paraphrase))["core_profile"]
+        assert "ZONE91" in (await agent.memory.load(paraphrase))["core_profile"]
         assert embed.await_count == 1
 
         db.add(UserMemory(user_id=user.id, fact_content="Previous expedition report format identifier was KITE98.",
                           source_type="explicit", embedding=VECTOR))
         await db.commit()
-        assert "ZONE91" in (await agent._build_memory_context(query))["core_profile"]
+        assert "ZONE91" in (await agent.memory.load(query))["core_profile"]
         assert embed.await_count == 2
 
         assert await service.delete_memory_with_tombstone(db, user.id, original.id, forget_everywhere=True)
         await db.commit()
-        assert "ZONE91" not in (await agent._build_memory_context(query))["core_profile"]
+        assert "ZONE91" not in (await agent.memory.load(query))["core_profile"]
 
 
 @pytest.mark.parametrize("query", [
@@ -355,8 +355,8 @@ async def test_complex_or_underspecified_lookup_keeps_semantic_search(account, q
                       source_type="explicit", embedding=VECTOR))
     await db.commit()
     agent = AgentOrchestrator(db, str(uuid4()), str(user.id), provider=Mock())
-    with patch("app.orchestrator.turn_context.get_embedding", return_value=VECTOR) as embed:
-        await agent._build_memory_context(query)
+    with patch("app.services.memory_context.get_embedding", return_value=VECTOR) as embed:
+        await agent.memory.load(query)
         embed.assert_awaited_once()
 
 
@@ -375,8 +375,8 @@ async def test_report_format_paraphrase_selects_the_right_fact_and_respects_dele
     await db.commit()
     agent = AgentOrchestrator(db, str(uuid4()), str(user.id), provider=Mock())
     prompt = "Which named layout do I use to write up make-believe journeys? Give the code alone, or UNKNOWN."
-    with patch("app.orchestrator.turn_context.get_embedding", return_value=VECTOR) as embed:
-        context = await agent._build_memory_context(prompt)
+    with patch("app.services.memory_context.get_embedding", return_value=VECTOR) as embed:
+        context = await agent.memory.load(prompt)
         assert [fact["id"] for fact in context["references"]] == [str(template.id)]
         embed.assert_not_called()
 
@@ -386,13 +386,13 @@ async def test_report_format_paraphrase_selects_the_right_fact_and_respects_dele
         )
         db.add(alternative)
         await db.commit()
-        context = await agent._build_memory_context(prompt)
+        context = await agent.memory.load(prompt)
         embed.assert_awaited_once()
         assert "MOSS27" in context["core_profile"] and "VIOLET19" in context["core_profile"]
 
         assert await service.delete_memory_with_tombstone(db, user.id, template.id, forget_everywhere=True)
         await db.commit()
-        context = await agent._build_memory_context(prompt)
+        context = await agent.memory.load(prompt)
         assert [fact["id"] for fact in context["references"]] == [str(alternative.id)]
         assert "MOSS27" not in context["core_profile"]
 
@@ -424,9 +424,9 @@ async def test_paraphrase_recall_requires_the_right_property_and_scope(account):
     ) is None
 
     agent = AgentOrchestrator(db, str(uuid4()), str(user.id), provider=Mock())
-    with patch("app.orchestrator.turn_context.get_embedding", return_value=VECTOR) as embed:
-        assert "COBALT82" in (await agent._build_memory_context(prompt))["core_profile"]
+    with patch("app.services.memory_context.get_embedding", return_value=VECTOR) as embed:
+        assert "COBALT82" in (await agent.memory.load(prompt))["core_profile"]
         embed.assert_not_called()
         assert await service.delete_memory_with_tombstone(db, user.id, color.id, forget_everywhere=True)
         await db.commit()
-        assert "COBALT82" not in str(await agent._build_memory_context(prompt))
+        assert "COBALT82" not in str(await agent.memory.load(prompt))

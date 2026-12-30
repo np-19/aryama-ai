@@ -1,4 +1,5 @@
 import asyncio
+from dataclasses import dataclass
 from datetime import datetime, timezone
 import email.utils
 import logging
@@ -13,15 +14,43 @@ from app.providers.error_logging import format_error
 logger = logging.getLogger(__name__)
 
 _http_client: Optional[httpx.AsyncClient] = None
-_rate_limit_until: float = 0.0
-_consecutive_rate_limits: int = 0
+
+
+@dataclass
+class EmbeddingCooldown:
+    until: float = 0.0
+    consecutive: int = 0
+
+    async def ready(self, max_wait: float | None) -> bool:
+        # A concurrent 429 can extend the deadline while a batch is asleep.
+        while (remaining := self.until - time.monotonic()) > 0:
+            if max_wait is not None and remaining > max_wait:
+                return False
+            await asyncio.sleep(remaining)
+        return True
+
+    def throttle(self, retry_after: float | None, attempt: int, base: float, cap: float) -> float:
+        now = time.monotonic()
+        if now >= self.until:
+            self.consecutive = min(self.consecutive + 1, 8)
+        delay = retry_delay(max(attempt, self.consecutive - 1), base, cap)
+        self.until = max(self.until, now + min(max(retry_after or 0.0, delay), 60.0))
+        return self.until - now
+
+    def succeeded(self, started: float) -> None:
+        if started >= self.until:
+            self.reset()
+
+    def reset(self) -> None:
+        self.until = 0.0
+        self.consecutive = 0
+
+
+_cooldown = EmbeddingCooldown()
 
 
 def reset_embeddings_rate_limit() -> None:
-    """Clears the shared Cloudflare embeddings rate-limit cooldown state."""
-    global _rate_limit_until, _consecutive_rate_limits
-    _rate_limit_until = 0.0
-    _consecutive_rate_limits = 0
+    _cooldown.reset()
 
 
 def _get_http_client() -> httpx.AsyncClient:
@@ -86,7 +115,6 @@ async def _cloudflare_embed_batch(
     max_wait_on_rate_limit: Optional[float] = None,
 ) -> Optional[List[Optional[List[float]]]]:
     """Generates 1024-dim embeddings via Cloudflare Workers AI OpenAI-compatible endpoint."""
-    global _rate_limit_until, _consecutive_rate_limits
     if not _cloudflare_configured() or not texts:
         return None
     account_id = settings.CLOUDFLARE_ACCOUNT_ID.strip()
@@ -102,17 +130,10 @@ async def _cloudflare_embed_batch(
     }
     client = _get_http_client()
     for attempt in range(max_attempts):
-        while True:
-            remaining = _rate_limit_until - time.monotonic()
-            if remaining <= 0:
-                break
-            if max_wait_on_rate_limit is not None and remaining > max_wait_on_rate_limit:
-                logger.warning(
-                    "Cloudflare embeddings in %.1fs cooldown; skipping interactive embedding.",
-                    remaining,
-                )
-                return None
-            await asyncio.sleep(remaining)
+        if not await _cooldown.ready(max_wait_on_rate_limit):
+            logger.warning("Cloudflare cooldown exceeds interactive embedding wait limit.")
+            return None
+        started = time.monotonic()
         try:
             res = await client.post(url, headers=headers, json=payload)
             if res.status_code in (400, 413) and len(texts) > 1:
@@ -134,13 +155,9 @@ async def _cloudflare_embed_batch(
                 combined = left + right
                 return combined if any(v is not None for v in combined) else None
             if res.status_code == 429:
-                now = time.monotonic()
-                retry_after = _parse_retry_after(res.headers.get("retry-after"))
-                if now >= _rate_limit_until or _consecutive_rate_limits == 0:
-                    _consecutive_rate_limits = min(_consecutive_rate_limits + 1, 8)
-                backoff_s = retry_delay(max(attempt, _consecutive_rate_limits - 1), base_delay, max_delay)
-                wait_s = min(max(retry_after or 0.0, backoff_s), 60.0)
-                _rate_limit_until = max(_rate_limit_until, now + wait_s)
+                wait_s = _cooldown.throttle(
+                    _parse_retry_after(res.headers.get("retry-after")), attempt, base_delay, max_delay
+                )
                 if attempt + 1 < max_attempts:
                     if max_wait_on_rate_limit is not None and wait_s > max_wait_on_rate_limit:
                         logger.warning(
@@ -159,8 +176,7 @@ async def _cloudflare_embed_batch(
                 await asyncio.sleep(retry_delay(attempt, base_delay, max_delay))
                 continue
             res.raise_for_status()
-            _consecutive_rate_limits = 0
-            _rate_limit_until = 0.0
+            _cooldown.succeeded(started)
             data = res.json().get("data")
             if not isinstance(data, list) or len(data) != len(texts):
                 return None

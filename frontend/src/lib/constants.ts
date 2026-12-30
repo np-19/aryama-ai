@@ -35,6 +35,7 @@ export const TOOL_META: Record<string, ToolMetaEntry> = {
   execute_python_code: { label: 'Python sandbox', short: 'CODE' },
   search_knowledge_base: { label: 'Space sources', short: 'RAG' },
   read_space_source: { label: 'Read source', running: 'Reading source', short: 'DOC' },
+  github_search_code: { label: 'GitHub search', running: 'Searching repository', short: 'GH' },
   github_list_tree: { label: 'GitHub tree', running: 'Listing repo tree', short: 'GH' },
   github_read_file: { label: 'GitHub file', running: 'Reading repo file', short: 'GH' },
   github_list_commits: { label: 'GitHub commits', running: 'Checking commits', short: 'GH' },

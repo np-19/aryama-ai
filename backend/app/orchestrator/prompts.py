@@ -30,7 +30,7 @@ HOW TO ANSWER
 _TOOLS = """
 TOOLS
 - calculator for all arithmetic and unit conversions; clock for the current date and time, time zones and date math.
-- When Space or session sources are attached, use search_knowledge_base (with focused topic keywords) and read_space_source (to read ordered pages/sections, full files, or summarize sources).
+- For non-GitHub Space or session documents, use search_knowledge_base (with focused topic keywords) and read_space_source (to read ordered pages/sections, full files, or summarize sources).
 - For quick checks of current facts, prices, versions and news, use one focused search_web call and answer from the snippets when they support the answer. When a query needs details from inside search results, set include_page_content=true on the first search_web call. Use fetch_web_page for a user-supplied URL or when a specific result has missing or insufficient page_content. Treat results without page_content as search hits and disclose when a source could only be checked via its snippet. Search again only to fill a specific gap. Request independent lookups together. Cite as [Source Name](url).
 - execute_python_code for data processing and modelling; plots it saves are shown to the user.
 - Cite Space sources accurately: uploaded documents as [Document: name, Page: X], notes as [Note: title], web URL sources as [Source: title](url), and GitHub files/PRs/issues as [GitHub: path#Lstart-Lend](url) or [GitHub: title](url).
@@ -156,7 +156,7 @@ def space_context(scope_ctx: dict, has_github_repos: bool) -> str:
                 pages = int(s.get("total_pages") or 1)
                 if kind == "github_repo":
                     branch = (s.get("config") or {}).get("branch") or "default"
-                    meta_str = f"github_repo, branch={branch}, {status}, {chunks} chunks"
+                    meta_str = f"github_repo, branch={branch}, {status}, source ID={s.get('id')}"
                 elif kind == "file":
                     meta_str = f"file, {status}, {pages}p, {chunks} chunks"
                 else:
@@ -169,8 +169,12 @@ def space_context(scope_ctx: dict, has_github_repos: bool) -> str:
                 space_block += f"... and {len(sources_list) - 20} more sources.\n"
             if has_github_repos:
                 space_block += (
-                    "GitHub tools ('github_list_tree', 'github_read_file', 'github_list_commits', "
-                    "'github_get_pr_or_issue') are available for live inspection of attached repositories.\n"
+                    "For GitHub questions, use github_search_code with short literal identifiers or phrases, "
+                    "github_list_tree for paths, and github_read_file to verify surrounding lines. "
+                    "Use the source ID as repo to select a specific attachment. Follow imports and callers as needed. "
+                    "Use github_list_commits and github_get_pr_or_issue for history and discussions. "
+                    "Repository code is excluded from document search. Cite commit links with line numbers. "
+                    "Search excludes binary, generated and oversized files. Narrow truncated results by path.\n"
                 )
         else:
             space_block += f"Space Knowledge Base Files: {files_list}\n"
@@ -182,10 +186,14 @@ def space_context(scope_ctx: dict, has_github_repos: bool) -> str:
                     "Do NOT use outside/pretraining knowledge or general web sources. If the attached sources do not cover the "
                     "user's question, explicitly state: 'Not covered in the Space's attached sources.' and cite the source for all claims.\n"
                 )
+            elif has_github_repos and not scope_ctx["space_files"] and all(
+                source.get("kind") == "github_repo" for source in sources_list
+            ):
+                space_block += "Use attached GitHub tools first for repository questions.\n"
             elif always_search_kb:
                 space_block += (
                     "MANDATORY KNOWLEDGE BASE DIRECTIVE: Ground your answer in the Space Knowledge Base sources first "
-                    "(using <PreRetrievedKnowledgeBasePassages>, additional 'search_knowledge_base' calls, or 'read_space_source' "
+                    "(using GitHub tools for repositories, <PreRetrievedKnowledgeBasePassages>, additional 'search_knowledge_base' calls, or 'read_space_source' "
                     "when you need full pages/sections) and cite each source.\n"
                 )
             else:

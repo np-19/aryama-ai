@@ -44,6 +44,8 @@ export const stepDetail = (tool: ToolBlockItem | null | undefined): string => {
       const range = pStart !== null ? (pEnd && pEnd !== pStart ? `p. ${pStart}–${pEnd}` : `p. ${pStart}`) : '';
       return [doc, range].filter(Boolean).join(' · ');
     }
+    case 'github_search_code':
+      return typeof args.query === 'string' ? args.query : '';
     case 'github_read_file':
       return typeof args.path === 'string' ? args.path : '';
     case 'github_list_tree':
@@ -98,6 +100,7 @@ const SINGLE_STEP_DONE: Record<string, string> = {
   execute_python_code: 'Ran Python',
   search_knowledge_base: 'Searched sources',
   read_space_source: 'Read source',
+  github_search_code: 'Searched repository',
   github_list_tree: 'Browsed repository',
   github_read_file: 'Read GitHub file',
   github_list_commits: 'Checked commits',
@@ -116,6 +119,7 @@ const SINGLE_STEP_RUNNING: Record<string, string> = {
   execute_python_code: 'Running Python…',
   search_knowledge_base: 'Searching sources…',
   read_space_source: 'Reading source…',
+  github_search_code: 'Searching repository…',
   github_list_tree: 'Browsing repository…',
   github_read_file: 'Reading GitHub file…',
   github_list_commits: 'Checking commits…',

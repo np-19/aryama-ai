@@ -293,6 +293,7 @@ def _search_ddg_fallback(query: str, num_results: int) -> List[Dict[str, str]]:
     scope="web",
     description="Search the web for current events, docs and facts. Can also return extracted page text.",
     parameters_model=WebSearchInput,
+    format_result=lambda rows: search_results_for_model(rows) if isinstance(rows, list) else rows,
     is_safe=True,
     # One Tavily attempt, Serper, Jina, and up to two DuckDuckGo attempts.
     timeout_seconds=DETAILED_SEARCH_TIMEOUT_SECONDS + 4 * WEB_REQUEST_TIMEOUT_SECONDS + 2

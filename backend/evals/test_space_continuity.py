@@ -9,7 +9,8 @@ import pytest
 
 from app.tools import memory_tool
 from app.workers import memory_worker
-from app.orchestrator import agent, turn_context
+from app.orchestrator import agent
+from app.services import memory_context
 from app.db.database import AsyncSessionLocal
 from app.db.models import User, Session, Space, Message, UserMemory
 
@@ -101,8 +102,8 @@ async def test_space_resume_before_summary():
         ])
         await db.flush()
         orchestrator = agent.AgentOrchestrator(db, str(uuid4()), str(uid), str(space), provider=Mock())
-        with patch.object(turn_context, "AsyncSessionLocal", return_value=nullcontext(db)):
-            digest = (await orchestrator._build_memory_context())["recent_digest"]
+        with patch.object(memory_context, "AsyncSessionLocal", return_value=nullcontext(db)):
+            digest = (await orchestrator.memory.load())["recent_digest"]
         assert "I solved FCFS" in digest and "Next try round robin" in digest
         assert "discarded" not in digest
         assert "Outside" not in digest and "unrelated" not in digest
@@ -110,8 +111,8 @@ async def test_space_resume_before_summary():
         for i in range(5):
             db.add(Session(user_id=uid, space_id=space, title=f"Side chat {i}"))
         await db.flush()
-        with patch.object(turn_context, "AsyncSessionLocal", return_value=nullcontext(db)):
-            digest = (await orchestrator._build_memory_context("Continue FCFS"))["recent_digest"]
+        with patch.object(memory_context, "AsyncSessionLocal", return_value=nullcontext(db)):
+            digest = (await orchestrator.memory.load("Continue FCFS"))["recent_digest"]
         assert "Scheduling" in digest and "solved" in digest
         assert "discarded" not in digest and "unrelated" not in digest
 
@@ -126,8 +127,8 @@ async def test_space_resume_before_summary():
         assert result["decision"] == "REPLACE"
         assert not old.is_active and str(old.superseded_by_id) == result["memory_id"]
         await db.flush()
-        with patch.object(turn_context, "AsyncSessionLocal", return_value=nullcontext(db)):
-            resumed = await orchestrator._build_memory_context("Let's continue.")
+        with patch.object(memory_context, "AsyncSessionLocal", return_value=nullcontext(db)):
+            resumed = await orchestrator.memory.load("Let's continue.")
         assert "Scheduling" in resumed["recent_digest"]
         assert "independently" in resumed["space_profile"]
         assert "struggles" not in resumed["space_profile"]

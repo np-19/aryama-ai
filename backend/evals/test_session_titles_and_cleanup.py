@@ -244,9 +244,9 @@ async def test_mid_response_error_discards_turn_instead_of_saving():
 
     with (
         patch("app.orchestrator.agent.LLMProviderRegistry.get_provider", return_value=HalfFailProvider()),
-        patch("app.orchestrator.agent.AgentOrchestrator._build_memory_context", AsyncMock(return_value=empty_memory)),
-        patch("app.orchestrator.agent.AgentOrchestrator._fetch_space_and_session_context", AsyncMock(return_value=empty_scope)),
-        patch("app.orchestrator.agent.AgentOrchestrator._load_context_summary", AsyncMock(return_value=("", None))),
+        patch("app.services.memory_context.MemoryContext.load", AsyncMock(return_value=empty_memory)),
+        patch("app.orchestrator.turn_context.TurnContext.load_scope", AsyncMock(return_value=empty_scope)),
+        patch("app.orchestrator.turn_context.TurnContext.load_summary", AsyncMock(return_value=("", None))),
         patch("app.services.chat_turns.ChatTurnPersistence.save_reply", persist),
         patch("app.services.chat_turns.ChatTurnPersistence.discard_unanswered_prompt", discard),
     ):
@@ -287,9 +287,9 @@ async def test_reasoning_trace_is_persisted_in_reply_metadata():
 
     with (
         patch("app.orchestrator.agent.LLMProviderRegistry.get_provider", return_value=ReasoningProvider()),
-        patch("app.orchestrator.agent.AgentOrchestrator._build_memory_context", AsyncMock(return_value=empty_memory)),
-        patch("app.orchestrator.agent.AgentOrchestrator._fetch_space_and_session_context", AsyncMock(return_value=empty_scope)),
-        patch("app.orchestrator.agent.AgentOrchestrator._load_context_summary", AsyncMock(return_value=("", None))),
+        patch("app.services.memory_context.MemoryContext.load", AsyncMock(return_value=empty_memory)),
+        patch("app.orchestrator.turn_context.TurnContext.load_scope", AsyncMock(return_value=empty_scope)),
+        patch("app.orchestrator.turn_context.TurnContext.load_summary", AsyncMock(return_value=("", None))),
         patch("app.services.chat_turns.ChatTurnPersistence.save_reply", persist),
     ):
         orch = AgentOrchestrator(

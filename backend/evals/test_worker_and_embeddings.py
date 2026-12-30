@@ -56,8 +56,8 @@ async def test_cloudflare_embed_batch_429_exponential_backoff_and_retry_after(mo
     # 1st 429 honors Retry-After=3s (> base 1s); 2nd=2s, 3rd=4s (exponential)
     assert sleeps == [3.0, 2.0, 4.0]
     # Successful 200 clears shared cooldown state
-    assert embeddings._consecutive_rate_limits == 0
-    assert embeddings._rate_limit_until == 0.0
+    assert embeddings._cooldown.consecutive == 0
+    assert embeddings._cooldown.until == 0.0
 
 
 @pytest.mark.asyncio

@@ -270,13 +270,15 @@ class GitHubClient:
             headers["Authorization"] = f"Bearer {token}"
         url = f"{self.config.api_base_url}/repos/{quote(owner, safe='')}/{quote(repo, safe='')}/tarball/{quote(ref, safe='')}"
         async with self._client(45.0, follow_redirects=True) as client:
-            res = await client.get(url, headers=headers)
-        if res.status_code >= 400:
-            raise GitHubApiError(res.status_code, f"Failed to download repository archive ({res.status_code}).")
-        buf = res.content
-        if len(buf) > MAX_TARBALL_BYTES:
-            raise GitHubApiError(413, "Repository archive exceeds 50 MB limit. Narrow the path prefix.")
-        return buf
+            async with client.stream("GET", url, headers=headers) as res:
+                if res.status_code >= 400:
+                    raise GitHubApiError(res.status_code, f"Failed to download repository archive ({res.status_code}).")
+                buf = bytearray()
+                async for chunk in res.aiter_bytes():
+                    if len(buf) + len(chunk) > MAX_TARBALL_BYTES:
+                        raise GitHubApiError(413, "Archive exceeds 50 MiB. Use github_list_tree and github_read_file.")
+                    buf.extend(chunk)
+                return bytes(buf)
 
     async def get_blob_text(self, owner: str, repo: str, blob_sha: str, token: Optional[str] = None) -> str:
         data = await self._api_request(

@@ -25,9 +25,9 @@ from app.services.url_fetch import crawl_url_source
 
 logger = logging.getLogger(__name__)
 
-MAX_REPO_FILES = 300
-MAX_REPO_FILE_BYTES = 256 * 1024
-MAX_REPO_TOTAL_BYTES = 12 * 1024 * 1024
+MAX_REPO_FILES = 20_000
+MAX_REPO_FILE_BYTES = 1024 * 1024
+MAX_REPO_TOTAL_BYTES = 64 * 1024 * 1024
 
 IGNORED_DIRS = frozenset({
     "node_modules", ".git", "dist", "build", ".next", ".nuxt", "vendor",
@@ -72,23 +72,26 @@ def _sha256(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def _looks_binary(buf: bytes) -> bool:
-    return b"\x00" in buf[:4096]
-
-
 def extract_tar_gz_entries(
     tar_gz_bytes: bytes,
     predicate: Callable[[str, int], bool],
 ) -> Dict[str, bytes]:
     extracted: Dict[str, bytes] = {}
-    with tarfile.open(fileobj=io.BytesIO(tar_gz_bytes), mode="r:gz") as tf:
-        for member in tf.getmembers():
+    total = 0
+    with tarfile.open(fileobj=io.BytesIO(tar_gz_bytes), mode="r|gz") as tf:
+        for index, member in enumerate(tf):
+            if index >= 100_000 or tf.offset > 256 * 1024 * 1024:
+                raise ValueError("Archive exceeds expansion limit. Use live tree and file tools.")
             if not member.isfile():
                 continue
-            raw_name = member.name.lstrip("./")
-            rel_path = raw_name.split("/", 1)[1] if "/" in raw_name else raw_name
-            if not rel_path or not predicate(rel_path, member.size):
+            _, _, rel_path = member.name.partition("/")
+            if any(part in {"", ".", ".."} for part in rel_path.split("/")):
                 continue
+            if not predicate(rel_path, member.size):
+                continue
+            total += member.size
+            if len(extracted) >= MAX_REPO_FILES or total > MAX_REPO_TOTAL_BYTES:
+                raise ValueError("Search snapshot too large. Narrow the attached path or use live tree and file tools.")
             f = tf.extractfile(member)
             if f is None:
                 continue
@@ -257,118 +260,17 @@ async def _sync_github_repo_source(
     ):
         raise ValueError("GitHub tree is incomplete. Existing index retained.")
 
-    all_eligible = [
-        entry
+    # The live search tool fetches code on demand. Retire legacy chunks
+    # only within the transaction publishing a verified source revision.
+    file_count = sum(
+        entry["type"] == "blob" and should_index_repo_path(entry["path"], int(entry.get("size") or 0), path_prefix)
         for entry in tree
-        if entry.get("type") == "blob"
-        and should_index_repo_path(str(entry.get("path") or ""), int(entry.get("size") or 0), path_prefix)
-    ]
-    truncated = len(all_eligible) > MAX_REPO_FILES
-    eligible = []
-    remaining = MAX_REPO_TOTAL_BYTES
-    for entry in all_eligible[:MAX_REPO_FILES]:
-        size = int(entry.get("size") or 0)
-        if size > remaining:
-            if not eligible:
-                raise ValueError("Repository index would be incomplete. Narrow the path prefix.")
-            truncated = True
-            break
-        eligible.append(entry)
-        remaining -= size
-
-    existing_files = (await db.execute(
-        select(Document.id, Document.external_path, Document.content_hash).where(
-            Document.source_id == source.id,
-            Document.user_id == source.user_id,
-            Document.source_kind == "github_file",
-        )
-    )).fetchall()
-    existing_by_path = {row.external_path or "": row for row in existing_files}
-    eligible_paths = {str(e["path"]) for e in all_eligible}
-
-    for row in existing_files:
-        if (row.external_path or "") not in eligible_paths:
-            await db.execute(delete(Document).where(Document.id == row.id))
-
-    to_fetch = [
-        entry
-        for entry in eligible
-        if (existing_by_path.get(str(entry["path"])) is None)
-        or (existing_by_path[str(entry["path"])].content_hash != entry.get("sha"))
-    ]
-
-    file_contents: Dict[str, str] = {}
-    if len(to_fetch) > 20:
-        tar_gz = await gh_client.download_tarball(owner, repo, commit_sha, token=token)
-        needed = {str(f["path"]) for f in to_fetch}
-        extracted = await asyncio.to_thread(
-            extract_tar_gz_entries,
-            tar_gz,
-            lambda rel_path, size: rel_path in needed and size <= MAX_REPO_FILE_BYTES,
-        )
-        if needed.difference(extracted):
-            raise ValueError("GitHub archive is incomplete. Existing index retained.")
-        for rel_path, buf in extracted.items():
-            if not _looks_binary(buf):
-                file_contents[rel_path] = buf.decode("utf-8", errors="replace")
-    elif to_fetch:
-        sem = asyncio.Semaphore(4)
-
-        async def _fetch_blob(entry: Dict[str, Any]) -> None:
-            async with sem:
-                text = await gh_client.get_blob_text(owner, repo, str(entry["sha"]), token=token)
-                raw_bytes = text.encode("utf-8", errors="replace")
-                if not _looks_binary(raw_bytes):
-                    file_contents[str(entry["path"])] = text
-
-        await asyncio.gather(*(_fetch_blob(e) for e in to_fetch))
-
+    )
+    await db.execute(delete(Document).where(
+        Document.source_id == source.id, Document.user_id == source.user_id,
+        Document.source_kind == "github_file",
+    ))
     pending_chunks: List[DocumentChunk] = []
-    total_bytes = 0
-    for entry in to_fetch:
-        entry_path = str(entry["path"])
-        text = file_contents.get(entry_path)
-        if text is None or not text.strip():
-            continue
-        total_bytes += len(text.encode("utf-8"))
-        if total_bytes > MAX_REPO_TOTAL_BYTES:
-            raise ValueError("Repository index would be incomplete. Narrow the path prefix.")
-
-        ext = entry_path.rsplit(".", 1)[-1].lower() if "." in entry_path else "txt"
-        canonical_url = f"{repo_meta['html_url']}/blob/{commit_sha}/{entry_path}"
-        raw_chunks = chunk_code_or_markdown(text, path=entry_path)
-        chunks = [
-            {
-                "page_number": 1,
-                "chunk_text": c["chunk_text"],
-                "metadata": {
-                    "path": entry_path,
-                    "start_line": c["start_line"],
-                    "end_line": c["end_line"],
-                    "url": f"{canonical_url}#L{c['start_line']}-L{c['end_line']}",
-                    "source_kind": "github_file",
-                    "repo": f"{owner}/{repo}",
-                    "branch": branch,
-                    "commit_sha": commit_sha,
-                },
-            }
-            for c in raw_chunks
-        ]
-        await ingest_source_document(
-            db,
-            source.user_id,
-            space_id=source.space_id,
-            source_id=source.id,
-            source_kind="github_file",
-            filename=entry_path[:255],
-            file_type=ext[:50],
-            external_path=entry_path,
-            canonical_url=canonical_url,
-            content_hash=str(entry.get("sha") or ""),
-            doc_metadata={"repo": f"{owner}/{repo}", "branch": branch, "commit_sha": commit_sha},
-            chunks=chunks,
-            pending_chunks=pending_chunks,
-        )
 
     existing_issue_pr_docs = (await db.execute(
         select(Document.id, Document.external_path, Document.content_hash).where(
@@ -445,7 +347,6 @@ async def _sync_github_repo_source(
         )
 
     if pending_chunks:
-        await _embed_chunks_concurrently(pending_chunks)
         db.add_all(pending_chunks)
 
     item_count = await db.scalar(
@@ -461,11 +362,13 @@ async def _sync_github_repo_source(
         "branch": branch,
         "is_private": repo_meta["private"],
         "html_url": repo_meta["html_url"],
-        "truncated": truncated,
+        "truncated": False,
+        "retrieval": "live_search",
+        "file_count": file_count,
     }
-    source.status = "partial" if truncated else "ready"
+    source.status = "ready"
     source.sync_cursor = commit_sha
-    source.item_count = int(item_count or 0)
+    source.item_count = file_count + int(item_count or 0)
     source.error_message = None
     source.last_synced_at = datetime.now(timezone.utc)
 

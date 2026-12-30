@@ -221,6 +221,7 @@ class GetUISpecInput(BaseModel):
     scope="ui",
     description="Load the exact syntax, component catalog, and CSS theme variables for a UI tier ('openui', 'widget', 'svg', or 'html') before rendering it.",
     parameters_model=GetUISpecInput,
+    free_once_by="tier",
     is_safe=True,
     timeout_seconds=5.0,
 )
@@ -308,6 +309,7 @@ class ManageArtifactInput(BaseModel):
     scope="ui",
     description="Create or iteratively update a versioned Artifact (interactive HTML/Canvas simulation inline in chat or standalone app in the split-pane workspace). Call get_ui_spec('html') first for HTML apps.",
     parameters_model=ManageArtifactInput,
+    format_result=lambda result: ui_tool_result_for_model("manage_artifact", result),
     is_safe=True,
     timeout_seconds=5.0,
 )

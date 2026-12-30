@@ -94,3 +94,11 @@ Run the memory acceptance suite against a dedicated test database with the schem
 ```
 
 These tests exercise deterministic retrieval, isolation, expiry, corrections, suppression, concurrent delivery and continuity. They do not estimate the accuracy of a live model or measure production request latency.
+
+## GitHub repository search
+
+Sync verifies the branch and tree and records a count of eligible paths. It removes that source's old code documents on the next successful sync. Optional issue and pull request text remains searchable. Repository files do not go through the embedding pipeline.
+
+For each `github_search_code` request, the backend checks access and resolves the current branch head. On a cache miss it downloads the full commit archive, even for a restricted path. It keeps eligible text only within the configured path in process memory for up to five minutes. The cache holds up to eight snapshots and 96 MiB of text per process. Results include commit links and line numbers. Search uses case-insensitive literal matching with ripgrep when installed and a Python fallback otherwise.
+
+Archives are limited to 50 MiB compressed, 256 MiB expanded and 100,000 entries. Search accepts up to 20,000 eligible files totaling 64 MiB, with a 1 MiB per-file limit. Binary files, common dependency and build directories, and lockfiles are skipped. If the archive exceeds a limit, use `github_list_tree` and `github_read_file` for targeted access.

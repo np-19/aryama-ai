@@ -96,7 +96,7 @@ function sourceSubtitle(src: SpaceSource, fileDoc?: SpaceDocument): string {
     return [mode, pages, synced].filter(Boolean).join(' · ');
   }
   const branch = typeof cfg.branch === 'string' && cfg.branch ? cfg.branch : 'default';
-  const items = src.item_count > 0 ? `${src.item_count} indexed` : null;
+  const items = typeof cfg.file_count === 'number' ? pluralize(cfg.file_count, 'file') : 'Live search';
   const synced = src.last_synced_at ? `Synced ${formatRelative(src.last_synced_at)}` : null;
   return [`${branch}`, items, synced].filter(Boolean).join(' · ');
 }
@@ -389,7 +389,7 @@ export const SpaceSources = ({ space, files, sources, hidden }: SpaceSourcesProp
 
     createSource.mutate(payload, {
       onSuccess: () => {
-        toast.success('GitHub repository queued for indexing.');
+        toast.success('GitHub repository queued for sync.');
         setModalMode(null);
       },
       onError: (err) => toast.error(err.message || 'Could not add GitHub repository.'),
@@ -793,7 +793,7 @@ export const SpaceSources = ({ space, files, sources, hidden }: SpaceSourcesProp
         <form onSubmit={submitGitHub} className="workspace-form-dialog-form">
           <div className="workspace-form-dialog-body">
             <p className="workspace-form-intro">
-              Index repository files and docs, plus optionally recent issues and pull requests.
+              Search code and docs on demand. Optionally sync recent issues and pull requests.
             </p>
             <section className="settings-group" aria-labelledby="source-gh-repo-heading">
               <h4 id="source-gh-repo-heading">Repository</h4>
@@ -803,7 +803,7 @@ export const SpaceSources = ({ space, files, sources, hidden }: SpaceSourcesProp
                   description={
                     ghTab === 'connected'
                       ? 'Choose a repository from your connected GitHub account.'
-                      : 'Index any public repository by URL or owner/repo.'
+                      : 'Connect a public repository by URL or owner/repo.'
                   }
                 >
                   <SegmentedControl
@@ -824,7 +824,7 @@ export const SpaceSources = ({ space, files, sources, hidden }: SpaceSourcesProp
                         <p className="text-small text-muted">
                           {appConfigured
                             ? 'Connect your GitHub account to browse private and public repositories.'
-                            : 'GitHub App OAuth is not configured on this server. Use the Public repo URL tab to index any public repository.'}
+                            : 'GitHub App OAuth is not configured on this server. Use the Public repo URL tab to connect a public repository.'}
                         </p>
                         {appConfigured ? (
                           <Button

@@ -256,13 +256,13 @@ async def test_memory_enabled_controls_recall():
             session_id=str(reg_sess.id),
             user_id=str(test_user.id),
         )
-        reg_ctx = await reg_orch._build_memory_context()
+        reg_ctx = await reg_orch.memory.load()
         assert "Prefers PyTorch" in reg_ctx["core_profile"]
 
         # 2. Disable memory on user -> returns empty profile
         test_user.memory_enabled = False
         await db.commit()
-        dis_ctx = await reg_orch._build_memory_context()
+        dis_ctx = await reg_orch.memory.load()
         assert dis_ctx["core_profile"] == ""
 
         # Cleanup
@@ -459,7 +459,7 @@ async def test_dirty_and_space_profiles_use_fresh_owner_scoped_facts():
             user_id=str(owner.id),
             space_id=str(space.id),
         )
-        context = await orchestrator._build_memory_context()
+        context = await orchestrator.memory.load()
         assert "Fresh global fact" in context["core_profile"]
         assert "Deleted stale global fact" not in context["core_profile"]
         assert "Owner space fact" in context["space_profile"]

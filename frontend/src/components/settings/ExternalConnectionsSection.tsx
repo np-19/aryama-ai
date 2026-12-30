@@ -80,7 +80,7 @@ export const ExternalConnectionsSection = () => {
                     )}
                   </>
                 ) : appConfigured ? (
-                  <span>Connect your GitHub App to index private repositories and sync on push.</span>
+                  <span>Connect your GitHub App to search private repositories and sync on push.</span>
                 ) : (
                   <span>GitHub App is not configured on this server. Public repo URLs still work in Spaces.</span>
                 )}

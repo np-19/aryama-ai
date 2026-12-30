@@ -39,8 +39,8 @@ async def test_failed_guest_write_never_reports_done():
     assert not any(event["type"] == "done" for event in events)
 
 
-@pytest.mark.parametrize("truncated,limit", [(True, 1024), (False, 1)])
-async def test_incomplete_repository_snapshot_never_removes_documents(monkeypatch, truncated, limit):
+@pytest.mark.parametrize("truncated", [True, None])
+async def test_incomplete_repository_snapshot_never_removes_documents(monkeypatch, truncated):
     source = SimpleNamespace(config={"owner": "x", "repo": "y"}, connection_id=None, user_id="u", id="s")
     client = AsyncMock()
     client.get_repo.return_value = {"default_branch": "main", "html_url": "repo"}
@@ -50,7 +50,6 @@ async def test_incomplete_repository_snapshot_never_removes_documents(monkeypatc
     }
     db = AsyncMock()
     db.execute.return_value = MagicMock()
-    monkeypatch.setattr(sync, "MAX_REPO_TOTAL_BYTES", limit)
     monkeypatch.setattr(sync, "resolve_github_access_token", AsyncMock(return_value=None))
     with pytest.raises(ValueError, match="incomplete"):
         await sync._sync_github_repo_source(db, source, github_config=object(), github_client=client)
@@ -111,8 +110,9 @@ async def test_stale_note_job_cannot_publish_or_fail_a_new_revision(monkeypatch,
             await db.execute(delete(User).where(User.id == uid))
 
 
-@pytest.mark.parametrize("file_limit,byte_limit,expected", [(1, 100, "partial"), (5, 4, "partial"), (5, 8, "ready")])
-async def test_repo_limits_are_explicit_and_preserve_unchanged_files(monkeypatch, file_limit, byte_limit, expected):
+@pytest.mark.parametrize("count", [0, 1, 301])
+@pytest.mark.parametrize("with_issues", [True, False])
+async def test_repo_sync_lazily_searches_code_without_embedding(monkeypatch, count, with_issues):
     source = SimpleNamespace(config={"owner": "x", "repo": "y"}, connection_id=None, user_id="u",
                              id="s", space_id="space")
     client = AsyncMock()
@@ -120,28 +120,32 @@ async def test_repo_limits_are_explicit_and_preserve_unchanged_files(monkeypatch
         "default_branch": "main", "html_url": "repo", "owner": "x", "repo": "y", "private": False,
     }
     client.get_branch_head_sha.return_value = "revision"
+    source.config["include_issues"] = with_issues
     client.get_recursive_tree.return_value = {
-        "tree": [{"type": "blob", "path": f"{key}.py", "sha": key, "size": 4} for key in ("a", "b")],
+        "tree": [dict(type="blob", path=f"{i}.py", sha=str(i), size=42) for i in range(count)],
         "truncated": False,
     }
-    client.get_blob_text.return_value = "x=10"
-    files, issues = MagicMock(), MagicMock()
-    files.fetchall.return_value = [SimpleNamespace(external_path="b.py", content_hash="b", id="unchanged")]
-    issues.fetchall.return_value = []
-    db = AsyncMock()
-    db.execute.side_effect = [files, issues]
-    db.scalar.return_value = 2
-    monkeypatch.setattr(sync, "MAX_REPO_FILES", file_limit)
-    monkeypatch.setattr(sync, "MAX_REPO_TOTAL_BYTES", byte_limit)
+    client.list_issues_and_prs.return_value = [dict(
+        kind="issue", number=1, title="example", state="open", author="user",
+        updated_at="today", body="description", html_url="url",
+    )]
+    db = MagicMock()
+    db.execute = AsyncMock(return_value=MagicMock())
+    db.scalar = AsyncMock(return_value=int(with_issues))
+    db.flush = AsyncMock()
     monkeypatch.setattr(sync, "resolve_github_access_token", AsyncMock(return_value=None))
-    ingest = AsyncMock()
-    monkeypatch.setattr(sync, "ingest_source_document", ingest)
+    embed = AsyncMock()
+    monkeypatch.setattr(sync, "_embed_chunks_concurrently", embed)
+    monkeypatch.setattr("app.services.document_ingest._embed_chunks_concurrently", embed)
     await sync._sync_github_repo_source(db, source, github_config=object(), github_client=client)
-    assert source.status == expected
-    assert source.config["truncated"] == (expected == "partial")
-    assert source.sync_cursor == "revision"
-    assert db.execute.await_count == 2
-    assert ingest.await_args.kwargs["external_path"] == "a.py"
+    assert source.status == "ready" and source.sync_cursor == "revision"
+    assert source.item_count == count + int(with_issues)
+    assert source.config["retrieval"] == "live_search"
+    assert db.execute.await_args_list[0].args[0].is_delete
+    assert db.add_all.called == with_issues
+    client.get_blob_text.assert_not_awaited()
+    client.download_tarball.assert_not_awaited()
+    embed.assert_not_awaited()
 
 
 async def test_tool_scope_applies_to_declaration_and_dispatch():
@@ -176,7 +180,9 @@ def test_ui_spec_budget_is_consistent_within_a_batch():
     spec = {"name": "get_ui_spec", "args": {"tier": "svg"}}
     calls = [spec, spec, {"name": "calculator", "args": {"expression": "1"}}]
     assert executor.validate_batch(calls, offered, 1, "model").error == "tool_limit"
-    assert executor.validate_batch(calls, offered, 2, "model").calls == calls
+    batch = executor.validate_batch(calls, offered, 2, "model")
+    assert [call.original for call in batch.calls] == calls
+    assert executor.loop_limiter.current_turn == 2
     malformed = {"name": "get_ui_spec", "args": "svg"}
     assert executor.validate_batch([malformed], offered, 1, "model").recovery
 

@@ -338,6 +338,24 @@ export const extractTurnSources = ({
           isLive
         });
       });
+    } else if (tool.name === 'github_search_code' && typeof res === 'object' && !Array.isArray(res)) {
+      const result = res as Record<string, unknown>;
+      if (Array.isArray(result.matches)) {
+        result.matches.forEach((hit, index) => {
+          if (typeof hit?.path !== 'string' || typeof hit.line !== 'number') return;
+          sources.push({
+            id: `${turnId}-gh-match-${tool.id || tIdx}-${index}`,
+            kind: 'rag',
+            badge: 'GITHUB',
+            title: hit.path,
+            subtitle: `${result.repo || 'GitHub'} · L${hit.line}`,
+            url: typeof hit.url === 'string' ? hit.url : undefined,
+            content: typeof hit.text === 'string' ? hit.text : '',
+            turnNumber,
+            isLive
+          });
+        });
+      }
     } else if (tool.name === 'github_read_file' && typeof res === 'object' && !Array.isArray(res)) {
       const resObj = res as Record<string, unknown>;
       if (!resObj.error && typeof resObj.path === 'string') {

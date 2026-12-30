@@ -115,7 +115,7 @@ async def test_search_memories_semantic_and_guest_guard():
 
     # Test 2: Guest user returns empty memory context
     guest_orch = AgentOrchestrator(db=None, session_id=str(uuid.uuid4()), user_id=None)
-    guest_ctx = await guest_orch._build_memory_context()
+    guest_ctx = await guest_orch.memory.load()
     assert guest_ctx["core_profile"] == ""
     assert guest_ctx["references"] == []
 

@@ -13,6 +13,8 @@ from sqlalchemy import select
 from app.db.database import AsyncSessionLocal
 from app.db.models import ChatTurnLease, EpisodeSummary, Message, Session as DbSession, SessionSummary, User
 from app.orchestrator.agent import AgentOrchestrator
+from app.orchestrator.turn_lifecycle import TurnLifecycle
+from app.orchestrator.turn_state import TurnState
 from app.providers.base import BaseLLMProvider
 from app.providers.models import LLMChunk, LLMChunkType
 
@@ -180,7 +182,7 @@ async def test_a_turn_without_an_answer_goes_back_to_the_earlier_version():
             db=None, session_id=chat.sid, user_id=user_id, provider=chat.provider,
             prompt_id=after[2]["id"], regenerate_message_id=after[3]["id"],
         )
-        await orch._handle_stop("more", False, True, None, None)
+        await TurnLifecycle(TurnState(), orch.turn_persistence, orch.request_id, "more", True, False).stop()
         assert texts(await chat.history()) == whole
 
 

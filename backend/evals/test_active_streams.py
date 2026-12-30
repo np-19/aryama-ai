@@ -1,11 +1,13 @@
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
 from app.core import active_streams
 from app.orchestrator.agent import AgentOrchestrator
+from app.orchestrator.turn_lifecycle import TurnLifecycle
+from app.orchestrator.turn_state import TurnState
 from app.services.chat_turns import ChatTurnPersistence, SaveFailure
 
 
@@ -59,9 +61,9 @@ async def test_stop_handling_saves_nothing_for_a_deleted_chat():
         session_id="s2", user_id=None, model_id="model", prompt_id="prompt-id",
         edited_message_id=None, regenerate_message_id=None, session_deleted=orch._session_deleted,
     )
-    orch.turn_persistence = SimpleNamespace(save_reply=save_reply, discard_unanswered_prompt=discard_prompt)
-
-    await orch._handle_stop("prompt", True, True, None, None)
+    with patch.object(persistence, "save_reply", save_reply), \
+         patch.object(persistence, "discard_unanswered_prompt", discard_prompt):
+        await TurnLifecycle(TurnState(), persistence, "request", "prompt", True).stop()
     save_reply.assert_not_awaited()
     discard_prompt.assert_not_awaited()
     # The final save is skipped too.
