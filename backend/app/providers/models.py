@@ -18,6 +18,20 @@ class LLMMessage(BaseModel):
     image_mime: Optional[str] = None
     attachments: List[Dict[str, Any]] = Field(default_factory=list)  # [{"bytes": bytes, "mime_type": str}]
 
+def normalize_json_schema(schema: Dict[str, Any]) -> Dict[str, Any]:
+    out: Dict[str, Any] = dict(schema)
+    if isinstance(out.get("type"), str):
+        out["type"] = out["type"].lower()
+    if isinstance(out.get("properties"), dict):
+        out["properties"] = {
+            k: normalize_json_schema(v) if isinstance(v, dict) else v
+            for k, v in out["properties"].items()
+        }
+    if isinstance(out.get("items"), dict):
+        out["items"] = normalize_json_schema(out["items"])
+    return out
+
+
 class LLMToolDeclaration(BaseModel):
     name: str
     description: str
@@ -80,6 +94,8 @@ def normalize_thinking(mode: Optional[str]) -> str:
 class LLMChunkType(str, Enum):
     TOKEN = "token"
     REASONING = "reasoning"  # the model thinking before it answers; shown live, not saved
+    TOOL_START = "tool_start"  # early hint when a tool call begins streaming its arguments
+    TOOL_DELTA = "tool_delta"  # incremental arguments chunk for live streamable visuals
     TOOL_CALL = "tool_call"
     USAGE = "usage"
     ERROR = "error"
@@ -91,5 +107,7 @@ class LLMChunk(BaseModel):
     tool_call: Optional[Dict[str, Any]] = None  # {"name": str, "args": dict, "id": str}
     usage: Optional[Dict[str, Any]] = None      # {"input_tokens": int, "output_tokens": int, ...}
     error: Optional[str] = None
+    error_code: Optional[str] = None
+    retryable: Optional[bool] = None
     duration_ms: Optional[float] = None
     finish_reason: Optional[str] = None  # on DONE: "length" when the output cap cut the reply

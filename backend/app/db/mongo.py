@@ -1,6 +1,6 @@
 import logging
 from typing import Optional, Dict, Any, List
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import motor.motor_asyncio
 from app.core.config import settings
 
@@ -21,6 +21,14 @@ def get_guest_db() -> motor.motor_asyncio.AsyncIOMotorDatabase:
         client = get_mongo_client()
         db = client[settings.MONGODB_DB]
     return db
+
+
+def close_mongo_db() -> None:
+    global client, db
+    if client is not None:
+        client.close()
+        client = None
+        db = None
 
 async def init_mongo_db() -> None:
     """
@@ -96,6 +104,10 @@ async def append_guest_turn(
     if model_message:
         msgs_to_push.append(model_message)
 
+    set_on_insert: Dict[str, Any] = {"created_at": now}
+    if not title:
+        set_on_insert["title"] = "New Chat"
+
     await guest_db["guest_sessions"].update_one(
         {"_id": session_id},
         {
@@ -105,10 +117,7 @@ async def append_guest_turn(
                 }
             },
             "$set": set_fields,
-            "$setOnInsert": {
-                "created_at": now,
-                "title": title or "New Chat"
-            }
+            "$setOnInsert": set_on_insert,
         },
         # create=False only appends to a chat that still exists (a reply finishing
         # after its chat was deleted must not bring it back).
@@ -120,31 +129,63 @@ async def append_guest_message(
     message: Dict[str, Any],
     title: Optional[str] = None,
     model: Optional[str] = None,
-    create: bool = True
+    create: bool = True,
+    lease_id: str | None = None,
 ) -> None:
     guest_db = get_guest_db()
     now = datetime.now(timezone.utc)
     
     set_fields: Dict[str, Any] = {"updated_at": now}
+    if lease_id:
+        set_fields.update(_guest_lease_fields(lease_id, owns_prompt=True))
     if title:
         set_fields["title"] = title
     if model:
         set_fields["model"] = model
+
+    set_on_insert: Dict[str, Any] = {"created_at": now}
+    if not title:
+        set_on_insert["title"] = "New Chat"
 
     await guest_db["guest_sessions"].update_one(
         {"_id": session_id},
         {
             "$push": {"messages": message},
             "$set": set_fields,
-            "$setOnInsert": {
-                "created_at": now,
-                "title": title or "New Chat"
-            }
+            "$setOnInsert": set_on_insert,
         },
         # create=False only appends to a chat that still exists (a reply finishing
         # after its chat was deleted must not bring it back).
         upsert=create
     )
+
+def _guest_lease_fields(lease_id: str, *, owns_prompt: bool) -> dict:
+    return {
+        "preview_prompt_id": lease_id,
+        "preview_owns_prompt": owns_prompt,
+        "preview_expires_at": datetime.now(timezone.utc) + timedelta(minutes=5),
+    }
+
+
+def guest_lease_active(snapshot: dict | None) -> bool:
+    if not snapshot or not snapshot.get("preview_prompt_id"):
+        return False
+    expires = snapshot.get("preview_expires_at")
+    return expires is None or expires.replace(tzinfo=timezone.utc) > datetime.now(timezone.utc)
+
+
+async def lease_existing_guest_turn(session_id: str, lease_id: str) -> None:
+    await get_guest_db()["guest_sessions"].update_one(
+        {"_id": session_id}, {"$set": _guest_lease_fields(lease_id, owns_prompt=False)},
+    )
+
+
+async def release_guest_turn(session_id: str, lease_id: str) -> None:
+    await get_guest_db()["guest_sessions"].update_one(
+        {"_id": session_id, "preview_prompt_id": lease_id},
+        {"$unset": {"preview_prompt_id": "", "preview_expires_at": "", "preview_owns_prompt": ""}},
+    )
+
 
 async def truncate_guest_session_messages(session_id: str, message_id: str) -> Optional[Dict[str, Any]]:
     guest_db = get_guest_db()
@@ -162,12 +203,13 @@ async def truncate_guest_session_messages(session_id: str, message_id: str) -> O
         doc["messages"] = msgs[:cut_idx]
     return doc
 
-async def replace_latest_guest_reply(session_id: str, message_id: str, content: str, metadata: Dict[str, Any]) -> bool:
+async def replace_latest_guest_reply(session_id: str, message_id: str, content: str, metadata: Dict[str, Any], *, lease_id=None) -> bool:
     """Replace the same reply only while it is still the last message."""
     guest_db = get_guest_db()
     res = await guest_db["guest_sessions"].update_one(
         {
             "_id": session_id,
+            **({"preview_prompt_id": lease_id} if lease_id else {}),
             "messages": {"$elemMatch": {"id": message_id, "role": {"$in": ["model", "assistant"]}}},
             "$expr": {"$eq": [{"$arrayElemAt": ["$messages.id", -1]}, message_id]},
         },
@@ -180,9 +222,10 @@ async def replace_latest_guest_reply(session_id: str, message_id: str, content: 
     return res.matched_count > 0
 
 
-def _trailing_guest_prompt(session_id: str, prompt_id: str) -> Dict[str, Any]:
+def _trailing_guest_prompt(session_id: str, prompt_id: str, lease_id=None) -> Dict[str, Any]:
     return {
         "_id": session_id,
+        **({"preview_prompt_id": lease_id} if lease_id else {}),
         "$expr": {
             "$let": {
                 "vars": {"last": {"$arrayElemAt": ["$messages", -1]}},
@@ -197,20 +240,20 @@ def _trailing_guest_prompt(session_id: str, prompt_id: str) -> Dict[str, Any]:
     }
 
 
-async def append_guest_reply(session_id: str, prompt_id: str, reply: Dict[str, Any]) -> bool:
+async def append_guest_reply(session_id: str, prompt_id: str, reply: Dict[str, Any], *, lease_id=None) -> bool:
     """Attach the reply only while its own prompt is the last message."""
     result = await get_guest_db()["guest_sessions"].update_one(
-        _trailing_guest_prompt(session_id, prompt_id),
+        _trailing_guest_prompt(session_id, prompt_id, lease_id),
         {"$push": {"messages": reply}, "$set": {"updated_at": datetime.now(timezone.utc)}},
     )
     return result.modified_count > 0
 
 
-async def discard_trailing_guest_user_message(session_id: str, prompt_id: str) -> bool:
+async def discard_trailing_guest_user_message(session_id: str, prompt_id: str, *, lease_id=None) -> bool:
     """Atomically undo the exact prompt that was stopped before its reply."""
     collection = get_guest_db()["guest_sessions"]
     result = await collection.update_one(
-        _trailing_guest_prompt(session_id, prompt_id),
+        _trailing_guest_prompt(session_id, prompt_id, lease_id),
         {"$pop": {"messages": 1}, "$set": {"updated_at": datetime.now(timezone.utc)}},
     )
     if result.modified_count > 0:

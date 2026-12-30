@@ -230,18 +230,18 @@ async def test_openai_provider_reports_in_stream_errors(caplog):
     from app.providers.models import LLMChunkType
 
     provider = OpenAICompatibleProvider(
-        "aicredits-claude-test", "claude-test", api_key="test-secret",
-        base_url="https://api.aicredits.in/v1",
+        "openai-gpt-test", "gpt-test", api_key="test-secret",
+        base_url="https://api.openai.com/v1",
     )
     lines = ['data: {"error":{"code":"insufficient_quota","message":"Upstream stopped, key test-secret"}}', "data: [DONE]"]
     with patch("app.providers.openai_provider.httpx.AsyncClient", _make_mock_stream_client(lines)):
         chunks = [chunk async for chunk in provider.stream_chat([], "System prompt")]
 
     assert [chunk.type for chunk in chunks] == [LLMChunkType.ERROR]
-    assert chunks[0].error == "The provider interrupted the response."
-    assert "provider=aicredits operation=chat reason=quota_exceeded model=claude-test" in caplog.text
+    assert chunks[0].error == "The model provider rate limit or quota was reached. Try again shortly."
+    assert "provider=openai operation=chat reason=quota_exceeded model=gpt-test" in caplog.text
     assert "test-secret" not in caplog.text
-    assert "Upstream stopped" not in caplog.text
+    assert "detail='Upstream stopped, key [redacted]'" in caplog.text
 
 
 @pytest.mark.asyncio
@@ -379,59 +379,6 @@ async def test_openai_provider_keeps_one_name_for_each_streamed_tool_call(name_c
     assert call == {"id": "search-id", "name": "search_web", "args": {"query": "cricket score"}}
 
 
-def test_aicredits_catalog_and_registry_resolution():
-    with patch("app.core.config.settings.AICREDITS_API_KEY", "test-aicredits-key"), \
-         patch("app.core.config.settings.AICREDITS_BASE_URL", "https://api.aicredits.in/v1"), \
-         patch("app.core.config.settings.AICREDITS_MODEL", "anthropic/claude-fable-5.2,deepseek/deepseek-v4-pro,openai/gpt-oss-120b,z-ai/glm-5.4"):
-        models = get_available_models()
-        by_id = {m.id: m for m in models}
-
-        assert "aicredits-anthropic-claude-fable-5.2" in by_id
-        fable = by_id["aicredits-anthropic-claude-fable-5.2"]
-        assert fable.provider == "aicredits"
-        assert fable.context_window == 1048576
-        assert fable.supports_vision is True
-        assert fable.supports_tools is True
-        assert fable.supports_thinking is False
-
-        v4_pro = by_id["aicredits-deepseek-deepseek-v4-pro"]
-        assert v4_pro.supports_vision is False
-        assert v4_pro.context_window == 1048576
-
-        gpt_oss = by_id["aicredits-openai-gpt-oss-120b"]
-        assert gpt_oss.supports_vision is False
-        assert gpt_oss.context_window == 131072
-
-        glm = by_id["aicredits-z-ai-glm-5.4"]
-        assert glm.supports_vision is True
-        assert glm.supports_tools is True
-
-        p = LLMProviderRegistry.get_provider("aicredits-anthropic-claude-fable-5.2")
-        assert isinstance(p, OpenAICompatibleProvider)
-        assert p.model_name == "anthropic/claude-fable-5.2"
-        assert p.base_url == "https://api.aicredits.in/v1"
-        assert p.api_key == "test-aicredits-key"
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("model_id, expected_cache", [
-    ("aicredits-anthropic-claude-haiku-5.5", True),
-    ("aicredits-anthropic-claude-sonnet-5.5", True),
-    ("aicredits-deepseek-deepseek-v4-pro", "omitted"),
-    ("gpt-4o", "omitted"),
-])
-async def test_prompt_cache_opt_in_only_sent_to_aicredits_claude(model_id, expected_cache):
-    provider = LLMProviderRegistry.get_provider(model_id)
-    requests = []
-    mock_client = _make_mock_stream_client(["data: [DONE]"], requests)
-    messages = [LLMMessage(role=Role.USER, content="Hello")]
-    with patch("app.providers.openai_provider.httpx.AsyncClient", mock_client):
-        _ = [chunk async for chunk in provider.stream_chat(messages, "System instructions")]
-
-    payload, = requests
-    assert payload.get("cache", "omitted") == expected_cache
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize("adapter", ["openai", "anthropic", "gemini"])
 async def test_provider_http_errors_log_safe_status_and_model(adapter, caplog):
@@ -479,6 +426,6 @@ async def test_provider_http_errors_log_safe_status_and_model(adapter, caplog):
             chunks = [chunk async for chunk in provider.stream_chat([], "")]
 
     assert [chunk.type for chunk in chunks] == [LLMChunkType.ERROR]
-    assert chunks[0].error == "The provider rate limit was reached. Try again shortly. (HTTP 429)"
+    assert chunks[0].error == "The model provider rate limit or quota was reached. Try again shortly."
     assert f"provider={adapter} operation=chat reason=rate_limited model=model-test http_status=429" in caplog.text
     assert "secret-token" not in caplog.text

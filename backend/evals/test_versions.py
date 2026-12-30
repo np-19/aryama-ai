@@ -2,7 +2,7 @@
 import json
 import uuid
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -11,7 +11,7 @@ from httpx import ASGITransport
 from sqlalchemy import select
 
 from app.db.database import AsyncSessionLocal
-from app.db.models import EpisodeSummary, Session as DbSession, SessionSummary, User
+from app.db.models import ChatTurnLease, EpisodeSummary, Message, Session as DbSession, SessionSummary, User
 from app.orchestrator.agent import AgentOrchestrator
 from app.providers.base import BaseLLMProvider
 from app.providers.models import LLMChunk, LLMChunkType
@@ -283,3 +283,46 @@ async def test_only_the_owner_switches_and_not_mid_reply():
         assert (await chat.show("nope")).status_code == 400
         with patch("app.api.chat.active_streams.is_streaming", return_value=True):
             assert (await chat.show(first[0]["id"])).status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_temporary_chat_survives_turns_but_stays_out_of_history():
+    async with open_chat() as chat:
+        await chat.send("private first", "reply", temporary_memory="true")
+        messages = await chat.send("private second", "next")
+        assert texts(messages) == ["private first", "reply", "private second", "next"]
+        listing = await chat.client.get("/api/chat/sessions", headers=chat.auth)
+        assert listing.status_code == 200 and chat.sid not in listing.text
+        async with AsyncSessionLocal() as db:
+            stored = await db.get(DbSession, uuid.UUID(chat.sid))
+            assert stored.memory_excluded and stored.temporary_until > datetime.now(timezone.utc)
+
+
+@pytest.mark.asyncio
+async def test_persisted_turn_lease_guards_other_requests_and_recovers_prompt():
+    async with open_chat() as chat:
+        first = await chat.send("Original", "Original reply")
+        created = await chat.send("Interrupted", "Placeholder")
+        sid = uuid.UUID(chat.sid)
+        interrupted = uuid.UUID(created[2]["id"])
+        lease = ChatTurnLease(
+            session_id=sid, prompt_id=interrupted, owns_prompt=True,
+            expires_at=datetime.now(timezone.utc) + timedelta(minutes=1),
+        )
+        async with AsyncSessionLocal.begin() as db:
+            await db.delete(await db.get(Message, uuid.UUID(created[3]["id"])))
+            db.add(lease)
+
+        duplicate = await chat.client.post("/api/chat/stream", headers=chat.auth, data={
+            "session_id": chat.sid, "prompt": "Duplicate",
+        })
+        assert duplicate.status_code == 409, duplicate.text
+        assert (await chat.show(first[0]["id"])).status_code == 409
+
+        async with AsyncSessionLocal.begin() as db:
+            saved_lease = await db.get(ChatTurnLease, sid)
+            saved_lease.expires_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+        messages = await chat.send("Replacement", "Recovered")
+        assert texts(messages) == ["Original", "Original reply", "Replacement", "Recovered"]
+        async with AsyncSessionLocal() as db:
+            assert await db.get(ChatTurnLease, sid) is None

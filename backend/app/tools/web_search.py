@@ -8,8 +8,10 @@ from app.core.config import settings
 from app.orchestrator.registry import tool_registry
 
 SEARCH_RESULT_TEXT_LIMIT = 320
+PAGE_CONTENT_LIMIT = 4000
 DEFAULT_SEARCH_RESULTS = 5
 WEB_REQUEST_TIMEOUT_SECONDS = 4
+DETAILED_SEARCH_TIMEOUT_SECONDS = 8
 SEARCH_UNAVAILABLE = "search_unavailable"
 
 _EXPLICIT_LOOKUP = re.compile(r"^(?:please\s+)?(?:search (?:the web|online) for|web search for|find online)\s+(.+)$", re.I)
@@ -24,7 +26,8 @@ _CURRENT_FACT_LOOKUP = re.compile(
     re.I,
 )
 _LOOKUP_EXCLUSIONS = re.compile(
-    r"\b(?:my|our|this|same|previous|compare|analysis|analy[sz]e|explain|research|chart|graph|table|report"
+    r"\b(?:my|our|this|same|previous|compare|analysis|analy[sz]e|explain|research|read|extract|summari[sz]e"
+    r"|full (?:text|article|page)|chart|graph|table|report"
     r"|map|timeline|diagram|visuali[sz]e|itinerary|route|interactive|image|cards?"
     r"|offline|without|don't|do not|no web)\b",
     re.I,
@@ -52,8 +55,9 @@ def web_request_key(name: str, args: Dict[str, Any]) -> Optional[tuple]:
         return None
     if name == "search_web" and isinstance(args.get("query"), str):
         count = args.get("num_results", DEFAULT_SEARCH_RESULTS)
-        if type(count) is int:
-            return name, args["query"], count
+        include_page_content = args.get("include_page_content", False)
+        if type(count) is int and type(include_page_content) is bool:
+            return name, args["query"], count, include_page_content
     if name == "fetch_web_page" and isinstance(args.get("url"), str):
         return name, args["url"]
     return None
@@ -75,6 +79,10 @@ def search_results_for_model(results: List[Dict[str, str]]) -> List[Dict[str, st
 class WebSearchInput(BaseModel):
     query: str = Field(description="Search terms.")
     num_results: int = Field(default=DEFAULT_SEARCH_RESULTS, ge=1, le=8, description="Results to return.")
+    include_page_content: bool = Field(
+        default=False,
+        description="Request extracted page text when the answer depends on details inside search results.",
+    )
 
 class PageFetchInput(BaseModel):
     url: str = Field(description="Full http(s) URL.")
@@ -168,21 +176,23 @@ def _search_jina(query: str, num_results: int) -> List[Dict[str, str]]:
     except Exception as e:
         return [{"error": f"Jina search failed: {str(e)}"}]
 
-def _search_tavily(query: str, num_results: int) -> List[Dict[str, str]]:
-    """Tavily AI Search: High-precision agent search with clean snippets and direct answers."""
+def _search_tavily(query: str, num_results: int, *, include_page_content: bool = False) -> List[Dict[str, str]]:
+    """Search with optional extracted page text in the same request."""
     try:
         url = "https://api.tavily.com/search"
+        headers = {"Authorization": f"Bearer {settings.TAVILY_API_KEY}"}
         payload = {
-            "api_key": settings.TAVILY_API_KEY,
             "query": query,
             "search_depth": "basic",
-            "include_answer": True,
+            "include_answer": not include_page_content,
+            "include_raw_content": include_page_content,
             "max_results": num_results
         }
-        with httpx.Client(timeout=WEB_REQUEST_TIMEOUT_SECONDS) as client:
-            resp = client.post(url, json=payload)
+        timeout = DETAILED_SEARCH_TIMEOUT_SECONDS if include_page_content else WEB_REQUEST_TIMEOUT_SECONDS
+        with httpx.Client(timeout=timeout) as client:
+            resp = client.post(url, headers=headers, json=payload)
             if resp.status_code != 200:
-                return [{"error": f"Tavily search returned status {resp.status_code}: {resp.text}"}]
+                return [{"error": f"Tavily search returned status {resp.status_code}."}]
             
             data = resp.json()
             results = []
@@ -190,12 +200,20 @@ def _search_tavily(query: str, num_results: int) -> List[Dict[str, str]]:
                 results.append({"direct_answer": data["answer"], "engine": "tavily"})
                 
             for r in data.get("results", []):
-                results.append({
+                result = {
                     "title": r.get("title", ""),
                     "url": r.get("url", ""),
                     "snippet": r.get("content", ""),
                     "engine": "tavily"
-                })
+                }
+                page_content = r.get("raw_content")
+                if include_page_content and isinstance(page_content, str) and page_content.strip():
+                    page_content = page_content.strip()
+                    result["page_content"] = (
+                        page_content[:PAGE_CONTENT_LIMIT].rstrip() + "…"
+                        if len(page_content) > PAGE_CONTENT_LIMIT else page_content
+                    )
+                results.append(result)
             return results if results else [{"message": "No results found for query."}]
     except Exception as e:
         return [{"error": f"Tavily search failed: {str(e)}"}]
@@ -272,21 +290,30 @@ def _search_ddg_fallback(query: str, num_results: int) -> List[Dict[str, str]]:
 
 @tool_registry.register(
     name="search_web",
-    description="Search the web for current events, docs and facts.",
+    description="Search the web for current events, docs and facts. Can also return extracted page text.",
     parameters_model=WebSearchInput,
     is_safe=True,
-    # Up to three configured providers plus both DuckDuckGo attempts.
-    timeout_seconds=5 * WEB_REQUEST_TIMEOUT_SECONDS + 2
+    # One Tavily attempt, Serper, Jina, and up to two DuckDuckGo attempts.
+    timeout_seconds=DETAILED_SEARCH_TIMEOUT_SECONDS + 4 * WEB_REQUEST_TIMEOUT_SECONDS + 2
 )
-def search_web(query: str, num_results: int = DEFAULT_SEARCH_RESULTS) -> List[Dict[str, str]]:
-    """Try configured providers in order, then the unconfigured fallback."""
+def search_web(
+    query: str, num_results: int = DEFAULT_SEARCH_RESULTS, include_page_content: bool = False,
+) -> List[Dict[str, str]]:
+    """Prefer Serper for quick searches and Tavily for searches needing page text."""
+    empty_result = False
+    if include_page_content and settings.TAVILY_API_KEY:
+        results = _search_tavily(query, num_results, include_page_content=True)
+        hits = [row for row in results if row.get("url")]
+        if hits:
+            return hits
+        empty_result = not any(row.get("error") for row in results)
+
     routes = (
         (settings.SERPER_API_KEY, _search_serper),
-        (settings.TAVILY_API_KEY, _search_tavily),
+        (not include_page_content and settings.TAVILY_API_KEY, _search_tavily),
         (settings.JINA_API_KEY, _search_jina),
         (True, _search_ddg_fallback),
     )
-    empty_result = False
     for enabled, search in routes:
         if not enabled:
             continue
@@ -299,6 +326,36 @@ def search_web(query: str, num_results: int = DEFAULT_SEARCH_RESULTS) -> List[Di
     if empty_result:
         return [{"message": "No results found for query."}]
     return [{"error": "Web search is unavailable for this turn.", "code": SEARCH_UNAVAILABLE}]
+
+def _validate_public_url(url: str) -> str:
+    """Reject non-HTTP(S) schemes and private/loopback/link-local destinations (SSRF guard)."""
+    import ipaddress
+    import socket
+    from urllib.parse import urlsplit
+
+    clean = (url or "").strip()
+    parsed = urlsplit(clean)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username is not None:
+        raise ValueError("Only public http:// and https:// URLs are allowed.")
+    host = parsed.hostname
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except OSError:
+        raise ValueError("Could not resolve target host.") from None
+    ips = [ipaddress.ip_address(info[4][0]) for info in infos]
+    if not ips or any(
+        not (
+            ip.is_global
+            and not ip.is_multicast
+            and not ip.is_reserved
+            and not getattr(ip, "ipv4_mapped", None)
+        )
+        for ip in ips
+    ):
+        raise ValueError("Fetching private or internal network addresses is not allowed.")
+    return clean
+
 
 @tool_registry.register(
     name="fetch_web_page",
@@ -313,6 +370,11 @@ def fetch_web_page(url: str) -> Dict[str, str]:
     1. Primary: Jina Reader (r.jina.ai) for full JS execution and clean Markdown (works with or without JINA_API_KEY).
     2. Fallback: direct HTTP fetch and local Trafilatura extraction.
     """
+    try:
+        url = _validate_public_url(url)
+    except ValueError as e:
+        return {"url": url, "error": str(e)}
+
     # 1. Primary: Jina Reader (Executes JS, cleans ads, converts to markdown)
     try:
         jina_url = f"https://r.jina.ai/{url}"
@@ -336,12 +398,21 @@ def fetch_web_page(url: str) -> Dict[str, str]:
     except Exception:
         pass
 
-    # 2. Local Fallback with Trafilatura + httpx
+    # 2. Local Fallback with Trafilatura + httpx (validate each redirect hop)
     try:
-        with httpx.Client(timeout=WEB_REQUEST_TIMEOUT_SECONDS, follow_redirects=True) as client:
-            res = client.get(url, headers={"User-Agent": "Mozilla/5.0"})
-            if res.status_code != 200:
-                return {"url": url, "error": f"The page returned HTTP {res.status_code}."}
+        current_url = url
+        with httpx.Client(timeout=WEB_REQUEST_TIMEOUT_SECONDS, follow_redirects=False) as client:
+            res = None
+            for _ in range(4):
+                _validate_public_url(current_url)
+                res = client.get(current_url, headers={"User-Agent": "Mozilla/5.0"})
+                if res.status_code in (301, 302, 303, 307, 308) and res.headers.get("location"):
+                    current_url = str(res.url.join(res.headers["location"]))
+                    continue
+                break
+            if res is None or res.status_code != 200:
+                code = res.status_code if res is not None else "unknown"
+                return {"url": url, "error": f"The page returned HTTP {code}."}
         extracted_text = trafilatura.extract(res.text, include_links=True)
         if not extracted_text:
             return {"url": url, "error": "Could not extract readable article text from the page."}

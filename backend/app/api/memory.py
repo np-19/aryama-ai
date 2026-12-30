@@ -1,13 +1,13 @@
 import uuid
-from typing import List, Optional
+from typing import Literal, Optional
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, desc
+from sqlalchemy import select, desc, delete, update
 
 from app.db.database import get_db
-from app.db.models import UserMemory, User, Space, MemoryConflict
+from app.db.models import UserMemory, User, Space, MemoryConflict, MemorySessionEvidence, Session
 from app.api.auth import get_current_user
 from app.core.embeddings import get_embedding
 from app.services.memory_service import (
@@ -15,6 +15,11 @@ from app.services.memory_service import (
     delete_memory_with_tombstone,
     _mark_profile_dirty,
     _sync_active_flag,
+)
+from app.services.space_progress import (
+    clear_space_progress,
+    list_space_progress,
+    serialize_progress_item,
 )
 
 router = APIRouter(prefix="/memory", tags=["memory"])
@@ -38,7 +43,7 @@ class CreateMemoryRequest(BaseModel):
     fact: str = Field(..., min_length=1, max_length=500)
     category: str = Field(default="preference")
     space_id: Optional[str] = None
-    ttl_days: Optional[int] = None
+    ttl_days: Optional[int] = Field(default=None, ge=1, le=36500)
     is_locked: bool = True
 
 class UpdateMemoryRequest(BaseModel):
@@ -49,7 +54,14 @@ class UpdateMemoryRequest(BaseModel):
     promote_to_global: Optional[bool] = False
 
 class MemorySettingsRequest(BaseModel):
-    memory_enabled: bool
+    memory_enabled: Optional[bool] = None
+    memory_learning: Optional[bool] = None
+    memory_history: Optional[bool] = None
+    memory_share: Optional[bool] = None
+
+
+class SpaceMemorySettings(BaseModel):
+    mode: Literal["default", "space", "off"]
 
 class ResolveConflictRequest(BaseModel):
     action: str = Field(..., description="'accept' to adopt proposed fact, 'dismiss' to discard")
@@ -105,6 +117,7 @@ async def get_memories(
             "space_id": str(m.space_id) if m.space_id else None,
             "space_name": space_name,
             "source_type": m.source_type,
+            "confidence": "confirmed" if m.is_locked or m.source_type == "explicit" else ("supported" if m.evidence_count > 1 else "inferred"),
             "source_session_id": str(m.source_session_id) if m.source_session_id else None,
             "is_locked": bool(m.is_locked),
             "evidence_count": m.evidence_count,
@@ -124,6 +137,8 @@ async def create_memory(
     db: AsyncSession = Depends(get_db)
 ):
     """Explicitly adds a memory fact with user lock protection."""
+    if not req.fact.strip():
+        raise HTTPException(status_code=422, detail="Fact cannot be blank")
     space_uuid = await _owned_space_uuid(req.space_id, current_user.id, db)
     res = await save_fact_with_arbitration(
         db=db,
@@ -139,6 +154,69 @@ async def create_memory(
         raise HTTPException(status_code=404, detail=res.get("error", "Space not found"))
     await db.commit()
     return res
+
+@router.get("/settings")
+async def get_memory_settings(current_user: User = Depends(get_current_user)):
+    return {key: getattr(current_user, key) for key in MemorySettingsRequest.model_fields}
+
+
+@router.patch("/settings")
+async def update_memory_settings(
+    req: MemorySettingsRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db)
+):
+    for key, value in req.model_dump(exclude_none=True).items():
+        setattr(current_user, key, value)
+    await db.commit()
+    return await get_memory_settings(current_user)
+
+
+@router.get("/spaces/{space_id}")
+async def space_settings(space_id: str, current_user: User = Depends(get_current_user),
+                         db: AsyncSession = Depends(get_db)):
+    sid = await _owned_space_uuid(space_id, current_user.id, db)
+    space = await db.get(Space, sid)
+    rows = await list_space_progress(db, current_user.id, sid, limit=50)
+    if rows:
+        return {"mode": space.memory_mode, "progress": [serialize_progress_item(r) for r in rows]}
+    progress = await db.scalars(select(Session.learning_progress).where(
+        Session.user_id == current_user.id, Session.space_id == sid,
+        Session.memory_excluded.is_(False), Session.learning_progress != []
+    ).order_by(Session.updated_at.desc()).limit(20))
+    topics = {}
+    for entries in progress:
+        for entry in entries:
+            topics.setdefault(entry["topic"].casefold(), entry)
+    return {"mode": space.memory_mode, "progress": list(topics.values())}
+
+
+@router.patch("/spaces/{space_id}")
+async def change_space_settings(space_id: str, req: SpaceMemorySettings,
+                                current_user: User = Depends(get_current_user),
+                                db: AsyncSession = Depends(get_db)):
+    sid = await _owned_space_uuid(space_id, current_user.id, db)
+    space = await db.get(Space, sid)
+    space.memory_mode = req.mode
+    await db.commit()
+    return {"mode": space.memory_mode}
+
+
+@router.delete("/all")
+async def clear_memories(confirm: Literal["clear"], current_user: User = Depends(get_current_user),
+                         db: AsyncSession = Depends(get_db)):
+    uid = current_user.id
+    await db.execute(delete(MemoryConflict).where(MemoryConflict.user_id == uid))
+    await db.execute(delete(UserMemory).where(UserMemory.user_id == uid))
+    await db.execute(update(Session).where(Session.user_id == uid).values(
+        memory_excluded=True, learning_progress=[], updated_at=Session.updated_at))
+    await db.execute(update(Space).where(Space.user_id == uid).values(
+        compiled_space_profile="", profile_dirty=False, updated_at=Space.updated_at))
+    await clear_space_progress(db, uid)
+    current_user.compiled_memory_profile = ""
+    await db.commit()
+    return {"status": "CLEARED"}
+
 
 @router.patch("/{memory_id}")
 async def update_memory(
@@ -162,13 +240,18 @@ async def update_memory(
     target_space_id = None
     if not req.promote_to_global and req.space_id is not None:
         target_space_id = await _owned_space_uuid(req.space_id, current_user.id, db)
-    if req.fact is not None and req.fact.strip():
+    if req.fact is not None and not req.fact.strip():
+        raise HTTPException(status_code=422, detail="Fact cannot be blank")
+    if req.fact is not None:
         clean_fact = req.fact.strip()
         if clean_fact != mem.fact_content:
             mem.fact_content = clean_fact
             mem.embedding = await get_embedding(clean_fact)
             mem.source_type = "explicit"
             mem.source_session_id = None
+            mem.evidence_count = 1
+            await db.execute(delete(MemorySessionEvidence).where(MemorySessionEvidence.memory_id == mid))
+            await db.execute(delete(MemoryConflict).where(MemoryConflict.existing_memory_id == mid))
     if req.category is not None:
         mem.category = req.category
     if req.is_locked is not None:
@@ -199,38 +282,16 @@ async def update_memory(
 async def delete_memory(
     memory_id: str,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
+    everywhere: bool = False,
 ):
     """Permanently erases this memory and its supporting evidence."""
-    success = await delete_memory_with_tombstone(db, current_user.id, memory_id)
+    success = await delete_memory_with_tombstone(db, current_user.id, memory_id,
+        None if everywhere else 365, forget_everywhere=everywhere)
     if not success:
         raise HTTPException(status_code=404, detail="Memory not found")
     await db.commit()
     return {"status": "ERASED", "id": memory_id}
-
-@router.get("/settings")
-async def get_memory_settings(
-    current_user: User = Depends(get_current_user)
-):
-    return {
-        "memory_enabled": getattr(current_user, "memory_enabled", True),
-        "compiled_memory_profile": getattr(current_user, "compiled_memory_profile", ""),
-        "profile_compiled_at": (
-            current_user.profile_compiled_at.isoformat()
-            if getattr(current_user, "profile_compiled_at", None)
-            else None
-        )
-    }
-
-@router.patch("/settings")
-async def update_memory_settings(
-    req: MemorySettingsRequest,
-    current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
-):
-    current_user.memory_enabled = req.memory_enabled
-    await db.commit()
-    return {"status": "UPDATED", "memory_enabled": current_user.memory_enabled}
 
 @router.get("/conflicts")
 async def get_memory_conflicts(
@@ -291,6 +352,10 @@ async def resolve_memory_conflict(
     conflict = (await db.execute(stmt)).scalar_one_or_none()
     if not conflict:
         raise HTTPException(status_code=404, detail="Conflict not found")
+    if conflict.status != "pending":
+        raise HTTPException(status_code=400, detail=f"Conflict already {conflict.status}")
+    if req.action not in ("accept", "dismiss"):
+        raise HTTPException(status_code=400, detail="Action must be 'accept' or 'dismiss'")
 
     if req.action == "accept":
         # Supersede existing locked fact with the proposed fact
@@ -308,7 +373,7 @@ async def resolve_memory_conflict(
         conflict.status = "accepted"
         await db.commit()
         return {"status": "RESOLVED", "action": "accepted", "result": res}
-    else:
-        conflict.status = "dismissed"
-        await db.commit()
-        return {"status": "RESOLVED", "action": "dismissed"}
+
+    conflict.status = "dismissed"
+    await db.commit()
+    return {"status": "RESOLVED", "action": "dismissed"}

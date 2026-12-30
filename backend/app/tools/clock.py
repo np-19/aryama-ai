@@ -105,8 +105,8 @@ async def clock(
             try:
                 parsed = datetime.fromisoformat(base_date.replace("Z", "+00:00"))
                 source_time = parsed if parsed.tzinfo else parsed.replace(tzinfo=tz)
-            except Exception:
-                pass
+            except ValueError:
+                return {"error": f"Invalid base_date '{base_date}'. Expected ISO format (e.g. '2026-01-15T10:30:00')."}
         
         converted = source_time.astimezone(target_tz)
         return {
@@ -122,12 +122,13 @@ async def clock(
         start_dt = now_tz
         if base_date:
             try:
-                start_dt = datetime.fromisoformat(base_date.replace("Z", "+00:00"))
-            except Exception:
+                parsed = datetime.fromisoformat(base_date.replace("Z", "+00:00"))
+                start_dt = parsed if parsed.tzinfo else parsed.replace(tzinfo=tz)
+            except ValueError:
                 try:
                     start_dt = datetime.strptime(base_date, "%Y-%m-%d").replace(tzinfo=tz)
-                except Exception:
-                    start_dt = now_tz
+                except ValueError:
+                    return {"error": f"Invalid base_date '{base_date}'. Expected YYYY-MM-DD or ISO format."}
 
         target_dt = start_dt + timedelta(days=days_offset)
         return {
@@ -142,6 +143,10 @@ async def clock(
         try:
             d1 = datetime.fromisoformat(base_date.replace("Z", "+00:00"))
             d2 = datetime.fromisoformat(target_date.replace("Z", "+00:00"))
+            if d1.tzinfo is None:
+                d1 = d1.replace(tzinfo=tz)
+            if d2.tzinfo is None:
+                d2 = d2.replace(tzinfo=tz)
             diff = d2 - d1
             return {
                 "date_1": base_date,

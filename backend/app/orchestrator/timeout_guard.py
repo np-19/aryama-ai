@@ -1,4 +1,5 @@
 import asyncio
+import inspect
 from typing import Callable, Any
 
 class TimeoutSentinel:
@@ -13,7 +14,7 @@ class TimeoutSentinel:
         Guarantees that tool execution does not block the event loop or hang indefinitely.
         Terminates tasks exceeding timeout_seconds.
         """
-        if asyncio.iscoroutinefunction(coro_or_func):
+        if inspect.iscoroutinefunction(coro_or_func):
             return await asyncio.wait_for(coro_or_func(*args, **kwargs), timeout=timeout_seconds)
         else:
             # Run synchronous blocking functions in threadpool executor with timeout

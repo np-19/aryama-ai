@@ -175,13 +175,19 @@ async def ensure_memory_v2_schema(conn) -> None:
 
     # 10. Tombstone schema additions (Fix #10: TTL support)
     await conn.execute(text("ALTER TABLE memory_tombstones ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ;"))
-    # Expire any stale tombstones that predate the TTL feature (older than 365 days)
-    await conn.execute(text("""
-        UPDATE memory_tombstones
-        SET expires_at = created_at + INTERVAL '365 days'
-        WHERE expires_at IS NULL
-          AND created_at < NOW() - INTERVAL '365 days';
-    """))
+    await conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS memory_learning BOOLEAN NOT NULL DEFAULT 'true'"))
+    await conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS memory_history BOOLEAN NOT NULL DEFAULT 'true'"))
+    await conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS memory_share BOOLEAN NOT NULL DEFAULT 'false'"))
+    await conn.execute(text("ALTER TABLE spaces ADD COLUMN IF NOT EXISTS memory_mode VARCHAR(12) NOT NULL DEFAULT 'default'"))
+    await conn.execute(text("ALTER TABLE sessions ADD COLUMN IF NOT EXISTS memory_excluded BOOLEAN NOT NULL DEFAULT 'false'"))
+    await conn.execute(text("ALTER TABLE sessions ADD COLUMN IF NOT EXISTS learning_progress JSONB NOT NULL DEFAULT '[]'"))
+    await conn.execute(text("ALTER TABLE memory_session_evidence ADD COLUMN IF NOT EXISTS message_ids JSONB NOT NULL DEFAULT '[]'"))
+    await conn.execute(text("ALTER TABLE memory_tombstones ADD COLUMN IF NOT EXISTS all_scopes BOOLEAN NOT NULL DEFAULT 'false'"))
+    await conn.execute(text("CREATE INDEX IF NOT EXISTS idx_pending_memory ON user_memories (updated_at) WHERE status = 'pending'"))
+    await conn.execute(text("ALTER TABLE sessions ADD COLUMN IF NOT EXISTS temporary_until TIMESTAMPTZ"))
+    await conn.execute(text("ALTER TABLE messages ADD COLUMN IF NOT EXISTS memory_access VARCHAR(12) NOT NULL DEFAULT 'local'"))
+    await conn.execute(text("CREATE INDEX IF NOT EXISTS idx_temporary_chats ON sessions (temporary_until) WHERE temporary_until IS NOT NULL"))
+    # NULL expiry denotes an intentional permanent suppression.
 
     # 10b. Versions of prompts and replies (app/db/branches.py). Only the viewed branch is
     # active, and it is one chain in time order, so this backfill is safe on every start.
@@ -223,4 +229,254 @@ async def ensure_memory_v2_schema(conn) -> None:
         except Exception as e:
             logger.warning(f"Index creation note ({idx_sql[:50]}...): {e}")
 
+    await ensure_multi_source_schema(conn)
+    await ensure_space_progress_schema(conn)
     logger.info("Nexus Memory v2 database schema verified and up to date.")
+
+
+async def ensure_multi_source_schema(conn) -> None:
+    """Idempotent v5 schema for external_connections, space_sources, and extended document metadata."""
+    await conn.execute(text("""
+        CREATE TABLE IF NOT EXISTS external_connections (
+            id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+            user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            provider varchar(32) NOT NULL,
+            auth_type varchar(32) NOT NULL DEFAULT 'github_app',
+            external_account_id varchar(128) NOT NULL DEFAULT '',
+            account_login varchar(128) NOT NULL DEFAULT '',
+            installation_id varchar(64),
+            scopes jsonb NOT NULL DEFAULT '[]'::jsonb,
+            encrypted_access_token text NOT NULL DEFAULT '',
+            encrypted_refresh_token text NOT NULL DEFAULT '',
+            token_expires_at timestamptz,
+            metadata jsonb NOT NULL DEFAULT '{}'::jsonb,
+            created_at timestamptz NOT NULL DEFAULT now(),
+            updated_at timestamptz NOT NULL DEFAULT now()
+        );
+    """))
+    await conn.execute(text("""
+        CREATE TABLE IF NOT EXISTS space_sources (
+            id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+            user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            space_id uuid NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
+            connection_id uuid REFERENCES external_connections(id) ON DELETE SET NULL,
+            kind varchar(32) NOT NULL,
+            title varchar(255) NOT NULL,
+            config jsonb NOT NULL DEFAULT '{}'::jsonb,
+            status varchar(24) NOT NULL DEFAULT 'ready',
+            sync_cursor text,
+            item_count integer NOT NULL DEFAULT 0,
+            error_message text,
+            last_synced_at timestamptz,
+            created_at timestamptz NOT NULL DEFAULT now(),
+            updated_at timestamptz NOT NULL DEFAULT now()
+        );
+    """))
+    await conn.execute(text("""
+        ALTER TABLE documents
+            ADD COLUMN IF NOT EXISTS source_id uuid REFERENCES space_sources(id) ON DELETE CASCADE,
+            ADD COLUMN IF NOT EXISTS source_kind varchar(32) NOT NULL DEFAULT 'file',
+            ADD COLUMN IF NOT EXISTS external_path text,
+            ADD COLUMN IF NOT EXISTS canonical_url text,
+            ADD COLUMN IF NOT EXISTS content_hash varchar(64),
+            ADD COLUMN IF NOT EXISTS metadata jsonb NOT NULL DEFAULT '{}'::jsonb;
+    """))
+    await conn.execute(text("""
+        ALTER TABLE document_chunks
+            ADD COLUMN IF NOT EXISTS metadata jsonb NOT NULL DEFAULT '{}'::jsonb;
+    """))
+
+    v5_indexes = [
+        "CREATE INDEX IF NOT EXISTS ix_external_connections_user_provider ON external_connections (user_id, provider);",
+        "CREATE UNIQUE INDEX IF NOT EXISTS ux_external_connections_user_provider_acct ON external_connections (user_id, provider, external_account_id);",
+        "CREATE INDEX IF NOT EXISTS ix_external_connections_installation ON external_connections (provider, installation_id) WHERE installation_id IS NOT NULL;",
+        "CREATE INDEX IF NOT EXISTS ix_space_sources_space_user ON space_sources (space_id, user_id);",
+        "CREATE INDEX IF NOT EXISTS ix_space_sources_connection ON space_sources (connection_id) WHERE connection_id IS NOT NULL;",
+        "CREATE INDEX IF NOT EXISTS ix_space_sources_status ON space_sources (status);",
+        "CREATE INDEX IF NOT EXISTS ix_documents_source_id ON documents (source_id) WHERE source_id IS NOT NULL;",
+        "CREATE INDEX IF NOT EXISTS ix_documents_source_path ON documents (source_id, external_path) WHERE source_id IS NOT NULL;",
+    ]
+    for idx_sql in v5_indexes:
+        try:
+            await conn.execute(text(idx_sql))
+        except Exception as e:
+            logger.warning(f"v5 index note ({idx_sql[:50]}...): {e}")
+
+    # Backfill legacy Space documents into space_sources
+    import json
+    legacy_rows = (await conn.execute(text("""
+        SELECT id, user_id, space_id, filename, file_type, created_at
+        FROM documents
+        WHERE space_id IS NOT NULL AND source_id IS NULL
+    """))).fetchall()
+    for doc in legacy_rows:
+        inserted = (await conn.execute(
+            text("""
+                INSERT INTO space_sources (user_id, space_id, kind, title, config, status, item_count, last_synced_at, created_at, updated_at)
+                VALUES (:user_id, :space_id, 'file', :title, CAST(:config AS jsonb), 'ready', 1, :created_at, :created_at, :created_at)
+                RETURNING id
+            """),
+            {
+                "user_id": doc.user_id,
+                "space_id": doc.space_id,
+                "title": doc.filename,
+                "config": json.dumps({"file_type": doc.file_type}),
+                "created_at": doc.created_at,
+            },
+        )).first()
+        if inserted and inserted[0]:
+            await conn.execute(
+                text("UPDATE documents SET source_id = :source_id, source_kind = 'file' WHERE id = :doc_id"),
+                {"source_id": inserted[0], "doc_id": doc.id},
+            )
+
+    # Restore server-side defaults safely (v3/v4 parity)
+    default_statements = [
+        "ALTER TABLE users ALTER COLUMN id SET DEFAULT gen_random_uuid(), ALTER COLUMN name SET DEFAULT '', ALTER COLUMN created_at SET DEFAULT now()",
+        "ALTER TABLE spaces ALTER COLUMN id SET DEFAULT gen_random_uuid(), ALTER COLUMN icon SET DEFAULT 'folder', ALTER COLUMN created_at SET DEFAULT now(), ALTER COLUMN updated_at SET DEFAULT now()",
+        "ALTER TABLE sessions ALTER COLUMN id SET DEFAULT gen_random_uuid(), ALTER COLUMN title SET DEFAULT 'New Chat', ALTER COLUMN created_at SET DEFAULT now(), ALTER COLUMN updated_at SET DEFAULT now()",
+        "ALTER TABLE messages ALTER COLUMN id SET DEFAULT gen_random_uuid(), ALTER COLUMN metadata SET DEFAULT '{}'::jsonb, ALTER COLUMN created_at SET DEFAULT now()",
+        "ALTER TABLE documents ALTER COLUMN id SET DEFAULT gen_random_uuid(), ALTER COLUMN total_pages SET DEFAULT 1, ALTER COLUMN created_at SET DEFAULT now()",
+        "ALTER TABLE document_chunks ALTER COLUMN id SET DEFAULT gen_random_uuid(), ALTER COLUMN page_number SET DEFAULT 1, ALTER COLUMN created_at SET DEFAULT now()",
+        "ALTER TABLE provider_connections ALTER COLUMN id SET DEFAULT gen_random_uuid(), ALTER COLUMN models SET DEFAULT '[]'::jsonb",
+    ]
+    for stmt in default_statements:
+        try:
+            await conn.execute(text(stmt))
+        except Exception:
+            pass
+
+
+async def ensure_space_progress_schema(conn) -> None:
+    """Idempotent schema and backfill for Space-scoped learning progress tracking."""
+    import re
+
+    await conn.execute(text("""
+        CREATE TABLE IF NOT EXISTS space_progress (
+            id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+            user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            space_id uuid NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
+            topic_key varchar(120) NOT NULL,
+            topic varchar(160) NOT NULL,
+            section varchar(120) NOT NULL DEFAULT '',
+            level varchar(24) NOT NULL DEFAULT 'introduced',
+            notes text NOT NULL DEFAULT '',
+            next_step varchar(300) NOT NULL DEFAULT '',
+            source_session_id uuid REFERENCES sessions(id) ON DELETE SET NULL,
+            position integer NOT NULL DEFAULT 0,
+            created_at timestamptz NOT NULL DEFAULT now(),
+            updated_at timestamptz NOT NULL DEFAULT now()
+        );
+    """))
+    await conn.execute(text("""
+        DO $$
+        BEGIN
+            IF EXISTS (
+                SELECT 1 FROM pg_constraint
+                WHERE conname = 'space_progress_source_session_id_fkey'
+                  AND confdeltype <> 'n'
+            ) THEN
+                ALTER TABLE space_progress
+                    DROP CONSTRAINT space_progress_source_session_id_fkey,
+                    ADD CONSTRAINT space_progress_source_session_id_fkey
+                        FOREIGN KEY (source_session_id) REFERENCES sessions(id) ON DELETE SET NULL;
+            END IF;
+        END $$;
+    """))
+    await conn.execute(text("""
+        CREATE TABLE IF NOT EXISTS space_progress_revisions (
+            id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+            progress_id uuid NOT NULL REFERENCES space_progress(id) ON DELETE CASCADE,
+            user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            space_id uuid NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
+            session_id uuid REFERENCES sessions(id) ON DELETE CASCADE,
+            topic varchar(160) NOT NULL,
+            section varchar(120) NOT NULL DEFAULT '',
+            level varchar(24) NOT NULL DEFAULT 'introduced',
+            notes text NOT NULL DEFAULT '',
+            next_step varchar(300) NOT NULL DEFAULT '',
+            seq integer NOT NULL DEFAULT 1,
+            created_at timestamptz NOT NULL DEFAULT now()
+        );
+    """))
+    await conn.execute(text(
+        "ALTER TABLE space_progress_revisions ALTER COLUMN id SET DEFAULT gen_random_uuid();"
+    ))
+    await conn.execute(text(
+        "CREATE INDEX IF NOT EXISTS ix_space_progress_revisions_progress_seq ON space_progress_revisions (progress_id, seq DESC);"
+    ))
+    await conn.execute(text(
+        "CREATE INDEX IF NOT EXISTS ix_space_progress_revisions_session ON space_progress_revisions (session_id) WHERE session_id IS NOT NULL;"
+    ))
+    await conn.execute(text("""
+        INSERT INTO space_progress_revisions (
+            id, progress_id, user_id, space_id, session_id, topic, section, level, notes, next_step, seq, created_at
+        )
+        SELECT
+            gen_random_uuid(), sp.id, sp.user_id, sp.space_id, sp.source_session_id,
+            sp.topic, sp.section, sp.level, sp.notes, sp.next_step, 1, sp.updated_at
+        FROM space_progress sp
+        WHERE NOT EXISTS (
+            SELECT 1 FROM space_progress_revisions r WHERE r.progress_id = sp.id
+        );
+    """))
+    await conn.execute(text(
+        "ALTER TABLE space_progress ALTER COLUMN id SET DEFAULT gen_random_uuid();"
+    ))
+    await conn.execute(text(
+        "CREATE UNIQUE INDEX IF NOT EXISTS ux_space_progress_space_topic ON space_progress (space_id, topic_key);"
+    ))
+    await conn.execute(text(
+        "CREATE INDEX IF NOT EXISTS ix_space_progress_user_space ON space_progress (user_id, space_id, updated_at DESC);"
+    ))
+
+    valid_levels = {"planned", "introduced", "practicing", "covered", "independent"}
+    rows = (await conn.execute(text("""
+        SELECT id, user_id, space_id, learning_progress, updated_at
+        FROM sessions
+        WHERE space_id IS NOT NULL
+          AND user_id IS NOT NULL
+          AND memory_excluded = FALSE
+          AND learning_progress != '[]'::jsonb
+        ORDER BY updated_at DESC
+    """))).fetchall()
+
+    for sess_id, uid, sp_id, progress_list, updated_at in rows:
+        if not isinstance(progress_list, list):
+            continue
+        for idx, item in enumerate(progress_list):
+            if not isinstance(item, dict):
+                continue
+            topic = str(item.get("topic") or "").strip()[:160]
+            if not topic:
+                continue
+            topic_key = re.sub(r"[^a-z0-9]+", " ", topic.lower()).strip()[:120]
+            if not topic_key:
+                continue
+            raw_level = str(item.get("level") or "").strip().lower()
+            level = raw_level if raw_level in valid_levels else "introduced"
+            next_step = str(item.get("next") or item.get("next_step") or "").strip()[:300]
+            await conn.execute(
+                text("""
+                    INSERT INTO space_progress (
+                        id, user_id, space_id, topic_key, topic, section, level, notes, next_step,
+                        source_session_id, position, created_at, updated_at
+                    )
+                    VALUES (
+                        gen_random_uuid(), :user_id, :space_id, :topic_key, :topic, '', :level, '', :next_step,
+                        :session_id, :position, :ts, :ts
+                    )
+                    ON CONFLICT (space_id, topic_key) DO NOTHING
+                """),
+                {
+                    "user_id": uid,
+                    "space_id": sp_id,
+                    "topic_key": topic_key,
+                    "topic": topic,
+                    "level": level,
+                    "next_step": next_step,
+                    "session_id": sess_id,
+                    "position": idx,
+                    "ts": updated_at,
+                },
+            )

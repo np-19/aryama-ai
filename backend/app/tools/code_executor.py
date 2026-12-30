@@ -1,301 +1,188 @@
-import sys
-import subprocess
-import uuid
-import os
 import hashlib
+import os
+from pathlib import Path
+import re
+import selectors
 import shutil
 import signal
-import resource
+import site
+import stat
+import subprocess
+import sys
 import tempfile
-from typing import Optional, Dict, Any, List
+import time
+import uuid
+
 from pydantic import BaseModel, Field
-from app.core.config import settings
+
+from app.core.config import BASE_DIR, settings
 from app.orchestrator.registry import tool_registry
+
+RUNNER = BASE_DIR / "sandbox/python/runner.py"
+TIMEOUT_SECONDS = 14
+OUTPUT_LIMIT = 100_000
+IMAGE_LIMIT = 20
+IMAGE_BYTES_LIMIT = 50 * 1024 * 1024
+IMAGE_SIGNATURES = {
+    ".png": b"\x89PNG\r\n\x1a\n",
+    ".jpg": b"\xff\xd8\xff",
+    ".jpeg": b"\xff\xd8\xff",
+    ".gif": b"GIF8",
+    ".webp": b"RIFF",
+}
+
 
 class CodeExecutionInput(BaseModel):
     code: str = Field(description="Python script.")
 
-VALID_IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".svg", ".webp", ".gif"}
 
-def _validate_image_file(filepath: str, ext: str) -> bool:
-    """Verifies that an image file has valid magic bytes/headers."""
-    try:
-        if not os.path.exists(filepath) or os.path.getsize(filepath) == 0:
-            return False
-        with open(filepath, "rb") as f:
-            header = f.read(16)
-        if ext == ".png":
-            return header.startswith(b"\x89PNG\r\n\x1a\n")
-        elif ext in [".jpg", ".jpeg"]:
-            return header.startswith(b"\xff\xd8\xff")
-        elif ext == ".gif":
-            return header.startswith(b"GIF87a") or header.startswith(b"GIF89a")
-        elif ext == ".webp":
-            return header.startswith(b"RIFF") and b"WEBP" in header
-        elif ext == ".svg":
-            with open(filepath, "r", encoding="utf-8", errors="ignore") as sf:
-                prefix = sf.read(512).lower()
-                return "<svg" in prefix
-        return False
-    except Exception:
-        return False
+def _sandbox_command(work: Path, prefix: str) -> list[str]:
+    command = ["/usr/bin/bwrap", "--unshare-all", "--die-with-parent", "--new-session"]
+    for path in ("/usr", "/lib", "/lib64", "/bin", "/etc/fonts", "/etc/ld.so.cache"):
+        if Path(path).exists():
+            command.extend(("--ro-bind", path, path))
+
+    python = Path(settings.PYTHON_SANDBOX_BIN or sys.executable).absolute()
+    interpreter = python.resolve(strict=True)
+    python_root = interpreter.parent.parent
+    if not interpreter.is_relative_to("/usr"):
+        command.extend(("--ro-bind", str(python_root), "/opt/python"))
+        interpreter = Path("/opt/python") / interpreter.relative_to(python_root)
+
+    library_paths = []
+    if settings.PYTHON_SANDBOX_BIN:
+        libraries = sorted(python.parent.parent.glob("lib/python3*/site-packages"))
+    else:
+        libraries = map(Path, site.getsitepackages())
+    for index, library in enumerate(libraries):
+        if library.is_dir():
+            target = f"/opt/site-packages-{index}"
+            command.extend(("--ro-bind", str(library), target))
+            library_paths.append(target)
+
+    command.extend((
+        "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp",
+        "--bind", str(work), "/work", "--chdir", "/work", "--clearenv",
+    ))
+    for key, value in {
+        "PATH": "/usr/bin:/bin",
+        "LANG": "C.UTF-8",
+        "HOME": "/work",
+        "MPLCONFIGDIR": "/work/.mpl_config",
+        "OPENBLAS_NUM_THREADS": "1",
+        "PLOT_PREFIX": prefix,
+        "CODE_EXEC_MEMORY_LIMIT_MB": str(settings.CODE_EXEC_MEMORY_LIMIT_MB),
+        "PYTHONPATH": ":".join(library_paths),
+    }.items():
+        command.extend(("--setenv", key, value))
+    return [*command, str(interpreter), "/work/_runner.py"]
+
+
+def _bounded_output(process):
+    deadline = time.monotonic() + TIMEOUT_SECONDS
+    buffers = {"Output": bytearray(), "Stderr": bytearray()}
+    with selectors.DefaultSelector() as selector:
+        selector.register(process.stdout, selectors.EVENT_READ, "Output")
+        selector.register(process.stderr, selectors.EVENT_READ, "Stderr")
+        while selector.get_map():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(process.args, TIMEOUT_SECONDS)
+            for key, _ in selector.select(remaining):
+                chunk = os.read(key.fd, 65536)
+                if not chunk:
+                    selector.unregister(key.fileobj)
+                    continue
+                buffer = buffers[key.data]
+                buffer.extend(chunk[:OUTPUT_LIMIT + 1 - len(buffer)])
+        process.wait(timeout=max(0, deadline - time.monotonic()))
+
+    output = []
+    for label, buffer in buffers.items():
+        value = buffer[:OUTPUT_LIMIT].decode("utf-8", errors="replace").strip()
+        if len(buffer) > OUTPUT_LIMIT:
+            value += f"\n... [{label} truncated: exceeded 100KB limit]"
+        output.append(value)
+    return output
+
+
+def _collect_images(work: Path, prefix: str) -> list[str]:
+    images = []
+    seen = set()
+    remaining_bytes = IMAGE_BYTES_LIMIT
+    for root, directories, files in os.walk(work):
+        directories[:] = sorted(name for name in directories if not name.startswith("."))
+        for filename in sorted(files):
+            source = Path(root) / filename
+            extension = source.suffix.lower()
+            if filename.startswith(".") or extension not in {*IMAGE_SIGNATURES, ".svg"}:
+                continue
+            info = source.lstat()
+            if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= remaining_bytes:
+                continue
+            with source.open("rb") as handle:
+                header = handle.read(512)
+                if extension == ".svg":
+                    valid = b"<svg" in header.lower()
+                else:
+                    valid = header.startswith(IMAGE_SIGNATURES[extension])
+                    if extension == ".webp":
+                        valid = valid and header[8:12] == b"WEBP"
+                if not valid:
+                    continue
+                handle.seek(0)
+                digest = hashlib.file_digest(handle, "sha256").digest()
+            if digest in seen:
+                continue
+            seen.add(digest)
+            remaining_bytes -= info.st_size
+            stem = re.sub(r"[^a-zA-Z0-9_.-]+", "_", source.stem)[:100]
+            name = f"{prefix}_{len(images)}_{stem}{extension}"
+            shutil.copyfile(source, settings.PLOTS_DIR / name)
+            images.append(f"/media/plots/{name}")
+            if len(images) == IMAGE_LIMIT:
+                return sorted(images)
+    return sorted(images)
+
 
 @tool_registry.register(
     name="execute_python_code",
-    description="Run Python in a sandbox with pandas, numpy and matplotlib. Returns stdout, stderr and saved plots. No network or shell.",
+    description="Run Python in an isolated workspace with pandas, numpy and matplotlib. Returns stdout, stderr and saved plots. No network.",
     parameters_model=CodeExecutionInput,
     is_safe=False,
-    timeout_seconds=15.0
+    timeout_seconds=15.0,
 )
-def execute_python_code(code: str) -> Dict[str, Any]:
-    plot_id = str(uuid.uuid4())[:8]
-    plots_dir = str(settings.PLOTS_DIR)
-    os.makedirs(plots_dir, exist_ok=True)
-    plot_prefix = f"plot_{plot_id}"
-
-    # Runner script with try-finally figure export and frame-accurate traceback filtering
-    runner_code = f"""import sys
-import os
-
-# Safe headless matplotlib setup
-os.environ["MPLBACKEND"] = "Agg"
-_saved_fig_ids = set()
-_sandbox_root = os.path.realpath(os.getcwd())
-try:
-    import matplotlib
-    matplotlib.use("Agg")
-    # Crop to the drawing, so plots don't arrive with wide white margins
-    # (also for the script's own plt.savefig calls).
-    matplotlib.rcParams["savefig.bbox"] = "tight"
-    matplotlib.rcParams["savefig.pad_inches"] = 0.08
-    from matplotlib.figure import Figure as _MplFigure
-    import matplotlib.pyplot as plt
-    # Prevent plt.show from discarding figures before auto-export
-    plt.show = lambda *args, **kwargs: None
-    _orig_savefig = _MplFigure.savefig
-    def _tracked_savefig(self, *args, **kwargs):
-        res = _orig_savefig(self, *args, **kwargs)
-        fname = args[0] if args else kwargs.get("fname")
-        if isinstance(fname, (str, os.PathLike)):
-            try:
-                saved_path = os.path.realpath(os.fspath(fname))
-                if (
-                    saved_path == _sandbox_root
-                    or saved_path.startswith(_sandbox_root + os.sep)
-                ) and os.path.isfile(saved_path):
-                    _saved_fig_ids.add(id(self))
-            except Exception:
-                pass
-        return res
-    _MplFigure.savefig = _tracked_savefig
-except ImportError:
-    plt = None
-
-try:
-    import pandas as pd
-except ImportError:
-    pass
-
-try:
-    import numpy as np
-except ImportError:
-    pass
-
-exit_code = 0
-try:
-    with open("script.py", "r", encoding="utf-8") as f:
-        src = f.read()
-    compiled = compile(src, "script.py", "exec")
-    globs = {{
-        "__name__": "__main__",
-        "__file__": "script.py",
-        "__doc__": None,
-    }}
-    exec(compiled, globs)
-except SystemExit as se:
-    exit_code = se.code if isinstance(se.code, int) else (0 if se.code is None else 1)
-except SyntaxError as e:
-    import traceback
-    for line in traceback.format_exception_only(type(e), e):
-        sys.stderr.write(line)
-    exit_code = 1
-except Exception:
-    import traceback
-    exc_type, exc_val, exc_tb = sys.exc_info()
-    tb_list = traceback.extract_tb(exc_tb)
-    user_tb = [f for f in tb_list if f.filename == "script.py"]
-    print("Traceback (most recent call last):", file=sys.stderr)
-    for line in traceback.format_list(user_tb):
-        sys.stderr.write(line)
-    for line in traceback.format_exception_only(exc_type, exc_val):
-        sys.stderr.write(line)
-    exit_code = 1
-finally:
-    if plt is not None:
-        try:
-            unsaved_figs = [
-                plt.figure(num)
-                for num in plt.get_fignums()
-                if id(plt.figure(num)) not in _saved_fig_ids
-            ]
-            if unsaved_figs:
-                for idx, fig in enumerate(unsaved_figs):
-                    suffix = f"_{{idx}}" if len(unsaved_figs) > 1 else ""
-                    out_path = os.path.join(r"{plots_dir}", f"{plot_prefix}{{suffix}}.png")
-                    fig.savefig(out_path, bbox_inches="tight", dpi=150)
-            plt.close("all")
-        except Exception:
-            pass
-
-sys.exit(exit_code)
-"""
-
-    # Subprocess runner with resource limit hook
-    def set_resource_limits():
-        try:
-            # 10s max CPU time (with 12s hard cap)
-            resource.setrlimit(resource.RLIMIT_CPU, (10, 12))
-            # 50MB max file size write limit
-            max_fsize = 50 * 1024 * 1024
-            resource.setrlimit(resource.RLIMIT_FSIZE, (max_fsize, max_fsize))
-            # 4GB virtual address space for glibc arenas and numpy/pandas data allocations
-            max_as = max(4096, settings.CODE_EXEC_MEMORY_LIMIT_MB) * 1024 * 1024
-            resource.setrlimit(resource.RLIMIT_AS, (max_as, max_as))
-        except Exception:
-            pass
-
+def execute_python_code(code: str) -> dict:
+    prefix = f"plot_{uuid.uuid4().hex}"
+    result = {"stdout": "", "stderr": "", "exit_code": -1, "images": []}
     try:
-        with tempfile.TemporaryDirectory() as sandbox_dir:
-            script_file = os.path.join(sandbox_dir, "script.py")
-            with open(script_file, "w", encoding="utf-8") as f:
-                f.write(code)
+        settings.PLOTS_DIR.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="aryama-py-") as directory:
+            work = Path(directory)
+            (work / "script.py").write_text(code, encoding="utf-8")
+            shutil.copyfile(RUNNER, work / "_runner.py")
+            with subprocess.Popen(
+                _sandbox_command(work, prefix), stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, env={},
+            ) as process:
+                try:
+                    result["stdout"], result["stderr"] = _bounded_output(process)
+                finally:
+                    if process.poll() is None:
+                        process.kill()
+                        process.wait()
+                result["exit_code"] = process.returncode
 
-            runner_file = os.path.join(sandbox_dir, "_runner.py")
-            with open(runner_file, "w", encoding="utf-8") as f:
-                f.write(runner_code)
-
-            initial_files = set(os.listdir(sandbox_dir))
-
-            # Strictly scrubbed environment: NEVER pass host API keys, DB urls, or JWT secrets
-            clean_env = {
-                "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-                "LANG": "en_US.UTF-8",
-                "LC_ALL": "en_US.UTF-8",
-                "MPLBACKEND": "Agg",
-                "MPLCONFIGDIR": os.path.join(sandbox_dir, ".mpl_config"),
-                "PYTHONPATH": "",
-                "HOME": sandbox_dir
-            }
-
-            proc = subprocess.run(
-                [sys.executable, runner_file],
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                encoding="utf-8",
-                timeout=14.0,
-                cwd=sandbox_dir,
-                env=clean_env,
-                preexec_fn=set_resource_limits
-            )
-
-            stdout = proc.stdout
-            stderr = proc.stderr
-            returncode = proc.returncode
-
-            # Determine human-readable signal explanation if terminated
-            error_msg = None
-            if returncode < 0:
-                sig = -returncode
-                if sig == signal.SIGXCPU:
-                    error_msg = "Execution timed out: CPU time limit exceeded (10s cap)."
-                elif sig == signal.SIGKILL:
-                    error_msg = "Execution terminated: Process killed (out of memory or killed by OS)."
-                elif sig == signal.SIGSEGV:
-                    error_msg = "Execution terminated: Segmentation fault (memory access violation)."
-                elif sig == signal.SIGXFSZ:
-                    error_msg = "Execution terminated: Maximum file size write limit exceeded (50MB cap)."
-                else:
-                    error_msg = f"Execution terminated by signal {sig}."
-            elif returncode != 0:
-                error_msg = stderr.strip() or f"Process exited with code {returncode}"
-
-            # Collect and validate all generated images (deduplicated by content hash)
-            generated_images: List[str] = []
-            seen_hashes: set[str] = set()
-
-            def _file_sha256(path: str) -> str:
-                h = hashlib.sha256()
-                with open(path, "rb") as fp:
-                    for chunk in iter(lambda: fp.read(65536), b""):
-                        h.update(chunk)
-                return h.hexdigest()
-
-            # 1. From runner auto-exports in plots_dir
-            for f in sorted(os.listdir(plots_dir)):
-                if f.startswith(plot_prefix) and f.endswith(".png"):
-                    fp = os.path.join(plots_dir, f)
-                    if _validate_image_file(fp, ".png"):
-                        digest = _file_sha256(fp)
-                        if digest not in seen_hashes:
-                            seen_hashes.add(digest)
-                            generated_images.append(f"/media/plots/{f}")
-
-            # 2. From files saved in sandbox_dir directly by user script (plt.savefig, PIL.save, etc.)
-            for root, dirs, files in os.walk(sandbox_dir):
-                dirs[:] = sorted(d for d in dirs if not d.startswith("."))
-                for nf in sorted(files):
-                    if root == sandbox_dir and nf in initial_files:
-                        continue
-                    ext = os.path.splitext(nf)[1].lower()
-                    if ext in VALID_IMAGE_EXTENSIONS:
-                        src_path = os.path.join(root, nf)
-                        if _validate_image_file(src_path, ext):
-                            digest = _file_sha256(src_path)
-                            if digest in seen_hashes:
-                                continue
-                            seen_hashes.add(digest)
-                            rel = os.path.relpath(src_path, sandbox_dir).replace(os.sep, "_")
-                            dst_name = f"{plot_prefix}_{rel}"
-                            dst_path = os.path.join(plots_dir, dst_name)
-                            shutil.copy2(src_path, dst_path)
-                            generated_images.append(f"/media/plots/{dst_name}")
-
-            # Prevent memory explosion from huge stdout/stderr output
-            MAX_OUTPUT_LEN = 100_000
-            cleaned_stdout = stdout[:MAX_OUTPUT_LEN].strip()
-            if len(stdout) > MAX_OUTPUT_LEN:
-                cleaned_stdout += "\n... [Output truncated: exceeded 100KB limit]"
-
-            cleaned_stderr = stderr[:MAX_OUTPUT_LEN].strip()
-            if len(stderr) > MAX_OUTPUT_LEN:
-                cleaned_stderr += "\n... [Stderr truncated: exceeded 100KB limit]"
-
-            result: Dict[str, Any] = {
-                "stdout": cleaned_stdout,
-                "stderr": cleaned_stderr,
-                "exit_code": returncode,
-                "images": sorted(list(dict.fromkeys(generated_images)))
-            }
-            if error_msg:
-                result["error"] = error_msg
-
-            return result
-
+            result["images"] = _collect_images(work, prefix)
+            if process.returncode != 0:
+                result["error"] = {
+                    -signal.SIGXCPU: "Execution timed out: CPU time limit exceeded (10s cap).",
+                    -signal.SIGKILL: "Execution terminated: Process killed.",
+                    -signal.SIGSEGV: "Execution terminated: Segmentation fault.",
+                    -signal.SIGXFSZ: "Execution terminated: Maximum file size write limit exceeded (50MB cap).",
+                }.get(process.returncode, result["stderr"] or f"Process exited with code {process.returncode}")
     except subprocess.TimeoutExpired:
-        return {
-            "error": "Execution timed out (exceeded 14 seconds cap).",
-            "exit_code": -1,
-            "stdout": "",
-            "stderr": "",
-            "images": []
-        }
-    except Exception as e:
-        return {
-            "error": f"Subprocess runner error: {str(e)}",
-            "exit_code": -1,
-            "stdout": "",
-            "stderr": "",
-            "images": []
-        }
+        result["error"] = f"Execution timed out (exceeded {TIMEOUT_SECONDS} seconds cap)."
+    except OSError:
+        result["error"] = "Python sandbox is unavailable. Check bubblewrap and the Python interpreter."
+    return result

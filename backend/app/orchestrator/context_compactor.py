@@ -96,7 +96,10 @@ async def summarize(
                 usage["estimated"] = usage["estimated"] or bool(chunk.usage.get("estimated"))
             elif chunk.type == LLMChunkType.ERROR:
                 return None, usage
-    except Exception:
+    except Exception as exc:
+        import logging
+        from app.providers.error_logging import format_error
+        logging.getLogger(__name__).warning("[compact] context compaction failed: %s", format_error(exc))
         return None, usage
     summary = "".join(text_parts).strip()
     if not summary:

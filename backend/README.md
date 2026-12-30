@@ -1,12 +1,13 @@
 # Aryama AI backend
 
-Aryama’s backend is a FastAPI application with asynchronous SQLAlchemy persistence, model-provider adapters, chat and Space APIs, and a separate Redis-backed memory worker. PostgreSQL with pgvector stores signed-in data and searchable document and memory embeddings. MongoDB stores guest sessions. Redis queues background memory work.
+Aryama’s backend is a FastAPI application with asynchronous SQLAlchemy persistence, model-provider adapters, chat and Space APIs, and a separate Redis-backed worker for memory, source sync, and file indexing. PostgreSQL with pgvector stores signed-in data and searchable document and memory embeddings. MongoDB stores guest sessions. Redis queues background memory work.
 
 ## Requirements
 
 - Python 3.12+
 - Docker Compose, or compatible PostgreSQL with pgvector, MongoDB, and Redis services
 - A Gemini API key for the required default provider configuration
+- Linux with bubblewrap for the isolated Python execution tool
 
 ## Local setup
 
@@ -26,14 +27,14 @@ Start the full development stack from the repository root with `npm run dev`. It
 
 ```bash
 cd backend
-PYTHONPATH=. .venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+.venv/bin/python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 ```
 
 In a second terminal:
 
 ```bash
 cd backend
-PYTHONPATH=. .venv/bin/python -m app.workers.memory_worker
+.venv/bin/python -m app.workers.memory_worker
 ```
 
 The API health endpoint is `GET /health`; the generated OpenAPI documentation is available at `/docs` on the API host.
@@ -50,10 +51,11 @@ All application API routes use the `/api` prefix:
 
 - `/api/auth` — registration, login, refresh, logout, and current-user lookup
 - `/api/chat` — model list, streamed chat, sessions, search, usage, and attachments
-- `/api/spaces` — Space CRUD and Space file uploads
+- `/api/spaces` — Space CRUD, file uploads and indexing progress, source management, and Space progress tracking (`/api/spaces/{space_id}/progress`)
 - `/api/memory` — memory facts, settings, and conflict resolution
 - `/api/integrations` — signed-in users’ provider connections
-- `/api/code/run` — authenticated code execution
+- `/api/connections` and `/api/webhooks/github` — GitHub App connections and webhook delivery
+- `/api/preferences` — account settings and favorites
 
 Chat streaming uses `POST /api/chat/stream` with multipart form data and Server-Sent Events. See the route definitions in `app/api/` and the OpenAPI UI for request and response schemas.
 
@@ -62,13 +64,33 @@ Chat streaming uses `POST /api/chat/stream` with multipart form data and Server-
 Run the backend's compact suite from `backend/` with:
 
 ```bash
-PYTHONPATH=. .venv/bin/pytest evals/test_suite.py
+.venv/bin/python -m pytest evals/test_suite.py
 ```
 
 Run all backend eval tests with:
 
 ```bash
-PYTHONPATH=. .venv/bin/pytest evals/
+.venv/bin/python -m pytest evals/
 ```
 
-The full suite may require configured services for database-backed cases. Frontend lint, build, tests, and contrast checks are documented in [`../frontend/README.md`](../frontend/README.md).
+Use dedicated test PostgreSQL, MongoDB, and Redis resources. Run `npm run db:migrate` from the repository root with the test database configuration before running the database-backed evals. Frontend lint, build, tests, and contrast checks are documented in [`../frontend/README.md`](../frontend/README.md).
+
+## Memory behavior and rollout
+
+Start the updated API before the worker. The API startup migration adds the memory controls, evidence and temporary-chat fields. Stop older worker versions before enabling the new write path. No new services are required.
+
+- **Account controls** separate the master switch, automatic learning, reference to prior chats and global learning from Spaces. Cross-Space learning defaults to off. Local-only and disabled turns cannot later be promoted by the summarizer. A Space can use the account defaults, restrict recall to itself, or disable memory. Editing saved facts in Settings remains available.
+- **Temporary chat** is hidden from lists and search. Its authenticated link works for 24 hours. The worker removes expired chats and schedules attachment cleanup during maintenance. This is server-side storage with a time limit. An offline worker delays physical removal.
+- **Saving** writes an inactive pending row. Redis notification follows commit. The worker also scans pending rows, so recovery does not depend on successful notification. The same job can be delivered more than once. When a relevant deletion marker requires semantic comparison and embeddings are unavailable, inferred facts may remain pending.
+- **Recall** uses eligible live facts, lexical matches and available embeddings. Confidence labels come from explicit confirmation, pins and the number of supporting chats. They are heuristics. New evidence records include prompt IDs. Old session-only evidence cannot be attributed to a particular branch retroactively.
+- **Delete fact** removes one fact and suppresses automatic relearning in its scope for a year. **Forget across chats** removes normalized text copies, permanently suppresses re-extraction across scopes, and excludes linked or text-matching chats from personalization. Explicit saves can override suppression. Original transcripts remain searchable by their owner. Unlinked paraphrases can still exist, especially without embeddings. Current conversation text remains visible to the model in that conversation.
+- **Clear all memory** deletes facts, pending saves, conflicts and progress, and excludes existing chats from personalization. It retains transcripts and suppression markers. **Export** downloads active facts across scopes as JSON.
+- **Learning progress** tracks Space-scoped topics, statuses (`planned`, `introduced`, `practicing`, `covered`, `independent`), notes, and next steps in `space_progress` with revision history in `space_progress_revisions`. In-chat `update_space_progress` / `get_space_progress` tools and always-on `<SpaceProgress>` context injection work independently of global automatic fact learning; deleting a chat rolls back only that chat's revisions and reverts shared topics to their prior state. Summaries use bounded windows with overlap and update the prior digest incrementally.
+
+Run the memory acceptance suite against a dedicated test database with the schema initialized. The tests create synthetic users and commit transactions. Use a separate Redis database for queue tests.
+
+```bash
+.venv/bin/python -m pytest -q evals/test_memory_controls.py evals/test_space_continuity.py evals/test_space_progress.py evals/test_memory.py evals/test_memory_v2.py
+```
+
+These tests exercise deterministic retrieval, isolation, expiry, corrections, suppression, concurrent delivery and continuity. They do not estimate the accuracy of a live model or measure production request latency.

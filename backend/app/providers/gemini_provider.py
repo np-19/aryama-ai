@@ -5,13 +5,17 @@ from google import genai
 from google.genai import types
 
 from app.core.config import settings
-from app.providers.error_logging import log_provider_failure, provider_http_message
+from app.core.retry import is_transient_gemini_error, retry_delay
+from app.providers.error_logging import (
+    classify_http_status, format_error, log_provider_failure, provider_http_message,
+)
 from app.providers.base import BaseLLMProvider
 from app.providers.models import LLMMessage, LLMToolDeclaration, LLMChunk, LLMChunkType, Role
 
 def build_gemini_contents(messages: List[LLMMessage]) -> List[types.Content]:
     """Converts normalized LLMMessage items into Gemini Content turns ending with a non-empty user turn."""
     contents: List[types.Content] = []
+    gemini_call_ids = {}
     for msg in messages:
         if msg.role == Role.USER:
             parts: List[types.Part] = []
@@ -28,16 +32,34 @@ def build_gemini_contents(messages: List[LLMMessage]) -> List[types.Content]:
                 parts.append(types.Part.from_text(text="Continue."))
             contents.append(types.Content(role="user", parts=parts))
         elif msg.role == Role.ASSISTANT:
-            contents.append(types.Content(role="model", parts=[types.Part.from_text(text=msg.content or "")]))
+            model_parts: List[types.Part] = []
+            if msg.content:
+                model_parts.append(types.Part.from_text(text=msg.content))
+            for call in (msg.tool_calls or []):
+                part = types.Part.from_function_call(
+                    name=call.get("name") or "tool",
+                    args=call.get("args") if isinstance(call.get("args"), dict) else {},
+                )
+                part.thought_signature = call.get("gemini_thought_signature")
+                if provider_id := call.get("gemini_call_id"):
+                    part.function_call.id = provider_id
+                    gemini_call_ids[call["id"]] = provider_id
+                model_parts.append(part)
+            if not model_parts:
+                model_parts.append(types.Part.from_text(text=""))
+            contents.append(types.Content(role="model", parts=model_parts))
         elif msg.role == Role.TOOL:
             try:
                 res_obj = json.loads(msg.content)
             except Exception:
                 res_obj = {"result": msg.content}
-            contents.append(types.Content(
-                role="user",
-                parts=[types.Part.from_function_response(name=msg.name or "tool", response={"result": res_obj})]
-            ))
+            part = types.Part.from_function_response(name=msg.name or "tool", response={"result": res_obj})
+            if msg.tool_call_id in gemini_call_ids:
+                part.function_response.id = gemini_call_ids[msg.tool_call_id]
+            if contents and contents[-1].parts and contents[-1].parts[-1].function_response:
+                contents[-1].parts.append(part)
+            else:
+                contents.append(types.Content(role="user", parts=[part]))
 
     if not contents or contents[-1].role != "user":
         contents.append(types.Content(role="user", parts=[types.Part.from_text(text="Continue.")]))
@@ -96,23 +118,26 @@ class GeminiProvider(BaseLLMProvider):
             # The API reports a rejected setting on the first read, so read one chunk
             # before settling on a config.
             for index, thinking_config in enumerate(thinking_attempts):
-                try:
-                    stream = await self.client.aio.models.generate_content_stream(
-                        model=self.model_name,
-                        contents=contents,
-                        config=build_config(thinking_config),
-                    )
-                    first = await stream.__anext__()
-                except StopAsyncIteration:
+                config = build_config(thinking_config)
+                for attempt in range(3):
+                    try:
+                        stream = await self.client.aio.models.generate_content_stream(
+                            model=self.model_name, contents=contents, config=config,
+                        )
+                        first = await stream.__anext__()
+                    except StopAsyncIteration:
+                        return
+                    except Exception as ex:
+                        if is_transient_gemini_error(ex) and attempt < 2:
+                            await asyncio.sleep(retry_delay(attempt, 0.5, 5.0))
+                            continue
+                        if index + 1 < len(thinking_attempts) and "thinking" in str(ex).lower():
+                            break
+                        raise
+                    yield first
+                    async for chunk in stream:
+                        yield chunk
                     return
-                except Exception as ex:
-                    if index + 1 < len(thinking_attempts) and "thinking" in str(ex).lower():
-                        continue
-                    raise
-                yield first
-                async for chunk in stream:
-                    yield chunk
-                return
 
         try:
             last_usage = None
@@ -147,7 +172,9 @@ class GeminiProvider(BaseLLMProvider):
                             type=LLMChunkType.TOOL_CALL,
                             tool_call={
                                 "name": part.function_call.name,
-                                "args": dict(part.function_call.args) if part.function_call.args else {}
+                                "args": dict(part.function_call.args) if part.function_call.args else {},
+                                "gemini_thought_signature": part.thought_signature,
+                                "gemini_call_id": part.function_call.id,
                             }
                         )
             if last_usage:
@@ -156,9 +183,11 @@ class GeminiProvider(BaseLLMProvider):
         except Exception as error:
             status = getattr(error, "code", None)
             status = status if type(status) is int and 400 <= status <= 599 else None
+            reason, retryable, user_msg = (
+                classify_http_status(status) if status else ("upstream_failure", True, "Could not complete the Gemini response.")
+            )
             log_provider_failure(
                 "gemini", "chat", model=self.model_name, secret=self.api_key, status=status,
-                reason=None if status else "request_failed", error=error,
+                reason=reason, error=error, detail=format_error(error, self.api_key),
             )
-            message = provider_http_message(status) if status else "Could not complete the Gemini response."
-            yield LLMChunk(type=LLMChunkType.ERROR, error=message)
+            yield LLMChunk(type=LLMChunkType.ERROR, error=user_msg, error_code=reason, retryable=retryable)

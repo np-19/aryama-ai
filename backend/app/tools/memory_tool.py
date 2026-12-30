@@ -9,15 +9,18 @@ from app.orchestrator.registry import tool_registry
 from app.db.models import UserMemory, Message, Session, SessionSummary, EpisodeSummary, Space
 from app.core.embeddings import get_embedding
 from app.services.memory_service import (
-    save_fact_with_arbitration,
+    save_fact_fast,
     delete_memory_with_tombstone
 )
+
 from app.services.hybrid_search import rrf_merge, is_symbol_heavy_query
+from app.services.memory_recall import MIN_SEMANTIC_SIMILARITY, cache_query_vector, cached_query_vector, recall_terms
 
 class RememberFactInput(BaseModel):
     fact: str = Field(max_length=500, description="One fact, e.g. 'Prefers Python over Java'.")
     category: Literal["preference", "background", "constraint", "identity", "project"] = Field(default="preference")
-    scope: Literal["global", "space"] = Field(default="global", description="global: all chats. space: this Space only.")
+    scope: Literal["global", "space"] = Field(default="space", description="Keep Space facts local. Global requires applies_across_spaces=true.")
+    applies_across_spaces: bool = Field(default=False, description="True only for clearly universal personal facts or preferences. Never for subject knowledge, goals or project details.")
     ttl_days: Optional[int] = Field(default=None, description="Days to keep it. Omit for permanent.")
     user_asked: bool = Field(default=False, description="True only if the user explicitly asked you to remember it.")
 
@@ -42,13 +45,15 @@ class SearchMemoriesInput(BaseModel):
 async def remember_fact(
     fact: str,
     category: str = "preference",
-    scope: str = "global",
+    scope: str = "space",
+    applies_across_spaces: bool = False,
     ttl_days: Optional[int] = None,
     user_asked: bool = False,
     db: Optional[AsyncSession] = None,
     user_id: Optional[str] = None,
     session_id: Optional[str] = None,
     space_id: Optional[str] = None,
+    source_message: str = "",
     **kwargs
 ) -> Dict[str, Any]:
     if not db or not user_id:
@@ -56,26 +61,30 @@ async def remember_fact(
     fact = (fact or "").strip()
     if not fact or len(fact) > 500:
         return {"error": "Memory facts must contain 1–500 characters."}
-        
+
     try:
-        # Keep get_embedding invocation here so unit test patches intercept it if applied
-        fact_emb = await get_embedding(fact)
-
-        target_space_id = space_id if scope == "space" else None
-
-        res = await save_fact_with_arbitration(
+        explicit = user_asked is True
+        if not kwargs.get("allow_learning", True) and not explicit:
+            return {"status": "LEARNING_DISABLED"}
+        share = scope == "global" and applies_across_spaces is True and category != "project"
+        if space_id and share and not kwargs.get("allow_share", False):
+            return {"status": "SHARING_DISABLED", "error": "Ask the user to enable global sharing or save locally."}
+        target_space_id = None if share else space_id
+        source_type = "explicit" if explicit else "inferred"
+        if ttl_days is not None and (type(ttl_days) is not int or not 1 <= ttl_days <= 36500):
+            return {"error": "Invalid expiration."}
+        res = await save_fact_fast(
             db=db,
             user_id=user_id,
             fact=fact,
             category=category,
             space_id=target_space_id,
             session_id=session_id,
-            # An explicit ask overrides an earlier forget (tombstone); a proactive save doesn't.
-            source_type="explicit" if user_asked is True or str(user_asked).lower() == "true" else "inferred",
-            is_locked=False,
+            source_type=source_type,
+            message_ids=[str(kwargs["prompt_id"])] if kwargs.get("prompt_id") else [],
             ttl_days=ttl_days,
-            fact_emb=fact_emb
         )
+
         return res
     except Exception as e:
         return {"error": f"Failed to save memory: {str(e)}"}
@@ -98,7 +107,12 @@ async def forget_fact(
         return {"error": "Database session and authenticated user required."}
         
     try:
-        success = await delete_memory_with_tombstone(db=db, user_id=user_id, memory_id=memory_id)
+        if kwargs.get("space_only") and not await db.scalar(select(UserMemory.id).where(
+            UserMemory.id == uuid.UUID(str(memory_id)), UserMemory.user_id == uuid.UUID(str(user_id)),
+            UserMemory.space_id == uuid.UUID(str(kwargs.get("space_id"))))):
+            return {"error": "Memory not available in this Space."}
+        success = await delete_memory_with_tombstone(db=db, user_id=user_id, memory_id=memory_id,
+            tombstone_ttl_days=None, forget_everywhere=not kwargs.get("space_only", False))
         if success:
             return {"status": "ERASED", "memory_id": memory_id}
         return {"error": f"Memory {memory_id} not found."}
@@ -135,6 +149,8 @@ async def search_memories(
             (UserMemory.is_active == True) &
             ((UserMemory.expires_at.is_(None)) | (UserMemory.expires_at > now))
         )
+        if kwargs.get("space_only"):
+            scope = "space"
         if scope == "global":
             base_filter = base_filter & (UserMemory.space_id.is_(None))
         elif scope == "space":
@@ -148,7 +164,10 @@ async def search_memories(
             else:
                 base_filter = base_filter & UserMemory.space_id.is_(None)
 
-        query_emb = await get_embedding(query)
+        subject, topic = recall_terms(query)
+        query_emb = cached_query_vector(uid, subject)
+        if query_emb is None:
+            query_emb = cache_query_vector(uid, subject, await get_embedding(subject))
         vec_items = []
         if query_emb:
             try:
@@ -158,7 +177,7 @@ async def search_memories(
             dist_expr = UserMemory.embedding.cosine_distance(query_emb)
             vec_stmt = (
                 select(UserMemory, dist_expr.label("distance"))
-                .where(base_filter & (UserMemory.embedding.isnot(None)) & (dist_expr < 0.65))
+                .where(base_filter & (UserMemory.embedding.isnot(None)) & (dist_expr <= 1 - MIN_SEMANTIC_SIMILARITY))
                 .order_by(dist_expr.asc())
                 .limit(top_k * 2)
             )
@@ -173,6 +192,8 @@ async def search_memories(
                 func.websearch_to_tsquery("english", clean_q)
                 .op("||")(func.websearch_to_tsquery("simple", clean_q))
             )
+            if topic is not None:
+                fts_tsquery = fts_tsquery.op("||")(topic)
             fts_stmt = (
                 select(UserMemory)
                 .where(
@@ -213,26 +234,6 @@ async def search_memories(
                 "is_locked": bool(m.is_locked),
                 "last_confirmed_at": m.last_confirmed_at.isoformat() if m.last_confirmed_at else None
             })
-
-        if not results:
-            # Fallback to recent active memories if nothing matched
-            rec_stmt = (
-                select(UserMemory)
-                .where(base_filter)
-                .order_by(desc(UserMemory.is_locked), desc(UserMemory.updated_at))
-                .limit(top_k)
-            )
-            recs = (await db.execute(rec_stmt)).scalars().all()
-            results = [
-                {
-                    "memory_id": str(m.id),
-                    "fact": m.fact_content,
-                    "category": m.category,
-                    "scope": "space" if m.space_id else "global",
-                    "is_locked": bool(m.is_locked)
-                }
-                for m in recs
-            ]
 
         return results
     except Exception as e:
@@ -286,7 +287,10 @@ async def search_past_conversations(
                 current_sid = None
         uid = uuid.UUID(str(user_id))
         active_space_id = uuid.UUID(str(space_id)) if space_id else None
-        scope_session_filter = (Session.space_id == active_space_id) if active_space_id else Session.space_id.is_(None)
+        scope_session_filter = (
+            (Session.space_id == active_space_id) & (Session.user_id == uid) &
+            Session.memory_excluded.is_(False)
+        )
 
         clean_q = (query or "").strip()
         tokens = _extract_search_tokens(clean_q)
@@ -396,7 +400,7 @@ async def search_past_conversations(
                         (Session.user_id == uid) &
                         scope_session_filter &
                         ((Session.id != current_sid) if current_sid else True) &
-                        (Message.is_active.is_(True)) &
+                        (Message.is_active.is_(True)) & (Message.memory_access != "off") &
                         (Message.search_vector.op("@@")(msg_tsquery))
                     )
                     .order_by(desc("fts_rank"))
@@ -435,7 +439,7 @@ async def search_past_conversations(
                     (Session.user_id == uid) &
                     scope_session_filter &
                     ((Session.id != current_sid) if current_sid else True) &
-                    (Message.is_active.is_(True)) &
+                    (Message.is_active.is_(True)) & (Message.memory_access != "off") &
                     or_(*kw_clauses)
                 )
                 .order_by(desc(Message.created_at))
@@ -496,7 +500,7 @@ async def search_past_conversations(
                     select(Message.role, Message.content)
                     .where(
                         (Message.session_id == sid_uuid) &
-                        (Message.is_active.is_(True)) &
+                        (Message.is_active.is_(True)) & (Message.memory_access != "off") &
                         (Message.turn_seq.between(max(1, t_seq - 1), t_seq + 1))
                     )
                     .order_by(Message.created_at.asc())

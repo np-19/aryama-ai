@@ -1,0 +1,109 @@
+from importlib.abc import MetaPathFinder
+from importlib.machinery import PathFinder
+import os
+import resource
+import sys
+import traceback
+
+max_as_mb = max(4096, int(os.environ.get("CODE_EXEC_MEMORY_LIMIT_MB", "4096")))
+resource.setrlimit(resource.RLIMIT_CPU, (10, 12))
+max_fsize = 50 * 1024 * 1024
+resource.setrlimit(resource.RLIMIT_FSIZE, (max_fsize, max_fsize))
+max_as = max_as_mb * 1024 * 1024
+resource.setrlimit(resource.RLIMIT_AS, (max_as, max_as))
+
+os.environ["MPLBACKEND"] = "Agg"
+_saved_fig_ids = set()
+_sandbox_root = os.path.realpath(os.getcwd())
+_auto_plots_dir = os.path.join(_sandbox_root, "_auto_plots")
+_plot_prefix = os.environ.get("PLOT_PREFIX", "plot")
+
+def configure_matplotlib(pyplot):
+    import matplotlib
+    from matplotlib.figure import Figure
+
+    matplotlib.rcParams["savefig.bbox"] = "tight"
+    matplotlib.rcParams["savefig.pad_inches"] = 0.08
+    pyplot.show = lambda *args, **kwargs: None
+    savefig = Figure.savefig
+
+    def tracked_savefig(figure, *args, **kwargs):
+        result = savefig(figure, *args, **kwargs)
+        filename = args[0] if args else kwargs.get("fname")
+        if isinstance(filename, (str, os.PathLike)):
+            path = os.path.realpath(filename)
+            if path.startswith(_sandbox_root + os.sep) and os.path.isfile(path):
+                _saved_fig_ids.add(id(figure))
+        return result
+
+    Figure.savefig = tracked_savefig
+
+
+class PyplotFinder(MetaPathFinder):
+    """Install plot capture only when the user's script loads pyplot."""
+
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname != "matplotlib.pyplot":
+            return None
+        spec = PathFinder.find_spec(fullname, path, target)
+        if spec is None or spec.loader is None:
+            return None
+        load = spec.loader.exec_module
+
+        def load_with_capture(module):
+            load(module)
+            configure_matplotlib(module)
+
+        spec.loader.exec_module = load_with_capture
+        return spec
+
+
+sys.meta_path.insert(0, PyplotFinder())
+
+exit_code = 0
+try:
+    with open("script.py", "r", encoding="utf-8") as f:
+        src = f.read()
+    compiled = compile(src, "script.py", "exec")
+    globs = {
+        "__name__": "__main__",
+        "__file__": "script.py",
+        "__doc__": None,
+    }
+    exec(compiled, globs)
+except SystemExit as se:
+    exit_code = se.code if isinstance(se.code, int) else (0 if se.code is None else 1)
+except SyntaxError as e:
+    for line in traceback.format_exception_only(type(e), e):
+        sys.stderr.write(line)
+    exit_code = 1
+except Exception:
+    exc_type, exc_val, exc_tb = sys.exc_info()
+    tb_list = traceback.extract_tb(exc_tb)
+    user_tb = [f for f in tb_list if f.filename == "script.py"]
+    print("Traceback (most recent call last):", file=sys.stderr)
+    for line in traceback.format_list(user_tb):
+        sys.stderr.write(line)
+    for line in traceback.format_exception_only(exc_type, exc_val):
+        sys.stderr.write(line)
+    exit_code = 1
+finally:
+    plt = sys.modules.get("matplotlib.pyplot")
+    if plt is not None:
+        try:
+            unsaved_figs = [
+                plt.figure(num)
+                for num in plt.get_fignums()
+                if id(plt.figure(num)) not in _saved_fig_ids
+            ]
+            if unsaved_figs:
+                os.makedirs(_auto_plots_dir, exist_ok=True)
+                for idx, fig in enumerate(unsaved_figs):
+                    suffix = f"_{idx}" if len(unsaved_figs) > 1 else ""
+                    out_path = os.path.join(_auto_plots_dir, f"{_plot_prefix}{suffix}.png")
+                    fig.savefig(out_path, bbox_inches="tight", dpi=150)
+            plt.close("all")
+        except Exception:
+            pass
+
+sys.exit(exit_code)

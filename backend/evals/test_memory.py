@@ -5,7 +5,8 @@ from sqlalchemy import select
 
 from app.db.database import AsyncSessionLocal
 from app.db.models import User, UserMemory
-from app.tools.memory_tool import remember_fact, forget_fact, search_memories
+from app.services.memory_service import save_fact_with_arbitration
+from app.tools.memory_tool import forget_fact, search_memories
 from app.orchestrator.agent import AgentOrchestrator
 
 @pytest.mark.asyncio
@@ -22,12 +23,12 @@ async def test_remember_fact_creates_embedding_and_resolves_conflict():
 
     # 2. Save first fact
     async with AsyncSessionLocal() as session:
-        with patch("app.tools.memory_tool.get_embedding", return_value=mock_vector_1):
-            res1 = await remember_fact(
+        with patch("app.services.memory_service.get_embedding", return_value=mock_vector_1):
+            res1 = await save_fact_with_arbitration(
+                db=session,
+                user_id=test_user_id,
                 fact="User prefers VS Code for Python development",
                 category="preference",
-                db=session,
-                user_id=test_user_id
             )
             await session.commit()
             assert res1["status"] == "SAVED"
@@ -35,12 +36,13 @@ async def test_remember_fact_creates_embedding_and_resolves_conflict():
 
     # 3. Save conflicting/updated fact with very similar embedding
     async with AsyncSessionLocal() as session:
-        with patch("app.tools.memory_tool.get_embedding", return_value=mock_vector_2):
-            res2 = await remember_fact(
+        with patch("app.services.memory_service.get_embedding", return_value=mock_vector_2), \
+             patch("app.services.memory_service.arbitrate_fact_relations_batch", return_value=["REPLACE"]):
+            res2 = await save_fact_with_arbitration(
+                db=session,
+                user_id=test_user_id,
                 fact="User switched to Neovim for Python development",
                 category="preference",
-                db=session,
-                user_id=test_user_id
             )
             await session.commit()
             assert res2["status"] == "SAVED"
@@ -161,18 +163,22 @@ async def test_forget_fact_erases_and_leaves_a_hashed_tombstone():
             assert stones[0].fact_pattern == fact_hash("uses windows 11")
             assert "Windows" not in stones[0].fact_pattern
             assert stones[0].embedding is not None
-            assert stones[0].expires_at is not None
+            assert stones[0].expires_at is None and stones[0].all_scopes
 
         # A proactive save of the same fact is blocked; an explicit ask overrides it.
         async with AsyncSessionLocal() as session:
-            with patch("app.tools.memory_tool.get_embedding", return_value=vector):
-                blocked = await remember_fact(fact="Uses Windows 11", db=session, user_id=test_user_id)
+            with patch("app.services.memory_service.get_embedding", return_value=vector):
+                blocked = await save_fact_with_arbitration(
+                    db=session, user_id=test_user_id, fact="Uses Windows 11", source_type="inferred"
+                )
             await session.commit()
             assert blocked["status"] == "SKIPPED_TOMBSTONE"
 
         async with AsyncSessionLocal() as session:
-            with patch("app.tools.memory_tool.get_embedding", return_value=vector):
-                saved = await remember_fact(fact="Uses Windows 11", user_asked=True, db=session, user_id=test_user_id)
+            with patch("app.services.memory_service.get_embedding", return_value=vector):
+                saved = await save_fact_with_arbitration(
+                    db=session, user_id=test_user_id, fact="Uses Windows 11", source_type="explicit"
+                )
             await session.commit()
             assert saved.get("status") != "SKIPPED_TOMBSTONE"
             assert (await session.execute(

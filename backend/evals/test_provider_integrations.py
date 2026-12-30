@@ -218,13 +218,63 @@ async def test_anthropic_stream_normalizes_cache_usage_and_tools():
     assert chunks[-1].type == LLMChunkType.DONE
 
 
-def test_aicredits_venice_connection_cannot_enable_unsupported_tools():
+def test_model_metadata_enrichment_from_provider_payload_and_registry():
+    from app.providers.model_metadata import enrich_discovered_model
     from app.services.provider_connections import connected_model
 
-    row = connection(uuid.uuid4())
-    row.provider = "aicredits"
-    model = connected_model(row, {
-        "id": "cognitivecomputations/dolphin-mistral-24b-venice-edition",
-        "vision": False, "tools": True,
+    # 1. OpenRouter / custom gateway rich payload wins over fallbacks
+    custom = enrich_discovered_model("custom", {
+        "id": "openai/gpt-4o-mini",
+        "name": "GPT-4o Mini",
+        "context_length": 128000,
+        "architecture": {"input_modalities": ["text", "image"]},
+        "supported_parameters": ["tools", "temperature"],
+        "description": "Fast multimodal model",
     })
-    assert not model.supports_tools
+    assert custom == {
+        "id": "openai/gpt-4o-mini",
+        "name": "GPT-4o Mini",
+        "context_window": 128000,
+        "vision": True,
+        "tools": True,
+        "thinking": False,
+        "description": "Fast multimodal model",
+    }
+
+    # 2. Gemini /v1beta/models payload extracts displayName, inputTokenLimit, thinking
+    gem = enrich_discovered_model("gemini", {
+        "name": "models/gemini-2.5-pro",
+        "displayName": "Gemini 2.5 Pro",
+        "inputTokenLimit": 1048576,
+        "thinking": True,
+    })
+    assert gem["id"] == "gemini-2.5-pro"
+    assert gem["name"] == "Gemini 2.5 Pro"
+    assert gem["context_window"] == 1048576
+    assert gem["vision"] is True and gem["tools"] is True and gem["thinking"] is True
+
+    # 3. Bare OpenAI /v1/models item falls back to family registry
+    oa = enrich_discovered_model("openai", {"id": "gpt-4.1"})
+    assert oa["context_window"] == 1_047_576
+    assert oa["vision"] is True and oa["tools"] is True and oa["thinking"] is False
+
+    # 4. connected_model respects stored metadata AND enriches legacy rows lacking context_window
+    row = ProviderConnection(
+        id=uuid.uuid4(), user_id=uuid.uuid4(), provider="anthropic", name="Anthropic",
+        base_url="https://api.anthropic.com/v1", models=[],
+    )
+    saved_spec = connected_model(row, {
+        "id": "claude-sonnet-4-5",
+        "name": "Claude Sonnet 4.5",
+        "context_window": 200000,
+        "vision": True,
+        "tools": True,
+        "thinking": True,
+    })
+    assert saved_spec.name == "Claude Sonnet 4.5"
+    assert saved_spec.context_window == 200000
+    assert saved_spec.supports_vision is True and saved_spec.supports_tools is True and saved_spec.supports_thinking is True
+
+    legacy_spec = connected_model(row, {"id": "claude-sonnet-4-5", "vision": True, "tools": True})
+    assert legacy_spec.context_window == 200000
+    assert legacy_spec.supports_thinking is True

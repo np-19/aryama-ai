@@ -27,12 +27,18 @@ backend/media/generated/*
 backend/media/plots/*
 !backend/media/plots/.gitkeep
 backend/media/artifacts/
-backend/private_uploads/
+/backend/private_uploads/
+/backend/media/private_uploads/
 .playwright-mcp/
 *.log
 
 # Personal Notes, Interview Prep & Private Docs
 docs/
+/AGENTS.md
+/DESIGN.md
+/FRONTEND_DIRECTION.md
+/PRODUCT.md
+/skills-lock.json
 *INTERVIEW*
 *interview*
 *.pdf
@@ -52,3 +58,11 @@ Thumbs.db
 .*.swp
 .vscode/
 .idea/
+
+# Local AI & CLI tool state
+.agents/
+.aws/
+.codex/
+.codex-attachments/
+.impeccable/
+.opencode/

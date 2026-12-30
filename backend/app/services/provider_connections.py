@@ -14,16 +14,16 @@ from sqlalchemy import select
 from app.core.config import settings
 from app.db.models import ProviderConnection, ProviderPreference
 from app.providers.anthropic_provider import AnthropicProvider
-from app.providers.catalog import MODEL_CATALOG, ModelSpec, get_available_models, model_supports_tool_calls
+from app.providers.catalog import ModelSpec, get_available_models
 from app.providers.destinations import ProviderTransport
 from app.providers.error_logging import log_provider_failure, stream_error_reason
 from app.providers.gemini_provider import GeminiProvider
+from app.providers.model_metadata import DEFAULT_CONTEXT_WINDOW, enrich_discovered_model, resolve_known_metadata
 from app.providers.models import normalize_thinking
 from app.providers.openai_provider import OpenAICompatibleProvider
 from app.providers.registry import LLMProviderRegistry
 
 PRESETS = {
-    "aicredits": "https://api.aicredits.in/v1",
     "openai": "https://api.openai.com/v1",
     "anthropic": "https://api.anthropic.com/v1",
     "gemini": "https://generativelanguage.googleapis.com/v1beta",
@@ -99,11 +99,14 @@ async def discover_models(provider, base_url, key):
         rows = payload["models" if provider == "gemini" else "data"]
         if provider == "gemini":
             rows = [r for r in rows if "generateContent" in r.get("supportedGenerationMethods", [])]
-        names = [row.get("id") or row.get("name") for row in rows]
-        return list(dict.fromkeys(
-            name.removeprefix("models/") if provider == "gemini" else name
-            for name in names if isinstance(name, str) and 0 < len(name) <= 200
-        ))[:500]
+        discovered = {}
+        for row in rows:
+            enriched = enrich_discovered_model(provider, row)
+            if enriched and enriched["id"] not in discovered:
+                discovered[enriched["id"]] = enriched
+                if len(discovered) >= 500:
+                    break
+        return list(discovered.values())
     except (httpx.HTTPError, TimeoutError, ValueError, TypeError, KeyError, AttributeError) as error:
         reason = "timeout" if isinstance(error, (TimeoutError, httpx.TimeoutException)) else "request_failed"
         log_provider_failure(provider, "model_discovery", reason=reason, error=error)
@@ -142,17 +145,32 @@ async def verify_custom_key(base_url, key, model):
 
 
 def connected_model(row, model):
-    known = next((entry for entry in MODEL_CATALOG if entry.model_name == model["id"]), None)
-    if row.provider == "aicredits":
-        tools_allowed = known.supports_tools if known else model_supports_tool_calls(model["id"])
-    else:
-        tools_allowed = True
+    known = resolve_known_metadata(model["id"], provider=row.provider)
+    saved_ctx = model.get("context_window")
+    context_window = (
+        int(saved_ctx)
+        if isinstance(saved_ctx, int) and not isinstance(saved_ctx, bool) and saved_ctx >= 1024
+        else int(known.get("context_window") or DEFAULT_CONTEXT_WINDOW)
+    )
+    saved_thinking = model.get("thinking")
+    supports_thinking = (
+        saved_thinking
+        if isinstance(saved_thinking, bool)
+        else bool(known.get("thinking", row.provider == "gemini"))
+    )
+    display_name = (model.get("name") or "").strip() or known.get("name") or model["id"]
+    description = (model.get("description") or "").strip() or "Uses your connection"
     return ModelSpec(
-        id=f"connected:{row.id}:{model['id']}", name=known.name if known else model["id"],
-        provider=row.name, connection_id=str(row.id), model_name=model["id"], description="Uses your connection",
-        context_window=known.context_window if known and row.provider != "custom" else 32768,
-        supports_vision=model["vision"], supports_tools=model["tools"] and tools_allowed,
-        supports_thinking=row.provider == "gemini",
+        id=f"connected:{row.id}:{model['id']}",
+        name=display_name,
+        provider=row.name,
+        connection_id=str(row.id),
+        model_name=model["id"],
+        description=description,
+        context_window=context_window,
+        supports_vision=bool(model.get("vision", known.get("vision", False))),
+        supports_tools=bool(model.get("tools", known.get("tools", False))),
+        supports_thinking=supports_thinking,
     )
 
 
@@ -213,7 +231,6 @@ async def resolve_model(db, owner, model_id, thinking=None):
     else:
         provider = OpenAICompatibleProvider(
             spec.id, name, api_key=key, base_url=row.base_url, custom_endpoint=row.provider == "custom",
-            enable_prompt_cache=row.provider == "aicredits" and name.startswith("anthropic/claude-"),
         )
     provider.supports_thinking = spec.supports_thinking
     provider.thinking = normalize_thinking(thinking)

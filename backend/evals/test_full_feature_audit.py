@@ -11,7 +11,7 @@ from app.db.mongo import create_or_update_guest_session, get_guest_session
 from app.core.security import hash_password
 from app.core.queue import enqueue_memory_task, pop_memory_task
 from app.orchestrator.arbiter import arbitrate_fact_relation
-from app.workers.memory_worker import extract_turn_facts, rollback_session_memories, summarize_session
+from app.workers.memory_worker import rollback_session_memories, summarize_session
 from app.tools.calculator import calculate
 from app.tools.code_executor import execute_python_code
 from app.tools.file_search import search_knowledge_base
@@ -139,13 +139,11 @@ def test_audit_security_guardrails():
     with pytest.raises(LoopBudgetExceededException):
         limiter.increment()
 
-    # Parameter Sanitizer: RCE
+    # Parameter Sanitizer: RCE (subprocess + pathlib/open bypasses)
     with pytest.raises(ValueError, match="Security Alert"):
         ParameterSanitizer.sanitize("execute_python_code", {"code": "import subprocess; subprocess.run(['ls'])"})
-
-    # Parameter Sanitizer: Non-SELECT SQL
     with pytest.raises(ValueError, match="Security Alert"):
-        ParameterSanitizer.sanitize("query_db", {"query": "UPDATE users SET email='hacked'"})
+        ParameterSanitizer.sanitize("execute_python_code", {"code": "from pathlib import Path; Path('.env').read_text()"})
 
     # Audit Logger SHA-256
     hash1 = AuditLogger.calculate_hash("calculator", {"expr": "1+1"}, {"result": 2})

@@ -1,6 +1,6 @@
 # Aryama AI frontend
 
-The frontend is the React single-page application for Aryama. It uses Vite, React Router, Tailwind CSS, Zustand, and TanStack Query. The shared workspace shell hosts Spaces, chat history, quick chat, individual Space pages, authentication, and settings.
+The frontend is the React 19 + TypeScript single-page application for Aryama. It uses Vite, React Router, Tailwind CSS, Zustand, and TanStack Query. The shared workspace shell hosts Spaces, chat history, quick chat, individual Space pages, authentication, and settings.
 
 ## Run locally
 
@@ -20,11 +20,17 @@ Vite serves the app at `http://localhost:5173`. `VITE_API_BASE_URL` can be left 
 - `/` — Spaces home
 - `/quick-chat` — standalone quick chat
 - `/quick-chat/history` — searchable history of saved Quick Chats
-- `/s/:spaceId` — Space overview, files, and instructions
+- `/s/:spaceId` — Space overview, chats, sources, progress, and settings
 - `/s/:spaceId/chat` — chat within a Space
 - `/c/:sessionId` — saved conversation
 - `/uc/:sessionId` — guest conversation
 - `/login` and `/register` — authentication
+
+## Interactive assistant replies
+
+Assistant Markdown can contain `openui` fences for quizzes, flashcards, checklists, steps, metrics, ECharts plots and diagrams. Use a standalone `mermaid` fence for a diagram on its own. Controls are local to the rendered message. Reloading restores the original reply, without retaining selections or writing learning memories.
+
+After changing the component schemas in `src/components/genui/library.tsx`, keep `../backend/app/presentation/ui_specs.py` in sync and restart the backend so the model sees the same signatures as the renderer.
 
 ## Useful commands
 

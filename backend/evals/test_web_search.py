@@ -1,6 +1,9 @@
 import pytest
 from unittest.mock import patch, MagicMock
-from app.tools.web_search import SEARCH_UNAVAILABLE, WEB_REQUEST_TIMEOUT_SECONDS, search_web, simple_web_query
+from app.tools.web_search import (
+    PAGE_CONTENT_LIMIT, SEARCH_UNAVAILABLE, WEB_REQUEST_TIMEOUT_SECONDS,
+    search_results_for_model, search_web, simple_web_query, web_request_key,
+)
 from app.orchestrator.registry import tool_registry
 
 
@@ -16,6 +19,8 @@ from app.orchestrator.registry import tool_registry
     ("Search the web for an interactive map of Kyoto", None),
     ("Explain how cricket scores work", None),
     ("Search the web for cricket scores and compare the teams", None),
+    ("Search the web for the release notes and summarize the changes", None),
+    ("Search the web for the full text of the release notes", None),
     ("Weather in Delhi, answer using this document", None),
     ("Weather in Delhi, do not search online", None),
 ])
@@ -49,11 +54,55 @@ def test_search_dispatch_timeout_covers_the_configured_fallback_chain():
     assert tool_registry.get_definition("search_web").timeout_seconds > 5 * WEB_REQUEST_TIMEOUT_SECONDS
 
 
+def test_detailed_search_gets_page_text_and_snippets_in_one_tavily_request():
+    full_text = "A" * (PAGE_CONTENT_LIMIT + 10)
+    response = MagicMock(status_code=200)
+    response.json.return_value = {"results": [
+        {"url": "https://example.com/read", "content": "Excerpt", "raw_content": full_text},
+        {"url": "https://example.com/snippet", "content": "Snippet only", "raw_content": None},
+    ]}
+    tool = tool_registry.get_tool("search_web")
+    schema = tool_registry.get_definition("search_web").parameters_schema
+    assert schema["properties"]["include_page_content"]["type"] == "BOOLEAN"
+    assert "include_page_content" not in schema["required"]
+    with patch("app.core.config.settings.SERPER_API_KEY", "serper-test-key"), \
+         patch("app.core.config.settings.TAVILY_API_KEY", "tavily-test-key"), \
+         patch("httpx.Client.post", return_value=response) as post:
+        results = search_results_for_model(tool(query="release changes", include_page_content=True))
+
+    post.assert_called_once()
+    assert post.call_args.args == ("https://api.tavily.com/search",)
+    assert post.call_args.kwargs["json"]["include_raw_content"] is True
+    assert results[0]["page_content"] == full_text[:PAGE_CONTENT_LIMIT] + "…"
+    assert results[1]["snippet"] == "Snippet only"
+    assert "page_content" not in results[1]
+
+
+@pytest.mark.parametrize("tavily_key", [None, "tavily-test-key"])
+def test_detailed_search_falls_back_to_serper_if_tavily_is_unavailable(tavily_key):
+    hit = {"url": "https://example.com", "snippet": "Snippet only"}
+    with patch("app.core.config.settings.SERPER_API_KEY", "serper-test-key"), \
+         patch("app.core.config.settings.TAVILY_API_KEY", tavily_key), \
+         patch("app.tools.web_search._search_tavily", return_value=[{"error": "unavailable"}]) as tavily, \
+         patch("app.tools.web_search._search_serper", return_value=[hit]) as serper:
+        assert search_web("release changes", include_page_content=True) == [hit]
+    assert tavily.call_count == bool(tavily_key)
+    serper.assert_called_once()
+
+
+def test_quick_and_detailed_web_searches_are_distinct_within_the_turn():
+    args = {"query": "release changes"}
+    quick_key = web_request_key("search_web", args)
+    assert quick_key == web_request_key("search_web", {**args, "include_page_content": False})
+    assert quick_key != web_request_key("search_web", {**args, "include_page_content": True})
+
+
 def test_reader_falls_back_to_local_extraction_when_jina_fails():
     from app.tools.web_search import fetch_web_page
     jina = MagicMock(status_code=503)
     page = MagicMock(status_code=200, text="<article>Cricket report</article>")
-    with patch("httpx.Client.get", side_effect=[jina, page]), \
+    with patch("app.tools.web_search._validate_public_url", side_effect=lambda url: url), \
+         patch("httpx.Client.get", side_effect=[jina, page]), \
          patch("trafilatura.extract", return_value="Cricket report") as extract:
         result = fetch_web_page("https://example.com/report")
     assert result["content"] == "Cricket report" and result["engine"] == "trafilatura"
@@ -105,12 +154,15 @@ def test_serper_search_mock():
     }
 
     with patch("app.core.config.settings.SERPER_API_KEY", "serper-test-key"), \
-         patch("httpx.Client.post", return_value=mock_resp):
+         patch("app.core.config.settings.TAVILY_API_KEY", "tavily-test-key"), \
+         patch("httpx.Client.post", return_value=mock_resp) as post:
         results = search_web("what is fastapi")
         assert len(results) == 3
         assert results[0]["direct_answer"] == "FastAPI is a modern, fast web framework for building APIs with Python."
         assert "Knowledge Graph: FastAPI" in results[1]["title"]
         assert results[2]["url"] == "https://fastapi.tiangolo.com"
+    post.assert_called_once()
+    assert post.call_args.args == ("https://google.serper.dev/search",)
 
 def test_jina_search_mock():
     mock_resp = MagicMock()
@@ -127,6 +179,7 @@ def test_jina_search_mock():
     }
 
     with patch("app.core.config.settings.SERPER_API_KEY", None), \
+         patch("app.core.config.settings.TAVILY_API_KEY", None), \
          patch("app.core.config.settings.JINA_API_KEY", "jina-test-key"), \
          patch("httpx.Client.get", return_value=mock_resp):
         results = search_web("what is fastapi")
@@ -146,7 +199,8 @@ def test_jina_reader_fetch_page_mock():
         }
     }
 
-    with patch("httpx.Client.get", return_value=mock_resp):
+    with patch("app.tools.web_search._validate_public_url", side_effect=lambda url: url), \
+         patch("httpx.Client.get", return_value=mock_resp):
         res = fetch_web_page("https://fastapi.tiangolo.com")
         assert res["title"] == "FastAPI Docs"
         assert "FastAPI is a modern web framework" in res["content"]

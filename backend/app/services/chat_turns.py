@@ -10,8 +10,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.branches import invalidate_summaries, link_chain, select_version
 from app.db.database import AsyncSessionLocal
-from app.db.models import Document, Message, Session as DbSession
-from app.services.attachment_storage import attachments_from, delete_stored_attachments
+from app.db.models import ChatTurnLease, Document, Message, Session as DbSession
+from app.services.attachment_cleanup import clean_queued_attachments, queue_attachment_cleanup
+from app.services.attachment_storage import attachments_from
 
 logger = logging.getLogger(__name__)
 
@@ -23,6 +24,7 @@ async def save_account_prompt(
     edited_prompt: Optional[Message],
     *,
     preserve_branch: bool = True,
+    commit: bool = True,
 ) -> Optional[str]:
     """Commit the new prompt and return the version to restore if Stop undoes it."""
     db.add(prompt)
@@ -41,8 +43,64 @@ async def save_account_prompt(
             # Retries and unanswered versions do not create a branch.
             await db.delete(edited_prompt)
     chat.updated_at = datetime.now(timezone.utc)
-    await db.commit()
+    if commit:
+        await db.commit()
+    else:
+        await db.flush()
     return restore_id
+
+
+async def discard_account_prompt(session, sid, prompt_id, restore_prompt_id=None, *, remove_empty_chat=True):
+    newest = (
+        await session.execute(
+            select(Message).where((Message.session_id == sid) & (Message.is_active.is_(True)))
+            .order_by(desc(Message.created_at)).limit(1)
+        )
+    ).scalar_one_or_none()
+    if newest is not None and newest.role == "user" and str(newest.id) == str(prompt_id):
+        attachment_keys = {item["storage_key"] for item in attachments_from(newest.meta)
+                           if item.get("storage_key")}
+        await session.delete(newest)
+        await session.flush()
+        from app.services.memory_service import refresh_branch_evidence
+        await refresh_branch_evidence(session, sid)
+        # An edit that got no answer: go back to the version it replaced, or
+        # the newest one left if that had no answer either.
+        if restore_prompt_id:
+            before = await session.get(Message, uuid.UUID(str(restore_prompt_id)))
+        else:
+            before = await session.scalar(
+                select(Message).where(
+                    (Message.session_id == sid) & (Message.role == "user") &
+                    (Message.parent_id.is_not_distinct_from(newest.parent_id)) &
+                    (Message.id != newest.id)
+                ).order_by(desc(Message.created_at)).limit(1)
+            )
+        chat = await session.get(DbSession, sid)
+        if before is not None and chat is not None:
+            await select_version(session, chat, before)
+        if attachment_keys:
+            remaining = await session.scalars(select(Message.meta).where(Message.session_id == sid))
+            attachment_keys.difference_update(
+                item.get("storage_key") for meta in remaining for item in attachments_from(meta)
+            )
+            if attachment_keys:
+                await session.execute(delete(Document).where(
+                    Document.session_id == sid, Document.storage_key.in_(attachment_keys)
+                ))
+        if chat is not None and remove_empty_chat:
+            has_remaining_msg = (
+                await session.scalar(select(Message.id).where(Message.session_id == sid).limit(1))
+                is not None
+            )
+            has_remaining_doc = (
+                await session.scalar(select(Document.id).where(Document.session_id == sid).limit(1))
+                is not None
+            )
+            if not has_remaining_msg and not has_remaining_doc:
+                await session.delete(chat)
+        return await queue_attachment_cleanup(session, attachment_keys)
+    return set()
 
 
 class ChatTurnPersistence:
@@ -57,6 +115,8 @@ class ChatTurnPersistence:
         self.edited_message_id = edited_message_id
         self.regenerate_message_id = regenerate_message_id
         self.session_deleted = session_deleted
+        self.lease_id = None
+        self.guest_lease_id = None
 
     async def discard_unanswered_prompt(self) -> None:
         """Delete this session's newest user message if no reply follows it (Stop before any text)."""
@@ -66,61 +126,21 @@ class ChatTurnPersistence:
             # Guest user messages are stored in Mongo before the reply starts.
             from app.db.mongo import discard_trailing_guest_user_message
             try:
-                await discard_trailing_guest_user_message(self.session_id, self.prompt_id)
+                await discard_trailing_guest_user_message(self.session_id, self.prompt_id, lease_id=self.guest_lease_id)
             except Exception as e:
                 logger.warning(f"Could not discard the stopped guest message: {e}")
             return
         try:
             sid = uuid.UUID(str(self.session_id))
             async with AsyncSessionLocal() as session:
-                newest = (
-                    await session.execute(
-                        select(Message).where((Message.session_id == sid) & (Message.is_active.is_(True)))
-                        .order_by(desc(Message.created_at)).limit(1)
-                    )
-                ).scalar_one_or_none()
-                if newest is not None and newest.role == "user" and str(newest.id) == self.prompt_id:
-                    attachment_keys = {item["storage_key"] for item in attachments_from(newest.meta)
-                                       if item.get("storage_key")}
-                    await session.delete(newest)
-                    await session.flush()
-                    # An edit that got no answer: go back to the version it replaced, or
-                    # the newest one left if that had no answer either.
-                    if self.edited_message_id:
-                        before = await session.get(Message, uuid.UUID(str(self.edited_message_id)))
-                    else:
-                        before = await session.scalar(
-                            select(Message).where(
-                                (Message.session_id == sid) & (Message.role == "user") &
-                                (Message.parent_id.is_not_distinct_from(newest.parent_id)) &
-                                (Message.id != newest.id)
-                            ).order_by(desc(Message.created_at)).limit(1)
-                        )
-                    chat = await session.get(DbSession, sid)
-                    if before is not None and chat is not None:
-                        await select_version(session, chat, before)
-                    if attachment_keys:
-                        remaining = await session.scalars(select(Message.meta).where(Message.session_id == sid))
-                        attachment_keys.difference_update(
-                            item.get("storage_key") for meta in remaining for item in attachments_from(meta)
-                        )
-                        if attachment_keys:
-                            await session.execute(delete(Document).where(
-                                Document.session_id == sid, Document.storage_key.in_(attachment_keys)
-                            ))
-                    if chat is not None:
-                        has_remaining_msg = (
-                            await session.scalar(select(Message.id).where(Message.session_id == sid).limit(1))
-                            is not None
-                        )
-                        has_remaining_doc = (
-                            await session.scalar(select(Document.id).where(Document.session_id == sid).limit(1))
-                            is not None
-                        )
-                        if not has_remaining_msg and not has_remaining_doc:
-                            await session.delete(chat)
-                    await session.commit()
-                    await delete_stored_attachments(attachment_keys)
+                if self.lease_id is not None:
+                    chat = await session.get(DbSession, sid, with_for_update=True)
+                    lease = await session.get(ChatTurnLease, sid)
+                    if not chat or not lease or lease.lease_id != self.lease_id:
+                        return
+                keys = await discard_account_prompt(session, sid, self.prompt_id, self.edited_message_id)
+                await session.commit()
+            await clean_queued_attachments(keys)
         except Exception as e:
             logger.warning(f"Could not discard the stopped message: {e}")
 
@@ -154,6 +174,12 @@ class ChatTurnPersistence:
                 async with AsyncSessionLocal() as session:
                     uid = uuid.UUID(str(self.user_id))
                     sid = uuid.UUID(str(self.session_id))
+
+                    if self.lease_id is not None:
+                        chat = await session.get(DbSession, sid, with_for_update=True)
+                        lease = await session.get(ChatTurnLease, sid)
+                        if not chat or not lease or lease.lease_id != self.lease_id:
+                            return None
 
                     last_seq_stmt = (
                         select(func.coalesce(func.max(Message.turn_seq), 0))
@@ -230,6 +256,11 @@ class ChatTurnPersistence:
                         model_meta_payload["reasoning"] = reasoning
                         if reasoning_duration_ms is not None:
                             model_meta_payload["reasoning_duration_ms"] = reasoning_duration_ms
+                    memory_access = getattr(existing_user_msg, "memory_access", "local")
+                    if not mem_ctx.get("memory_enabled", False):
+                        memory_access = "off"
+                    elif not mem_ctx.get("allow_learning", True):
+                        memory_access = "read"
                     if replacing_reply:
                         model_msg = await session.scalar(
                             select(Message)
@@ -249,6 +280,7 @@ class ChatTurnPersistence:
                         model_msg.role = "model"
                         model_msg.content = final_text
                         model_msg.meta = model_meta_payload
+                        model_msg.memory_access = memory_access
                     else:
                         model_msg = Message(
                             session_id=sid,
@@ -257,6 +289,7 @@ class ChatTurnPersistence:
                             role="model",
                             content=final_text,
                             meta=model_meta_payload,
+                            memory_access=memory_access,
                             parent_id=prompt_id,
                             is_selected=not answered,
                             is_active=not answered and (existing_user_msg is None or existing_user_msg.is_active),
@@ -279,25 +312,17 @@ class ChatTurnPersistence:
                         not interrupted
                         and final_text
                         and mem_ctx.get("memory_enabled", False)
+                        and mem_ctx.get("allow_learning", True)
                     ):
-                        from app.core.queue import enqueue_memory_task
-                        tasks = [
-                            enqueue_memory_task("maybe_summarize_episode", {
-                                "user_id": str(self.user_id),
-                                "session_id": str(self.session_id)
-                            })
-                        ]
-                        tasks.append(
-                            enqueue_memory_task("extract_turn_facts", {
-                                "user_id": str(self.user_id),
-                                "session_id": str(self.session_id),
-                                "user_prompt": user_prompt,
-                                "assistant_response": final_text
-                            })
-                        )
-                        enqueue_results = await asyncio.gather(*tasks, return_exceptions=True)
-                        if any(result is not True for result in enqueue_results):
-                            logger.warning("One or more memory background jobs could not be queued for session %s", self.session_id)
+                        from app.core.jobs import enqueue_memory_task
+                        # Only enqueue episode summarization — global facts are extracted
+                        # inside summarization instead of calling Gemini on every turn.
+                        queued = await enqueue_memory_task("maybe_summarize_episode", {
+                            "user_id": str(self.user_id),
+                            "session_id": str(self.session_id)
+                        })
+                        if queued is not True:
+                            logger.warning("Episode summary background job could not be queued for session %s", self.session_id)
                     return str(model_msg.id)
             else:
                 from app.db.mongo import append_guest_turn, append_guest_reply, replace_latest_guest_reply
@@ -324,13 +349,13 @@ class ChatTurnPersistence:
                 }
                 if replacing_reply:
                     replaced = await replace_latest_guest_reply(
-                        str(self.session_id), model_turn_id, final_text, model_turn["metadata"]
+                        str(self.session_id), model_turn_id, final_text, model_turn["metadata"], lease_id=self.guest_lease_id
                     )
                     return model_turn_id if replaced else None
                 if user_message_already_persisted:
                     if not self.prompt_id:
                         return None
-                    saved = await append_guest_reply(self.session_id, self.prompt_id, model_turn)
+                    saved = await append_guest_reply(self.session_id, self.prompt_id, model_turn, lease_id=self.guest_lease_id)
                     return model_turn_id if saved else None
                 else:
                     all_att_metas = list(image_attachment_metas or [])

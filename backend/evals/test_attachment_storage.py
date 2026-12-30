@@ -32,6 +32,7 @@ async def test_signed_attachments_are_linked_private_and_deleted(monkeypatch, tm
     monkeypatch.setattr('app.services.document_ingest.get_embeddings_batch', AsyncMock(return_value=[None]))
     real_r2 = storage._call_r2
     objects = {}
+    fail_delete = False
 
     def mock_objects(operation, **kwargs):
         if operation == 'generate_presigned_url':
@@ -41,7 +42,9 @@ async def test_signed_attachments_are_linked_private_and_deleted(monkeypatch, tm
         if operation == 'put_object':
             objects[key] = kwargs
         elif operation == 'delete_object':
-            del objects[key]
+            if fail_delete:
+                raise storage.AttachmentStorageError('temporary outage')
+            objects.pop(key, None)
         elif operation == 'get_object':
             return {'Body': BytesIO(objects[key]['Body'])}
 
@@ -88,10 +91,17 @@ async def test_signed_attachments_are_linked_private_and_deleted(monkeypatch, tm
         files_path = f'/api/spaces/{space.json()["id"]}/files'
         added = await chat.client.post(files_path, headers=chat.auth,
                                        files={'file': ('space.txt', b'Space notes', 'text/plain')})
-        assert added.status_code == 200, added.text
+        assert added.status_code == 202, added.text
+        assert added.json()["uploaded"][0]["status"] == "QUEUED"
         assert next(iter(objects.values()))['Body'] == b'Space notes'
+        fail_delete = True
         removed = await chat.client.delete(f'{files_path}/{added.json()["id"]}', headers=chat.auth)
         assert removed.status_code == 200, removed.text
+        assert objects
+
+        from app.services.attachment_cleanup import clean_queued_attachments
+        fail_delete = False
+        await clean_queued_attachments()
         assert not objects
 
 

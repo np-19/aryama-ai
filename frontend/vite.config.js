@@ -1,8 +1,11 @@
+import process from 'node:process'
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
 // https://vite.dev/config/
+const backend = `http://127.0.0.1:${process.env.ARYAMA_BACKEND_PORT || 8000}`
+
 export default defineConfig({
   plugins: [
     react(),
@@ -12,11 +15,11 @@ export default defineConfig({
     port: 5173,
     proxy: {
       '/api': {
-        target: 'http://localhost:8000',
+        target: backend,
         changeOrigin: true,
       },
       '/media': {
-        target: 'http://localhost:8000',
+        target: backend,
         changeOrigin: true,
       },
     },

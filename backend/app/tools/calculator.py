@@ -1,4 +1,5 @@
 import ast
+import re
 from typing import Optional
 from pydantic import BaseModel, Field
 import sympy
@@ -6,6 +7,8 @@ from pint import UnitRegistry
 from app.orchestrator.registry import tool_registry
 
 ureg = UnitRegistry()
+_UNIT_EXPR_RE = re.compile(r"^[\w\s\.\+\-\*/\(\)\^%°/]+$")
+_MAX_EXPONENT = 10_000
 
 ALLOWED_MATH_NAMES = {
     "sqrt", "sin", "cos", "tan", "asin", "acos", "atan",
@@ -14,13 +17,20 @@ ALLOWED_MATH_NAMES = {
 }
 
 def validate_math_ast(expression: str) -> None:
-    """Strictly validates math expressions using AST to prevent code injection via sympify."""
+    """Strictly validates math expressions using AST to prevent code injection and DoS via sympify."""
     try:
         tree = ast.parse(expression, mode="eval")
     except SyntaxError as e:
         raise ValueError(f"Invalid mathematical syntax: {str(e)}")
 
     for node in ast.walk(tree):
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Pow):
+            if isinstance(node.right, ast.BinOp) and isinstance(node.right.op, ast.Pow):
+                raise ValueError("Nested exponentiation is disallowed.")
+            if isinstance(node.right, ast.Constant) and isinstance(node.right.value, (int, float)):
+                if abs(node.right.value) > _MAX_EXPONENT:
+                    raise ValueError(f"Exponent exceeds maximum allowed value ({_MAX_EXPONENT}).")
+            continue
         if isinstance(node, (ast.Expression, ast.BinOp, ast.UnaryOp, ast.Constant, ast.Load, ast.expr_context)):
             continue
         if isinstance(node, (ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Pow, ast.Mod, ast.FloorDiv, ast.USub, ast.UAdd)):
@@ -52,6 +62,8 @@ def calculate(expression: str, convert_to: Optional[str] = None) -> dict:
     try:
         # Handle Unit Conversions if convert_to is provided
         if convert_to:
+            if len(expression) > 200 or not _UNIT_EXPR_RE.match(expression.strip()):
+                raise ValueError("Invalid unit conversion expression.")
             quantity = ureg(expression)
             converted = quantity.to(convert_to)
             return {

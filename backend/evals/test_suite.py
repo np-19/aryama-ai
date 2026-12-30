@@ -25,11 +25,15 @@ def test_parameter_sanitizer_blocks_rce():
     with pytest.raises(ValueError, match="Security Alert"):
         ParameterSanitizer.sanitize("execute_python_code", {"code": dangerous_code})
 
-def test_parameter_sanitizer_blocks_destructive_sql():
-    """Verify that destructive SQL queries are blocked before execution."""
-    dangerous_sql = "DROP TABLE users; --"
-    with pytest.raises(ValueError, match="Security Alert"):
-        ParameterSanitizer.sanitize("query_database_stats", {"query": dangerous_sql})
+def test_parameter_sanitizer_blocks_filesystem_and_network_bypasses():
+    """Verify that pathlib, httpx, and open() bypasses are blocked before execution."""
+    for code in [
+        "from pathlib import Path; Path('.env').read_text()",
+        "import httpx; httpx.get('http://127.0.0.1:8000')",
+        "open('.env').read()",
+    ]:
+        with pytest.raises(ValueError, match="Security Alert"):
+            ParameterSanitizer.sanitize("execute_python_code", {"code": code})
 
 def test_loop_limiter_caps_budget():
     """Verify that the loop limiter strictly halts execution at 5 turns."""

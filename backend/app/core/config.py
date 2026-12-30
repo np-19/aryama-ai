@@ -1,10 +1,9 @@
-import os
 from pathlib import Path
-from pydantic import SecretStr, model_validator
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from typing import List, Optional
+from typing import List, Literal, Optional
 
-BASE_DIR = Path(__file__).resolve().parent.parent.parent  # Backend-Python root
+BASE_DIR = Path(__file__).resolve().parent.parent.parent  # Backend root
 
 class Settings(BaseSettings):
     ENV: str = "development"
@@ -32,13 +31,14 @@ class Settings(BaseSettings):
     
     # JWT
     JWT_SECRET: str = "super_secret_jwt_key_change_in_prod"
-    JWT_ALGORITHM: str = "HS256"
+    JWT_ALGORITHM: Literal["HS256", "HS384", "HS512"] = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
     REFRESH_TOKEN_EXPIRE_DAYS: int = 30
     
     # Gemini API
     GEMINI_API_KEY: str
     GEMINI_MODEL: str = "gemini-3.5-flash-lite"
+    BACKGROUND_GEMINI_MODELS_RAW: Optional[str] = Field(default=None, alias="BACKGROUND_GEMINI_MODELS")
 
     @property
     def GEMINI_MODELS(self) -> List[str]:
@@ -48,7 +48,11 @@ class Settings(BaseSettings):
 
     @property
     def BACKGROUND_GEMINI_MODELS(self) -> List[str]:
-        """Prefer lightweight flash-lite/flash models first for background worker & arbiter calls."""
+        """Prefer explicit BACKGROUND_GEMINI_MODELS, else lightweight flash-lite/flash models first."""
+        if self.BACKGROUND_GEMINI_MODELS_RAW:
+            explicit = [m.strip() for m in self.BACKGROUND_GEMINI_MODELS_RAW.split(",") if m.strip()]
+            if explicit:
+                return explicit
         models = self.GEMINI_MODELS
         lite = [m for m in models if "flash-lite" in m.lower()]
         flash = [m for m in models if "flash" in m.lower() and m not in lite]
@@ -72,10 +76,6 @@ class Settings(BaseSettings):
     GROQ_BASE_URL: str = "https://api.groq.com/openai/v1"
     GROQ_MODEL: Optional[str] = None
 
-    AICREDITS_API_KEY: Optional[str] = None
-    AICREDITS_BASE_URL: str = "https://api.aicredits.in/v1"
-    AICREDITS_MODEL: Optional[str] = None
-
     # Cloudflare Workers AI Embeddings (@cf/baai/bge-m3, 1024-dim)
     CLOUDFLARE_ACCOUNT_ID: Optional[str] = None
     CLOUDFLARE_API_TOKEN: Optional[str] = None
@@ -89,7 +89,16 @@ class Settings(BaseSettings):
     PRIVATE_UPLOADS_DIR: Path = BASE_DIR / "private_uploads"
 
     @model_validator(mode="after")
-    def validate_r2_settings(self):
+    def validate_settings(self):
+        if not self.JWT_SECRET.strip():
+            raise ValueError("JWT_SECRET must be set.")
+        if self.ENV == "production" and (
+            len(self.JWT_SECRET.encode("utf-8")) < 32 or self.JWT_SECRET in {
+                "super_secret_jwt_key_change_in_prod",
+                "replace_with_a_secure_random_jwt_secret_key",
+            }
+        ):
+            raise ValueError("JWT_SECRET must be set to a strong secret when ENV=production.")
         fields = (
             self.R2_ACCOUNT_ID, self.R2_BUCKET_NAME, self.R2_ACCESS_KEY_ID,
             self.R2_SECRET_ACCESS_KEY.get_secret_value(),
@@ -107,24 +116,38 @@ class Settings(BaseSettings):
     TAVILY_API_KEY: Optional[str] = None
     
     # Tool Execution Limits
-    MAX_TOOL_CALLS_PER_TURN: int = 5
+    MAX_TOOL_CALLS_PER_TURN: int = 12
     TOOL_TIMEOUT_SECONDS: float = 15.0
     CODE_EXEC_MEMORY_LIMIT_MB: int = 4096
+    PYTHON_SANDBOX_BIN: str | None = None
+
+    # GitHub App Integration (Optional)
+    GITHUB_APP_ID: str = ""
+    GITHUB_APP_SLUG: str = ""
+    GITHUB_APP_CLIENT_ID: str = ""
+    GITHUB_APP_CLIENT_SECRET: SecretStr = SecretStr("")
+    GITHUB_APP_PRIVATE_KEY: SecretStr = SecretStr("")
+    GITHUB_APP_PRIVATE_KEY_PATH: str = ""
+    GITHUB_WEBHOOK_SECRET: SecretStr = SecretStr("")
+    GITHUB_API_BASE_URL: str = "https://api.github.com"
+    GITHUB_OAUTH_BASE_URL: str = "https://github.com"
+
+    # OCR (Gemini Multimodal + Poppler PDF Fallback)
+    OCR_ENABLED: bool = True
+    OCR_GEMINI_MODEL: str = ""
+    OCR_MAX_PAGES: int = 25
+    SPACE_FILE_INDEX_CONCURRENCY: int = Field(default=2, ge=1, le=4)
 
     # Dynamic Media Paths
     MEDIA_DIR: Path = BASE_DIR / "media"
 
     @property
     def PLOTS_DIR(self) -> Path:
-        plots_path = self.MEDIA_DIR / "plots"
-        plots_path.mkdir(parents=True, exist_ok=True)
-        return plots_path
+        return self.MEDIA_DIR / "plots"
 
     @property
     def UPLOADS_DIR(self) -> Path:
-        uploads_path = self.MEDIA_DIR / "uploads"
-        uploads_path.mkdir(parents=True, exist_ok=True)
-        return uploads_path
+        return self.MEDIA_DIR / "uploads"
     
     model_config = SettingsConfigDict(
         env_file=[".env", str(BASE_DIR / ".env")],

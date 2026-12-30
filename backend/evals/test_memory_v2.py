@@ -17,7 +17,6 @@ from app.db.models import (
     SessionSummary,
     MemorySessionEvidence
 )
-from app.core.embeddings import get_embedding
 from app.services.memory_service import (
     is_tombstoned,
     save_fact_with_arbitration,
@@ -41,12 +40,13 @@ async def test_tombstone_lifecycle_blocks_relearning():
         await db.commit()
         await db.refresh(test_user)
 
+        tomb_emb = [1.0] + [0.0] * 1023
         # 1. Save an active memory
         res = await save_fact_with_arbitration(
             db=db,
             user_id=str(test_user.id),
             fact="User allergic to peanuts",
-            category="personal_detail"
+            fact_emb=tomb_emb, category="personal_detail"
         )
         assert res["status"] in ["CREATED", "SAVED"]
         mem_id = res["memory_id"]
@@ -60,7 +60,7 @@ async def test_tombstone_lifecycle_blocks_relearning():
         assert del_ok is True
 
         # 3. Check is_tombstoned
-        tomb_emb = await get_embedding("User allergic to peanuts")
+
         tombstoned = await is_tombstoned(
             db=db,
             user_id=test_user.id,
@@ -95,20 +95,21 @@ async def test_explicit_lock_generates_conflict_on_disagreement():
 
         # 1. User explicitly locks a rule
         mock_vec = [0.1] * 1024
-        with patch("app.tools.memory_tool.get_embedding", return_value=mock_vec):
-            res = await remember_fact(
+        with patch("app.services.memory_service.get_embedding", return_value=mock_vec):
+            res = await save_fact_with_arbitration(
+                db=db,
+                user_id=str(test_user.id),
                 fact="Always use tabs with 4-space width",
                 category="technical_preference",
+                source_type="explicit",
                 is_locked=True,
-                db=db,
-                user_id=str(test_user.id)
             )
             assert res["status"] == "SAVED"
             mem_id = res["memory_id"]
 
         # 2. Inferred extraction proposes contradictory fact with similar vector
         with patch("app.services.memory_service.get_embedding", return_value=mock_vec), \
-             patch("app.services.memory_service.arbitrate_fact_relation", return_value="REPLACE"):
+             patch("app.services.memory_service.arbitrate_fact_relations_batch", return_value=["REPLACE"]):
             conflict_res = await save_fact_with_arbitration(
                 db=db,
                 user_id=str(test_user.id),

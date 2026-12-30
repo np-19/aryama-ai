@@ -86,21 +86,37 @@ svg.lucide { stroke-width: 2.25; }
   .ui-search-field { min-height: 2.75rem; }
 }
 .ui-field-text:focus-visible { outline: none; }
-.ui-input-field {
-  border: 0;
-  border-bottom: 1px solid var(--line-strong);
-  border-radius: 0;
-  background: transparent;
-  transition: border-color var(--motion-feedback) var(--motion-ease);
-}
+@layer components {
+  .ui-input-field {
+    border: 1px solid transparent;
+    border-radius: 10px;
+    background: var(--surface-secondary);
+    transition: background-color var(--motion-feedback) var(--motion-ease),
+      border-color var(--motion-feedback) var(--motion-ease),
+      box-shadow var(--motion-feedback) var(--motion-ease);
+  }
 
-.ui-input-field:is(:focus, [aria-expanded="true"]) {
-  border-bottom-color: var(--ink);
-  outline: none;
-}
+  .ui-input-field:not(:disabled):not(:focus):not([aria-expanded="true"]):hover {
+    background: color-mix(in srgb, var(--surface-secondary) 75%, var(--surface-tertiary));
+  }
 
-.ui-input-field[aria-invalid="true"] {
-  border-bottom-color: var(--danger);
+  .ui-input-field:is(:focus, [aria-expanded="true"]) {
+    background: var(--canvas);
+    border-color: var(--accent);
+    box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--accent) 22%, transparent);
+    outline: none;
+  }
+
+  .ui-input-field[aria-invalid="true"] {
+    border-color: var(--danger);
+    background: color-mix(in srgb, var(--danger) 8%, transparent);
+  }
+
+  .ui-input-field[aria-invalid="true"]:is(:focus, [aria-expanded="true"]) {
+    background: var(--canvas);
+    border-color: var(--danger);
+    box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--danger) 22%, transparent);
+  }
 }
 
 .ui-search-field,
@@ -162,10 +178,11 @@ svg.lucide { stroke-width: 2.25; }
 
 .space-icon-tile {
   display: grid;
-  min-height: 2.75rem;
+  min-height: 2.5rem;
   place-items: center;
-  border: 1px solid var(--line);
+  border: 1px solid transparent;
   border-radius: var(--radius-bench);
+  background: var(--surface-secondary);
   color: var(--muted);
   transition: background-color var(--motion-feedback) var(--motion-ease),
     border-color var(--motion-feedback) var(--motion-ease),
@@ -176,19 +193,19 @@ svg.lucide { stroke-width: 2.25; }
 
 @media (hover: hover) {
   .space-icon-option:hover .space-icon-tile {
-    border-color: var(--line-strong);
-    background: var(--hover);
+    border-color: transparent;
+    background: var(--surface-tertiary);
     color: var(--ink);
   }
 }
 
 .space-icon-option input:checked + .space-icon-tile {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: var(--accent-ink);
+  border-color: var(--accent-fill);
+  background: var(--accent-fill);
+  color: var(--accent-fill-ink);
 }
 
 .space-icon-option input:focus-visible + .space-icon-tile {
-  outline: 2px solid var(--ink);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }

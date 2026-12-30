@@ -212,6 +212,25 @@ async def _run_signed_in_web(provider, dispatch, persist, audit, *, prompt="What
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("tail,expected", [
+    (["</tool_", "history>", "Here is the score: 118."], "Here is the score: 118."),
+    (["</tool_history>2 <", " 3. <tool_history>another call</tool_history> Done."], "2 < 3.  Done."),
+    ([], ""),
+])
+async def test_echoed_tool_history_is_excluded_from_stream_and_saved_reply(tail, expected):
+    class EchoingHistory(ToolThenAnswer):
+        async def stream_chat(self, messages, system_instruction, tools=None, temperature=0.2):
+            for text in ["<tool_", "history>[t4.1 search_web() → 5 results]", *tail]:
+                yield LLMChunk(type=LLMChunkType.TOKEN, text=text)
+            yield LLMChunk(type=LLMChunkType.DONE)
+
+    persist = AsyncMock(return_value="reply-id")
+    events = await _run_signed_in_web(EchoingHistory(), AsyncMock(), persist, AsyncMock())
+    assert "".join(event["text"] for event in events if event["type"] == "token") == expected
+    assert persist.await_args.kwargs["final_text"] == expected
+
+
+@pytest.mark.asyncio
 async def test_simple_web_lookup_searches_once_then_uses_one_small_model_call():
     class AnswerFromEvidence(ToolThenAnswer):
         async def stream_chat(self, messages, system_instruction, tools=None, temperature=0.2):

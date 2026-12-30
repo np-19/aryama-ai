@@ -5,7 +5,7 @@ from app.core.config import settings
 class ModelSpec(BaseModel):
     id: str
     name: str
-    provider: str  # "gemini" | "nvidia" | "openai" | "groq" | "aicredits"
+    provider: str  # "gemini" | "nvidia" | "openai" | "groq"
     model_name: str
     description: str
     context_window: int
@@ -65,7 +65,6 @@ MODEL_CATALOG: List[ModelSpec] = [
         context_window=1048576,
         supports_vision=True,
         supports_tools=True,
-        is_default=True
     ),
     ModelSpec(
         id="gemini-3.8-flash",
@@ -231,13 +230,6 @@ def get_available_models() -> List[ModelSpec]:
             item = item.strip()
             if item:
                 available.append(_resolve_model_entry("groq", item, is_default=(len(available) == 0)))
-
-    # 5. AI Credits (active ONLY if both AICREDITS_API_KEY and AICREDITS_MODEL are set)
-    if settings.AICREDITS_API_KEY and settings.AICREDITS_MODEL:
-        for item in settings.AICREDITS_MODEL.split(","):
-            item = item.strip()
-            if item:
-                available.append(_resolve_model_entry("aicredits", item, is_default=(len(available) == 0)))
 
     # Fallback to default Gemini if available is empty
     if not available:

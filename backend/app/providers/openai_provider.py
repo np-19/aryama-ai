@@ -1,12 +1,14 @@
 import asyncio
 import json
 import base64
+import re
 from typing import AsyncGenerator, List, Optional, Dict, Any
 import httpx
 
 from app.providers.destinations import ProviderTransport
 from app.providers.error_logging import (
-    compatible_provider, log_provider_failure, provider_http_message, stream_error_reason,
+    classify_http_status, classify_stream_error_payload, compatible_provider,
+    extract_error_fields, log_provider_failure,
 )
 from app.providers.base import BaseLLMProvider
 from app.providers.catalog import model_supports_tool_calls
@@ -29,7 +31,6 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         api_key: Optional[str] = None,
         base_url: Optional[str] = None,
         *,
-        enable_prompt_cache: bool = False,
         custom_endpoint: bool = False,
     ):
         super().__init__(
@@ -38,7 +39,6 @@ class OpenAICompatibleProvider(BaseLLMProvider):
             api_key=api_key or "not-needed",
             base_url=(base_url or "https://api.openai.com/v1").rstrip("/")
         )
-        self.enable_prompt_cache = enable_prompt_cache
         self.custom_endpoint = custom_endpoint
 
     async def stream_chat(
@@ -110,10 +110,8 @@ class OpenAICompatibleProvider(BaseLLMProvider):
             # No max_tokens: each provider applies its model's own output limit.
         }
 
-        if self.enable_prompt_cache:
-            payload["cache"] = True
-
-        if self.supports_thinking:
+        is_nim_nemotron = "nvidia" in (self.base_url or "").lower() or "nemotron" in (self.model_name or "").lower()
+        if self.supports_thinking and is_nim_nemotron:
             # Nemotron on NVIDIA NIM. Balanced caps the thinking so a big request still
             # gets an answer instead of thinking for minutes; deep leaves it uncapped.
             if self.thinking == "fast":
@@ -134,6 +132,8 @@ class OpenAICompatibleProvider(BaseLLMProvider):
 
         # Accumulator for tool calls across streaming chunks
         accumulated_tools: Dict[int, Dict[str, Any]] = {}
+        announced_tool_indices: set[int] = set()
+        last_delta_len: Dict[int, int] = {}
         declared_names = {tool.name for tool in (tools or [])}
         finish_reason: Optional[str] = None
 
@@ -146,12 +146,12 @@ class OpenAICompatibleProvider(BaseLLMProvider):
             ) as client:
                 # Retry without an option the provider rejects (stream_options, or the
                 # thinking settings on a model that doesn't take them).
-                for attempt in range(3):
+                for attempt in range(4):
 
                     async with client.stream("POST", url, headers=headers, json=payload) as response:
                         if response.status_code != 200:
-                            if attempt < 2 and response.status_code == 400:
-                                err_text = (await response.aread()).decode("utf-8", errors="replace")
+                            err_text = (await response.aread()).decode("utf-8", errors="replace")[:16384]
+                            if attempt < 3 and response.status_code == 400:
                                 if "stream_options" in err_text and "stream_options" in payload:
                                     payload.pop("stream_options")
                                     continue
@@ -161,10 +161,21 @@ class OpenAICompatibleProvider(BaseLLMProvider):
                                 ):
                                     payload.pop("chat_template_kwargs")
                                     continue
-                            log_provider_failure(provider, "chat", status=response.status_code, **diagnostic)
+                                if "tools" in payload and re.search(r"tool|function", err_text, re.IGNORECASE):
+                                    payload.pop("tools", None)
+                                    payload.pop("tool_choice", None)
+                                    continue
+                            code, detail = extract_error_fields(err_text)
+                            reason, retryable, user_msg = classify_http_status(response.status_code, code)
+                            log_provider_failure(
+                                provider, "chat", status=response.status_code, reason=reason,
+                                detail=detail, **diagnostic,
+                            )
                             yield LLMChunk(
                                 type=LLMChunkType.ERROR,
-                                error=provider_http_message(response.status_code)
+                                error=user_msg,
+                                error_code=reason,
+                                retryable=retryable,
                             )
                             return
 
@@ -194,10 +205,18 @@ class OpenAICompatibleProvider(BaseLLMProvider):
                                 continue
 
                             if chunk.get("error"):
-                                log_provider_failure(provider, "chat", reason=stream_error_reason(chunk["error"]), **diagnostic)
+                                err = classify_stream_error_payload(
+                                    chunk["error"], provider=provider, operation="chat", **diagnostic,
+                                )
+                                log_provider_failure(
+                                    provider, "chat", reason=err.reason, status=err.http_status,
+                                    detail=err.upstream_detail, **diagnostic,
+                                )
                                 yield LLMChunk(
                                     type=LLMChunkType.ERROR,
-                                    error="The provider interrupted the response.",
+                                    error=err.user_message,
+                                    error_code=err.reason,
+                                    retryable=err.retryable,
                                 )
                                 return
 
@@ -224,6 +243,18 @@ class OpenAICompatibleProvider(BaseLLMProvider):
                                 continue
 
                             if reason := choices[0].get("finish_reason"):
+                                if reason == "content_filter":
+                                    log_provider_failure(
+                                        provider, "chat", reason="content_filtered",
+                                        detail="finish_reason=content_filter", **diagnostic,
+                                    )
+                                    yield LLMChunk(
+                                        type=LLMChunkType.ERROR,
+                                        error="The model could not finish the response due to safety or content filters.",
+                                        error_code="content_filtered",
+                                        retryable=False,
+                                    )
+                                    return
                                 if reason == "length":
                                     finish_reason = "length"
                                 deadline = clock.time() + STREAM_PROGRESS_TIMEOUT_SECONDS
@@ -273,9 +304,31 @@ class OpenAICompatibleProvider(BaseLLMProvider):
                                         accumulated_tools[idx]["name"] = name_part
                                     elif name_part != current_name:
                                         accumulated_tools[idx]["name"] += name_part
+                                    if idx not in announced_tool_indices and accumulated_tools[idx]["name"] in declared_names:
+                                        announced_tool_indices.add(idx)
+                                        yield LLMChunk(
+                                            type=LLMChunkType.TOOL_START,
+                                            tool_call={
+                                                "id": accumulated_tools[idx]["id"],
+                                                "name": accumulated_tools[idx]["name"],
+                                            },
+                                        )
                                 if func.get("arguments"):
                                     output_chars += len(func["arguments"])
                                     accumulated_tools[idx]["arguments"] += func["arguments"]
+                                    if (
+                                        accumulated_tools[idx]["name"] == "render_inline_ui"
+                                        and len(accumulated_tools[idx]["arguments"]) - last_delta_len.get(idx, 0) >= 180
+                                    ):
+                                        last_delta_len[idx] = len(accumulated_tools[idx]["arguments"])
+                                        yield LLMChunk(
+                                            type=LLMChunkType.TOOL_DELTA,
+                                            tool_call={
+                                                "id": accumulated_tools[idx]["id"],
+                                                "name": "render_inline_ui",
+                                                "partial_args": accumulated_tools[idx]["arguments"],
+                                            },
+                                        )
                                 if func.get("name") or func.get("arguments"):
                                     deadline = clock.time() + STREAM_PROGRESS_TIMEOUT_SECONDS
                         break
@@ -313,7 +366,17 @@ class OpenAICompatibleProvider(BaseLLMProvider):
 
         except (TimeoutError, httpx.TimeoutException) as error:
             log_provider_failure(provider, "chat", reason="timeout", error=error, **diagnostic)
-            yield LLMChunk(type=LLMChunkType.ERROR, error="The provider timed out before finishing the reply.")
+            yield LLMChunk(
+                type=LLMChunkType.ERROR,
+                error="The model request timed out.",
+                error_code="timeout",
+                retryable=True,
+            )
         except Exception as error:
-            log_provider_failure(provider, "chat", reason="request_failed", error=error, **diagnostic)
-            yield LLMChunk(type=LLMChunkType.ERROR, error="Could not complete the provider response.")
+            log_provider_failure(provider, "chat", reason="network_error", error=error, **diagnostic)
+            yield LLMChunk(
+                type=LLMChunkType.ERROR,
+                error="Could not complete the provider response.",
+                error_code="network_error",
+                retryable=True,
+            )

@@ -186,7 +186,8 @@ def public_message_meta(meta: dict | None, session_id, message_id) -> dict:
     return result
 
 
-async def delete_stored_attachments(storage_keys) -> None:
+async def delete_stored_attachments(storage_keys) -> set[str]:
+    removed = set()
     for storage_key in {key for key in storage_keys if key}:
         try:
             backend, key = split_storage_key(storage_key)
@@ -195,6 +196,9 @@ async def delete_stored_attachments(storage_keys) -> None:
             else:
                 await asyncio.to_thread(local_attachment_path(key).unlink, missing_ok=True)
         except FileNotFoundError:
-            continue
+            pass
         except (OSError, AttachmentStorageError):
             logger.warning("Could not clean up a saved attachment")
+            continue
+        removed.add(storage_key)
+    return removed

@@ -180,3 +180,16 @@ async def test_get_session_auto_claims_unowned_guest_session():
             db_res = await db.execute(stmt)
             sess = db_res.scalar_one_or_none()
             assert sess is not None
+
+
+
+@pytest.mark.parametrize("action", ["register", "login"])
+@pytest.mark.asyncio
+async def test_auth_rejects_passwords_over_the_bcrypt_byte_limit(action):
+    password = "é" * 37
+    async with httpx.AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post(f"/api/auth/{action}", json={
+            "email": "byte-limit@example.com", "password": password,
+        })
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["input"] is None

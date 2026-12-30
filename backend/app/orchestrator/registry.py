@@ -1,6 +1,14 @@
 from typing import Callable, Any, Dict, List, Optional
 from pydantic import BaseModel
-import inspect
+
+GUEST_ALLOWED_TOOLS = frozenset({
+    "calculator",
+    "clock",
+    "get_tool_result",
+    "get_ui_spec",
+    "render_inline_ui",
+    "manage_artifact",
+})
 
 class ToolDefinition(BaseModel):
     name: str
@@ -68,7 +76,6 @@ class ToolRegistry:
 
     def list_gemini_declarations(self, for_guest: bool = False) -> List[Dict[str, Any]]:
         """Exports tools in Gemini FunctionDeclaration format."""
-        GUEST_ALLOWED_TOOLS = {"calculator", "clock", "get_tool_result"}
         declarations = []
         for defn in self._definitions.values():
             if for_guest and defn.name not in GUEST_ALLOWED_TOOLS:

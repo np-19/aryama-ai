@@ -3,15 +3,15 @@ import pytest
 from sqlalchemy import select
 from app.db.database import AsyncSessionLocal
 from app.db.models import User, Session as DbSession, Message, UserMemory, SessionSummary
-from app.core.queue import enqueue_memory_task, pop_memory_task
+from app.core.queue import enqueue_memory_task, pop_memory_task, ack_memory_task
 from app.orchestrator.arbiter import arbitrate_fact_relation
-from app.workers.memory_worker import extract_turn_facts, rollback_session_memories, summarize_session
+from app.workers.memory_worker import rollback_session_memories, summarize_session
 from app.tools.memory_tool import search_past_conversations
 
 @pytest.mark.asyncio
 async def test_redis_queue_enqueue_and_pop():
     """Verifies Redis list queue pushes and pops JSON payloads."""
-    test_queue = "test_memory_tasks_queue_isolated"
+    test_queue = f"test_memory_tasks_{uuid.uuid4().hex}"
     test_payload = {"user_id": "test-user-123", "action": "test_ping"}
     enqueued = await enqueue_memory_task("test_task", test_payload, queue_name=test_queue)
     assert enqueued is True
@@ -20,6 +20,7 @@ async def test_redis_queue_enqueue_and_pop():
     assert popped is not None
     assert popped.get("task_type") == "test_task"
     assert popped.get("payload") == test_payload
+    await ack_memory_task(popped)
 
 @pytest.mark.asyncio
 async def test_arbiter_decisions():
@@ -39,71 +40,6 @@ async def test_arbiter_decisions():
     # 4. Append check (additive skillset)
     d4 = await arbitrate_fact_relation("User knows Python", "I also write TypeScript and Rust")
     assert d4 == "APPEND"
-
-@pytest.mark.asyncio
-async def test_implicit_fact_extraction_and_replacement():
-    """Verifies extract_turn_facts extracts facts, vectorizes them, and handles updates."""
-    async with AsyncSessionLocal() as db:
-        # Create test user and session
-        test_user = User(
-            email=f"mem_test_{uuid.uuid4().hex[:8]}@example.com",
-            password_hash="hash123"
-        )
-        db.add(test_user)
-        await db.commit()
-        await db.refresh(test_user)
-
-        test_sess = DbSession(user_id=test_user.id, title="Turn 1 Chat")
-        db.add(test_sess)
-        await db.commit()
-        await db.refresh(test_sess)
-
-        # 1. Turn 1: Volunteering initial fact
-        facts_turn1 = await extract_turn_facts(
-            user_id=str(test_user.id),
-            session_id=str(test_sess.id),
-            user_prompt="I am a software engineer and I live in Agra.",
-            assistant_response="Nice to meet you! How can I help you today?",
-            db=db
-        )
-        assert len(facts_turn1) >= 1
-        
-        # Verify saved in PostgreSQL
-        mems_res = await db.execute(
-            select(UserMemory).where((UserMemory.user_id == test_user.id) & (UserMemory.is_active == True))
-        )
-        active_mems = mems_res.scalars().all()
-        assert len(active_mems) >= 1
-        assert any("Agra" in m.fact_content for m in active_mems)
-        agra_mem = next(m for m in active_mems if "Agra" in m.fact_content)
-        assert agra_mem.embedding is not None
-        assert len(agra_mem.embedding) == 1024
-
-        # 2. Turn 2: Updating location in a new turn
-        facts_turn2 = await extract_turn_facts(
-            user_id=str(test_user.id),
-            session_id=str(test_sess.id),
-            user_prompt="I just relocated and now I live in Bangalore.",
-            assistant_response="Congratulations on the move to Bangalore!",
-            db=db
-        )
-        assert len(facts_turn2) >= 1
-
-        # Verify old Agra memory was superseded and new Bangalore memory is active
-        await db.refresh(agra_mem)
-        assert agra_mem.is_active is False
-        assert agra_mem.superseded_by_id is not None
-
-        new_mems_res = await db.execute(
-            select(UserMemory).where(
-                (UserMemory.user_id == test_user.id) &
-                (UserMemory.is_active == True) &
-                (UserMemory.fact_content.ilike("%Bangalore%"))
-            )
-        )
-        bangalore_mem = new_mems_res.scalar_one_or_none()
-        assert bangalore_mem is not None
-        assert agra_mem.superseded_by_id == bangalore_mem.id
 
 @pytest.mark.asyncio
 async def test_lineage_rollback_on_session_delete():
@@ -214,8 +150,8 @@ async def test_episodic_memory_and_search():
         await db.refresh(sess)
 
         # Add 2 turns to session
-        m1 = Message(session_id=sess.id, role="user", content="How do I tune postgres connection pooling in docker-compose?")
-        m2 = Message(session_id=sess.id, role="model", content="You should set max_connections and shared_buffers in docker-compose.yml command.")
+        m1 = Message(session_id=sess.id, turn_seq=1, role="user", content="How do I tune postgres connection pooling in docker-compose?")
+        m2 = Message(session_id=sess.id, turn_seq=1, role="model", content="You should set max_connections and shared_buffers in docker-compose.yml command.")
         db.add(m1)
         db.add(m2)
         await db.commit()

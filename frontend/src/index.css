@@ -2,6 +2,7 @@
 @import "./workspace.css";
 @import "./workspace-dialogs.css";
 @import "./ui-controls.css";
+@import "./components/chat/renderer/chat-renderer.css";
 
 /* Two cuts only: text and measure. Mono is reserved for figures, references,
  * timestamps and station labels, so prose never turns into code. */
@@ -179,6 +180,10 @@
   --shadow-control-lifted: inset 0 2px 5px rgb(14 21 31 / 0.18), inset 0 1px 2px rgb(14 21 31 / 0.12);
   --flag: #20242b;
   --flag-ink: #fcfcfc;
+  --genui-surface-bg: #ffffff;
+  --genui-surface-border: rgb(15 23 42 / 0.09);
+  --genui-stage-bg: #f7f8fa;
+  --genui-stage-border: rgb(15 23 42 / 0.06);
 }
 
 [data-theme="dark"] {
@@ -212,6 +217,10 @@
   --shadow-control-lifted: inset 0 2px 4px rgb(0 0 0 / 0.82), inset 0 -1px 2px rgb(255 255 255 / 0.20), inset 0 0 6px rgb(255 255 255 / 0.12);
   --flag: #e4e9f2;
   --flag-ink: #1a1a1a;
+  --genui-surface-bg: #212121;
+  --genui-surface-border: rgb(255 255 255 / 0.09);
+  --genui-stage-bg: #1a1a1a;
+  --genui-stage-border: rgb(255 255 255 / 0.06);
 }
 
 /*
@@ -500,8 +509,7 @@ svg ::selection {
   --scroll-thumb: var(--ink);
 }
 
-.bg-code-bg,
-.bg-code-panel {
+.bg-code-bg {
   --scroll-thumb: var(--code-ink);
 }
 
@@ -582,227 +590,6 @@ input[type='search']::-webkit-search-decoration {
   color: var(--muted);
 }
 
-.stream-caret {
-  display: inline-block;
-  width: 7px;
-  height: 1.05em;
-  margin-left: 3px;
-  vertical-align: text-bottom;
-  background: var(--ink);
-  animation: stream-caret-pulse 1.2s ease-in-out infinite;
-}
-
-@keyframes stream-caret-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.25; }
-}
-
-.md {
-  overflow-wrap: anywhere;
-  color: var(--ink-soft);
-  font-size: calc(15px * var(--fs));
-  line-height: 1.75;
-}
-
-:is(.md--streaming, .md--streaming > .live-markdown) > :last-child::after,
-:is(.md--streaming, .md--streaming > .live-markdown) > :is(ul, ol):last-child > li:last-child::after {
-  content: "";
-  display: inline-block;
-  width: 7px;
-  height: 1.05em;
-  margin-left: 3px;
-  vertical-align: text-bottom;
-  background: var(--ink);
-  animation: stream-caret-pulse 1.2s ease-in-out infinite;
-}
-
-:is(.md--streaming, .md--streaming > .live-markdown) > :is(ul, ol, pre, div):last-child::after {
-  content: none;
-}
-
-.md > :first-child {
-  margin-top: 0;
-}
-
-.md > :last-child {
-  margin-bottom: 0;
-}
-
-.md p {
-  margin: var(--flow) 0;
-}
-
-.md h1,
-.md h2,
-.md h3,
-.md h4 {
-  margin: 1.5rem 0 0.6rem;
-  color: var(--ink);
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  line-height: 1.3;
-}
-
-.md h1 {
-  font-size: calc(21.6px * var(--fs));
-}
-
-.md h2 {
-  font-size: calc(18.4px * var(--fs));
-}
-
-.md h3,
-.md h4 {
-  font-size: calc(16px * var(--fs));
-}
-
-.md ul,
-.md ol {
-  margin: var(--flow) 0;
-  padding-left: 1.3rem;
-}
-
-.md ul {
-  list-style: square;
-}
-
-.md ol {
-  list-style: decimal;
-}
-
-.md li {
-  margin: 0.25rem 0;
-  padding-left: 0.15rem;
-}
-
-.md li::marker {
-  color: var(--faint);
-  font-family: var(--font-mono);
-}
-
-/* Task lists (remark-gfm classes): the box is the marker, so no bullet beside it. */
-.md .contains-task-list {
-  padding-left: 0;
-}
-
-.md .task-list-item {
-  list-style: none;
-  padding-left: 0;
-}
-
-.md a {
-  color: var(--accent);
-  text-decoration: underline;
-  text-decoration-color: var(--line-strong);
-  text-underline-offset: 3px;
-}
-
-.md a:hover {
-  text-decoration-color: var(--accent);
-}
-
-.md strong {
-  color: var(--ink);
-  font-weight: 600;
-}
-
-.md blockquote {
-  margin: var(--flow-block) 0;
-  border-radius: 12px;
-  background: var(--surface-secondary);
-  padding: 0.75rem 1rem;
-  color: var(--ink-soft);
-  font-size: calc(14px * var(--fs));
-  line-height: 1.65;
-}
-
-.md :not(pre) > code {
-  border-radius: 6px;
-  background: var(--surface-secondary);
-  padding: 0.14em 0.42em;
-  font-size: 0.86em;
-  color: var(--ink);
-}
-
-.md hr {
-  margin: 1.6rem 0;
-  border: 0;
-  border-top: 1px solid var(--line);
-}
-
-.md table {
-  width: 100%;
-  margin: var(--flow-block) 0;
-  border-collapse: separate;
-  border-spacing: 0;
-  border-radius: 12px;
-  background: var(--surface-secondary);
-  overflow: hidden;
-  font-size: calc(13.5px * var(--fs));
-}
-
-.md th {
-  border-bottom: 1px solid var(--line);
-  padding: 0.625rem 0.875rem;
-  text-align: left;
-  font-family: var(--font-mono);
-  font-size: calc(11px * var(--fs));
-  font-weight: 500;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-
-.md td {
-  border-bottom: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
-  padding: 0.625rem 0.875rem;
-  vertical-align: top;
-}
-
-.md tr:last-child td {
-  border-bottom: 0;
-}
-
-.md img {
-  max-width: 100%;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-surface);
-}
-
-/* Task-list boxes in replies: 16px, 2px radius, `ok` fill and a tick. */
-.md input[type="checkbox"] {
-  appearance: none;
-  display: inline-grid;
-  place-content: center;
-  width: 16px;
-  height: 16px;
-  margin: 0 0.5em 0 0;
-  vertical-align: -3px;
-  border: 1px solid var(--line-strong);
-  border-radius: 2px;
-  background: var(--raised);
-  opacity: 1;
-}
-
-.md input[type="checkbox"]::before {
-  content: "";
-  width: 12px;
-  height: 12px;
-  background: var(--accent-ink);
-  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / contain no-repeat;
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / contain no-repeat;
-  opacity: 0;
-}
-
-.md input[type="checkbox"]:checked {
-  border-color: var(--accent);
-  background: var(--accent);
-}
-
-.md input[type="checkbox"]:checked::before {
-  opacity: 1;
-}
-
 [data-sonner-toast] {
   border-radius: var(--radius-surface) !important;
   box-shadow: none !important;
@@ -837,15 +624,4 @@ input[type='search']::-webkit-search-decoration {
 /* Fold toggles in replies (the tool steps list). */
 [data-fold="hidden"] {
   display: none;
-}
-
-/* KaTeX (lib/math.js): long display equations scroll instead of overflowing. */
-.md .katex-display {
-  margin-block: 0.9em;
-  overflow-x: auto;
-  overflow-y: hidden;
-  padding-block: 2px;
-}
-.md .katex {
-  font-size: 1.08em;
 }

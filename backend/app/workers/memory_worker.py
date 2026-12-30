@@ -2,12 +2,12 @@ import asyncio
 import json
 import logging
 import signal
-import time
 import uuid
 from datetime import datetime, timezone, timedelta
 from typing import Optional, List, Dict, Any
 from sqlalchemy import select, update, delete, func, text, desc
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.attributes import flag_modified
 
 from app.core.config import settings
 from app.core.logging_config import configure_console_logging
@@ -21,175 +21,45 @@ from app.db.models import (
     UserMemory,
     EpisodeSummary,
     SessionSummary,
-    MemoryConflict,
+    MemorySessionEvidence, Document,
     MemoryTombstone,
 )
 from app.core.embeddings import get_embedding
-from app.core.queue import pop_memory_task, ack_memory_task, retry_memory_task, recover_processing_tasks, close_redis
+from app.core.jobs import MEMORY_JOBS, close_job_queues, enqueue_memory_task, import_legacy_jobs, run_job_worker
+from app.core.queue import close_redis
 from app.services.memory_service import (
-    save_fact_with_arbitration,
+    reconcile_saved_memory,
+    save_fact_fast,
     cleanup_session_memories,
     _mark_profile_dirty
+)
+from app.services.space_progress import (
+    VALID_PROGRESS_LEVELS,
+    list_space_progress,
+    upsert_space_progress,
 )
 
 configure_console_logging(sql_logging=settings.SQL_LOGGING)
 logger = logging.getLogger("memory_worker")
 
-FACT_EXTRACTION_PROMPT = """You are a Memory Extraction specialist for an autonomous AI assistant.
-Your goal is to inspect the latest user message in the conversation and extract ANY durable, persistent facts, preferences, background details, constraints, career info, tools, or habits the user revealed about themselves.
-
-Guidelines:
-- Extract ONLY durable facts about the user (e.g. location, tech stack, dietary preferences, habits, tools, pets, identity).
-- DO NOT extract transient questions, immediate commands, code requests, or one-off conversation chatter (e.g. "What is 5*5", "Explain quantum physics", "Fix this bug", "Hello", "Thanks").
-- IGNORE hypotheticals ("suppose I lived in London", "if I were using Go"), third-party mentions ("my coworker uses Mac"), and one-off debugging tasks.
-- Normalize each fact into a clear, concise 3rd-person English statement. Examples:
-  - User says: "mai agra me rehtaa hu" -> "User lives in Agra"
-  - User says: "I only write Python and TypeScript" -> "User writes Python and TypeScript"
-  - User says: "I am vegetarian" -> "User is vegetarian"
-  - User says: "Switch to 4 spaces indentation" -> "User prefers 4 spaces indentation"
-  - User says: "My cat's name is Luna" -> "User has a cat named Luna"
-- Categorize each fact as one of: "preference", "background", "constraint", "identity", or "project".
-- Determine scope: "space" if explicitly referring to the current project/workspace, otherwise "global".
-- Set ttl_days: 7 for immediate bugs or weekly trips, 30 for short-term monthly sprints, or null for permanent facts.
-- If no durable facts about the user are mentioned, return an empty array.
-
-Return STRICT JSON only:
-{"facts": [{"fact": "...", "category": "preference|background|constraint|identity|project", "scope": "global|space", "ttl_days": null|7|30}]}
-"""
-
-_TRIVIAL_PROMPTS = {
-    "hi", "hello", "hey", "yo", "sup", "thanks", "thank you", "thx",
-    "ok", "okay", "cool", "got it", "yes", "no", "sure", "yep", "nope",
-    "bye", "goodbye", "good morning", "good evening", "good night"
-}
-
-async def extract_turn_facts(
-    user_id: str,
-    session_id: str,
-    user_prompt: str,
-    assistant_response: str = "",
-    db: Optional[AsyncSession] = None,
-    raise_on_error: bool = False
-) -> List[Dict[str, Any]]:
-    """
-    Extracts durable user facts from a conversation turn and updates memory with arbitration.
-    Respects user.memory_enabled.
-
-    Fix #6: Each fact is now saved and committed atomically. If the arbiter raises for one
-    fact, that fact is skipped/rolled-back but previously committed facts are preserved.
-    """
-    if not user_prompt or len(user_prompt.strip()) < 10:
-        return []
-
-    clean_prompt = user_prompt.strip().lower().rstrip("!.?,")
-    if clean_prompt in _TRIVIAL_PROMPTS:
-        return []
-
-    should_close_db = False
-    if db is None:
-        db = AsyncSessionLocal()
-        should_close_db = True
-
-    saved_facts = []
-    try:
-        uid = uuid.UUID(str(user_id))
-        sid = uuid.UUID(str(session_id)) if session_id else None
-
-        # Check privacy settings
-        user = (await db.execute(select(User).where(User.id == uid))).scalar_one_or_none()
-        if not user or not getattr(user, "memory_enabled", True):
-            return []
-
-        session_obj = None
-        if sid:
-            session_obj = (await db.execute(select(DbSession).where(DbSession.id == sid))).scalar_one_or_none()
-            if not session_obj or session_obj.user_id != uid:
-                return []
-
-        # Run extraction LLM
-        turn_text = f"User: {user_prompt}\nAssistant: {assistant_response[:300]}"
-        raw_json = await generate_with_gemini_fallback(
-            contents=turn_text,
-            system_instruction=FACT_EXTRACTION_PROMPT,
-            temperature=0.0,
-            response_mime_type="application/json",
-        )
-        if not raw_json:
-            if raise_on_error:
-                raise RuntimeError("Memory extraction provider returned no result")
-            return []
-        data = json.loads(raw_json)
-        extracted_items = data.get("facts", [])
-        if not extracted_items:
-            return []
-
-        # Fix #6: Save each fact individually with its own commit/rollback.
-        # A failure on one fact no longer discards successfully committed facts.
-        save_errors = 0
-        for item in extracted_items:
-            fact_str = item.get("fact", "").strip()
-            cat = item.get("category", "preference").strip()
-            item_scope = item.get("scope", "global")
-            ttl = item.get("ttl_days")
-            if not fact_str:
-                continue
-
-            target_space_id = (
-                session_obj.space_id
-                if (item_scope == "space" and session_obj and session_obj.space_id)
-                else None
-            )
-
-            try:
-                res = await save_fact_with_arbitration(
-                    db=db,
-                    user_id=uid,
-                    fact=fact_str,
-                    category=cat,
-                    space_id=target_space_id,
-                    session_id=sid,
-                    source_type="inferred",
-                    is_locked=False,
-                    ttl_days=ttl
-                )
-                await db.commit()   # Fix #6: commit per-fact, not at the end of the loop
-                saved_facts.append(res)
-            except Exception as e:
-                await db.rollback()
-                save_errors += 1
-                logger.error("Could not save an extracted memory fact (%s)", type(e).__name__)
-                # Continue with remaining facts — don't abort the whole batch
-
-        if raise_on_error and save_errors:
-            raise RuntimeError(f"Failed to save {save_errors} extracted memory facts")
-    except Exception as e:
-        try:
-            await db.rollback()
-        except Exception:
-            pass
-        logger.error("Memory fact extraction failed (%s)", type(e).__name__)
-        if raise_on_error:
-            raise
-    finally:
-        if should_close_db:
-            await db.close()
-
-    return saved_facts
-
 EPISODE_SUMMARY_PROMPT = """You are an Episodic Memory Summarizer for an autonomous AI assistant.
-Summarize the key events, topics explored, problems diagnosed, and decisions finalized in this slice of conversation.
+Summarize the key events, topics explored, problems diagnosed, and decisions finalized in this slice of conversation, AND extract any clearly universal, cross-space personal facts about the user.
 Guidelines:
-1. Write 3 to 4 concise, high-density sentences.
-2. Highlight specific languages, tools, filenames, error codes, and technical decisions agreed upon.
-3. Ignore dead-end reasoning that was discarded. Focus on the final resolution.
-Output ONLY plain summary text. Do not include markdown headers or bullet points.
+1. `summary`: 3 to 4 concise, high-density plain sentences (no markdown headers or bullets). Highlight specific languages, tools, filenames, error codes, and technical decisions agreed upon. For learning, lead with the stopping point, what the learner demonstrated, open questions and next exercise if agreed.
+2. `global_facts`: ONLY durable personal facts/preferences/identity/background/constraints about the user that clearly apply across unrelated Spaces (e.g. location, name, role, general coding style, dietary preference). NEVER include space-specific subjects, projects, goals, or one-off questions. A stated repeatable preference for future reports, tools, or answer formats qualifies even if it applies to only one kind of task. Return an empty array if none.
+
+3. Only extract facts explicitly stated by the user. Never infer from assistant replies. Do not extract local-only, sensitive, forgotten or temporary facts. Cite the user turn number for each fact.
+4. For learning, return progress only for demonstrated or covered work. Distinguish planned, introduced, practicing, covered and independent. Include a next step only if agreed. If <ExistingSpaceProgress> is provided, reuse those exact topic titles when updating an existing topic rather than creating near-duplicate topic names.
+Return STRICT JSON only:
+{"summary": "...", "progress": [{"topic":"...", "level":"practicing","next":"..."}], "global_facts": [{"turn":1, "fact": "...", "category": "preference|background|constraint|identity", "ttl_days": null}]}
 """
 
 SESSION_ROLLUP_PROMPT = """You are a Session Index Summarizer for an autonomous AI assistant.
-You are given several episode summaries from different windows of a conversation. 
+You are given a previous digest and a new episode. Update the digest, giving newer corrections priority.
 Write a single 2-3 sentence digest that captures the ENTIRE session scope — including early topics, 
 key decisions, and final outcomes. This digest is used for semantic search, so include specific 
 keywords, tools, filenames, and technologies mentioned anywhere in the session.
+For learning, lead with the latest meaningful stopping point and unresolved gaps, even if a side question came later.
 Output ONLY plain text. No markdown, no bullets.
 """
 
@@ -205,9 +75,7 @@ async def summarize_episode_block(
     - Triggers every 8 turns or when idle for >= 5 min
     - Saves EpisodeSummary and updates SessionSummary rollup
 
-    Fix #8: SessionSummary is no longer naively overwritten with the latest episode window.
-    Instead, it is rebuilt as a 2-3 sentence digest of ALL episode summaries for the session,
-    ensuring long sessions remain properly indexed across their full scope.
+    The initial exchange is immediately indexed. Later windows update the digest incrementally.
     """
     should_close_db = False
     if db is None:
@@ -226,121 +94,169 @@ async def summarize_episode_block(
         if not session_obj or session_obj.user_id != uid:
             return None
 
-        # Fetch messages for this session
-        msg_stmt = (
-            select(Message)
-            .where((Message.session_id == sid) & (Message.is_active.is_(True)))
-            .order_by(Message.turn_seq.asc(), Message.created_at.asc())
-        )
-        messages = (await db.execute(msg_stmt)).scalars().all()
-        if len(messages) < 2:
+        if session_obj.memory_excluded or not user.memory_learning:
             return None
-
-        turn_seqs = [m.turn_seq for m in messages if m.turn_seq is not None and m.turn_seq > 0]
-        max_turn = max(turn_seqs) if turn_seqs else max(1, len(messages) // 2)
-        cursor = getattr(session_obj, "last_summarized_turn_seq", 0) or 0
-
-        # Never re-summarize if there are no new turns since cursor
-        turns_available = max_turn - cursor
-        if turns_available <= 0:
+        space = await db.get(Space, session_obj.space_id) if session_obj.space_id else None
+        if session_obj.space_id and (not space or space.memory_mode == "off" or space.user_id != uid):
             return None
-
-        # On brand-new chats (< 8 turns), create an initial SessionSummary immediately
-        # so semantic Cmd+K vector search finds it without waiting for an 8-turn block or idle timeout.
-        need_initial_session_summary = False
-        if not force_idle and turns_available < 8:
-            existing_sum_id = (
-                await db.execute(select(SessionSummary.id).where(SessionSummary.session_id == sid))
-            ).scalar_one_or_none()
-            if existing_sum_id is not None:
-                return None
-            need_initial_session_summary = True
-
-        start_turn = max(1, cursor - 1) if cursor > 0 else 1  # 2-turn overlap across windows
-        end_turn = max_turn
-
-        slice_msgs = [m for m in messages if m.turn_seq >= start_turn and m.turn_seq <= end_turn]
-        if not slice_msgs:
-            slice_msgs = messages[-16:]
+        cursor = session_obj.last_summarized_turn_seq or 0
+        start_turn = max(1, cursor - 1)
+        # Page by turns, including overlap. A backlog never produces an unbounded prompt.
+        messages = (await db.scalars(select(Message).where(
+            Message.session_id == sid, Message.is_active.is_(True),
+            Message.memory_access.in_(("local", "share")),
+            Message.turn_seq >= start_turn, Message.role.in_(("user", "model"))
+        ).order_by(Message.turn_seq, Message.created_at).limit(20))).all()
+        complete = {m.turn_seq for m in messages if m.role == "model"}
+        if not complete or max(complete) <= cursor:
+            return None
+        end_turn = max(complete)
+        stride = 4 if space else 8
+        if cursor and not force_idle and end_turn - cursor < stride:
+            return None
+        slice_msgs = [m for m in messages if m.turn_seq in complete]
+        if len(slice_msgs) < 2:
+            return None
+        user_turns = {m.turn_seq: str(m.id) for m in slice_msgs if m.role == "user" and m.turn_seq > cursor}
+        shareable = {str(m.id) for m in slice_msgs if m.role == "user" and m.memory_access == "share"}
+        if not user_turns:
+            return None
 
         transcript = []
         for m in slice_msgs:
             role_label = "User" if m.role == "user" else "Assistant"
-            transcript.append(f"{role_label}: {m.content[:400]}")
+            excerpt = m.content if len(m.content) <= 600 else m.content[:350] + " … " + m.content[-250:]
+            transcript.append(f"[Turn {m.turn_seq}] {role_label}: {excerpt}")
         dialogue = "\n".join(transcript)
+        if space:
+            existing_progress = await list_space_progress(db, uid, space.id, limit=25)
+            if existing_progress:
+                existing_lines = "\n".join(
+                    f"- [{p.level}] {p.topic}" for p in existing_progress
+                )
+                dialogue = f"<ExistingSpaceProgress>\n{existing_lines}\n</ExistingSpaceProgress>\n\n{dialogue}"
 
-        summary_text = await generate_with_gemini_fallback(
+        raw_summary = await generate_with_gemini_fallback(
             contents=dialogue,
             system_instruction=EPISODE_SUMMARY_PROMPT,
             temperature=0.2,
+            response_mime_type="application/json",
         )
-        if not summary_text:
+        if not raw_summary:
             return None
 
-        if not need_initial_session_summary:
-            # Save EpisodeSummary for full 8-turn block or idle sweep
-            ep_emb = await get_embedding(summary_text)
-            ep_entry = EpisodeSummary(
-                session_id=sid,
-                user_id=uid,
-                start_turn_seq=start_turn,
-                end_turn_seq=end_turn,
-                start_message_id=slice_msgs[0].id if slice_msgs else None,
-                end_message_id=slice_msgs[-1].id if slice_msgs else None,
-                summary_content=summary_text,
-                embedding=ep_emb
+        parsed = json.loads(raw_summary)
+        summary_text = parsed.get("summary") if isinstance(parsed, dict) else None
+        if not isinstance(summary_text, str) or not summary_text.strip():
+            return None
+        summary_text = summary_text.strip()[:2400]
+        previous = await db.scalar(select(SessionSummary).where(SessionSummary.session_id == sid))
+        session_digest = summary_text
+        if previous:
+            digest = await generate_with_gemini_fallback(
+                contents=f"Previous: {previous.summary_content[:2400]}\nNew: {summary_text}",
+                system_instruction=SESSION_ROLLUP_PROMPT, temperature=0.1,
             )
-            db.add(ep_entry)
-            await db.flush()  # flush so the new episode is visible in the rollup query below
-
-        # Fix #8: Build the SessionSummary as a digest of ALL episode summaries,
-        # not just the latest window. This keeps the session-level index accurate for
-        # long sessions where later episodes overwrite earlier context.
-        all_ep_summaries = (await db.execute(
-            select(EpisodeSummary.summary_content)
-            .where(EpisodeSummary.session_id == sid)
-            .order_by(EpisodeSummary.created_at.asc())
-        )).scalars().all()
-
-        if len(all_ep_summaries) > 1:
-            # Regenerate the session-level digest from all episodes
-            combined_episodes = "\n\n".join(f"[Episode {i+1}] {ep}" for i, ep in enumerate(all_ep_summaries))
-            session_digest = await generate_with_gemini_fallback(
-                contents=combined_episodes,
-                system_instruction=SESSION_ROLLUP_PROMPT,
-                temperature=0.1,
-            )
-            session_digest = session_digest or summary_text
-        elif need_initial_session_summary or not all_ep_summaries:
-            # Use the current window summary as the initial session digest
-            session_digest = summary_text
-        else:
-            # Only one episode so far — use it directly
-            session_digest = all_ep_summaries[0]
-
-        # Embed the session digest for semantic search
+            session_digest = (digest or (previous.summary_content + " " + summary_text))[-2400:]
+        # Embed both views in parallel while the conversation is unlocked.
         embed_input = f"{session_obj.title}\n{session_digest}"
-        summary_emb = await get_embedding(embed_input)
+        ep_emb, summary_emb = await asyncio.gather(get_embedding(summary_text), get_embedding(embed_input))
 
-        # Update or create SessionSummary
-        sess_sum = (await db.execute(select(SessionSummary).where(SessionSummary.session_id == sid))).scalar_one_or_none()
-        if sess_sum:
-            sess_sum.summary_content = session_digest
-            sess_sum.embedding = summary_emb
-            sess_sum.updated_at = datetime.now(timezone.utc)
-        else:
-            sess_sum = SessionSummary(
-                session_id=sid,
-                user_id=uid,
-                summary_content=session_digest,
-                embedding=summary_emb
-            )
-            db.add(sess_sum)
+        # Generation was outside the lock. Recheck the branch, policy and cursor before saving.
+        snapshot = {m.id: (m.turn_seq, m.role, m.content) for m in slice_msgs}
+        if not await db.scalar(select(DbSession.id).where(DbSession.id == sid).with_for_update()):
+            return None
+        await db.refresh(session_obj)
+        await db.refresh(user)
+        if space:
+            await db.refresh(space)
+        if (not user.memory_enabled or not user.memory_learning or session_obj.memory_excluded
+                or session_obj.space_id != (space.id if space else None)
+                or (space and space.memory_mode == "off") or session_obj.last_summarized_turn_seq != cursor):
+            await db.rollback()
+            return None
 
-        if not need_initial_session_summary:
-            # Advance cursor to exact summarized turn boundary
-            session_obj.last_summarized_turn_seq = max(cursor, end_turn)
+        current_messages = (await db.execute(select(Message.id, Message.turn_seq, Message.role, Message.content).where(
+            Message.session_id == sid, Message.id.in_(snapshot), Message.is_active.is_(True),
+            Message.memory_access.in_(("local", "share")),
+        ))).all()
+        if {row.id: (row.turn_seq, row.role, row.content) for row in current_messages} != snapshot:
+            await db.rollback()
+            return None
+
+        if space and isinstance(parsed.get("progress"), list):
+            topics = {}
+            progress_items = []
+            for item in parsed["progress"][:5]:
+                if not isinstance(item, dict) or item.get("level") not in VALID_PROGRESS_LEVELS:
+                    continue
+                topic = str(item.get("topic") or "").strip()[:160]
+                if topic:
+                    next_val = str(item.get("next") or item.get("next_step") or "").strip()[:300]
+                    topics[topic.casefold()] = {
+                        "topic": topic[:100],
+                        "level": item["level"],
+                        "next": next_val[:200],
+                    }
+                    progress_items.append({
+                        "topic": topic,
+                        "level": item["level"],
+                        "next_step": next_val,
+                    })
+            for item in session_obj.learning_progress:
+                topics.setdefault(item["topic"].casefold(), item)
+            session_obj.learning_progress = list(topics.values())[:20]
+            if progress_items:
+                await upsert_space_progress(
+                    db=db,
+                    user_id=uid,
+                    space_id=space.id,
+                    items=progress_items,
+                    source_session_id=sid,
+                    fuzzy_match=True,
+                )
+
+        pending = []
+        facts = parsed.get("global_facts")
+        if isinstance(facts, list) and (not space or (user.memory_share and space.memory_mode == "default")):
+            for gf in facts[:5]:
+                if not isinstance(gf, dict) or type(gf.get("turn")) is not int:
+                    continue
+                source = user_turns.get(gf["turn"])
+                fact = str(gf.get("fact") or "").strip()
+                cat = gf.get("category")
+                ttl = gf.get("ttl_days")
+                if not source or not fact or len(fact) > 500 or cat not in ("preference", "background", "constraint", "identity"):
+                    continue
+                if ttl is not None and (type(ttl) is not int or not 1 <= ttl <= 36500):
+                    continue
+                # A deliberate local save on this turn must not be promoted by extraction.
+                if space and source not in shareable:
+                    continue
+                if space and await db.scalar(select(MemorySessionEvidence.memory_id).join(UserMemory).where(
+                    MemorySessionEvidence.session_id == sid, UserMemory.space_id == space.id,
+                    MemorySessionEvidence.message_ids.contains([source])).limit(1)):
+                    continue
+                result = await save_fact_fast(db=db, user_id=uid, fact=fact, category=cat, space_id=None,
+                                              session_id=sid, message_ids=[source], ttl_days=ttl)
+                if result.get("status") == "PENDING":
+                    pending.append(result["memory_id"])
+
+        db.add(EpisodeSummary(session_id=sid, user_id=uid, start_turn_seq=start_turn,
+                              end_turn_seq=end_turn, start_message_id=slice_msgs[0].id,
+                              end_message_id=slice_msgs[-1].id, summary_content=summary_text, embedding=ep_emb))
+        if not previous:
+            previous = SessionSummary(session_id=sid, user_id=uid)
+            db.add(previous)
+        previous.summary_content = session_digest
+        previous.embedding = summary_emb
+        previous.updated_at = datetime.now(timezone.utc)
+        session_obj.last_summarized_turn_seq = end_turn
+        # Background bookkeeping must not reorder chats or reset the idle timer.
+        flag_modified(session_obj, "updated_at")
         await db.commit()
+        for mid in pending:
+            await enqueue_memory_task("reconcile_memory", {"user_id": str(uid), "memory_id": mid})
         logger.info(f"Summarized episode turns {start_turn}..{end_turn} for session {session_id}")
         return summary_text
     except Exception as e:
@@ -477,17 +393,61 @@ def _truncate_at_newline(text: str, max_chars: int) -> str:
     return text[:cutoff]
 
 
+async def recover_pending_facts():
+    """Postgres is authoritative, including during Redis outages and restarts."""
+    async with AsyncSessionLocal() as db:
+        jobs = (await db.execute(select(UserMemory.user_id, UserMemory.id).join(User).where(
+            UserMemory.status == "pending", User.memory_enabled.is_(True),
+            User.memory_learning.is_(True) | (UserMemory.source_type == "explicit")
+        ).order_by(UserMemory.updated_at).limit(32))).all()
+    for uid, mid in jobs:
+        async with AsyncSessionLocal() as db:
+            try:
+                result = await reconcile_saved_memory(db, uid, mid)
+                if result["status"] == "PAUSED":
+                    await db.execute(update(UserMemory).where(UserMemory.id == mid).values(updated_at=func.now()))
+                await db.commit()
+            except Exception as exc:
+                await db.rollback()
+                logger.warning("Pending memory will retry (%s)", type(exc).__name__)
+
+
+async def expire_temporary_chats():
+    from app.services.attachment_cleanup import queue_attachment_cleanup
+    from app.services.attachment_storage import attachments_from
+
+    async with AsyncSessionLocal() as db:
+        chats = (await db.scalars(select(DbSession).where(
+            DbSession.temporary_until <= func.now()
+        ).order_by(DbSession.temporary_until).limit(50).with_for_update(skip_locked=True))).all()
+        keys = set()
+        for chat in chats:
+            metas = await db.scalars(select(Message.meta).where(Message.session_id == chat.id))
+            keys.update(item.get("storage_key") for meta in metas for item in attachments_from(meta))
+            keys.update(await db.scalars(select(Document.storage_key).where(Document.session_id == chat.id)))
+            await db.delete(chat)
+        await queue_attachment_cleanup(db, keys)
+        await db.commit()
+
+
 async def run_periodic_maintenance() -> None:
     """
     Runs TTL expiration (memories + tombstones), idle episode summarization,
-    and profile compilation.
+    and recovery of pending facts.
 
     Fix #10: Expired tombstones are now purged in the maintenance cycle.
     """
+    from app.services.attachment_cleanup import clean_queued_attachments
+
+    for operation in (expire_temporary_chats, clean_queued_attachments, recover_pending_facts):
+        try:
+            await operation()
+        except Exception as exc:
+            logger.error("%s failed (%s)", operation.__name__, type(exc).__name__)
     async with AsyncSessionLocal() as db:
         now = datetime.now(timezone.utc)
         try:
-            # 1. Expire TTL memories
+            # 1. Expire TTL memories and mark affected profiles dirty
             exp_stmt = (
                 update(UserMemory)
                 .where(
@@ -496,10 +456,16 @@ async def run_periodic_maintenance() -> None:
                     (UserMemory.expires_at <= now)
                 )
                 .values(status="expired", is_active=False)
+                .returning(UserMemory.user_id, UserMemory.space_id)
             )
-            exp_res = await db.execute(exp_stmt)
-            if exp_res.rowcount and exp_res.rowcount > 0:
-                logger.info(f"Expired {exp_res.rowcount} TTL memory facts.")
+            expired_rows = (await db.execute(exp_stmt)).all()
+            if expired_rows:
+                logger.info(f"Expired {len(expired_rows)} TTL memory facts.")
+                for uid, sp_id in set(expired_rows):
+                    await _mark_profile_dirty(db, uid, sp_id)
+
+            from app.db.models import GuestSessionDeletion
+            await db.execute(delete(GuestSessionDeletion).where(GuestSessionDeletion.expires_at <= now))
 
             # Fix #10: Purge expired tombstones so users can re-learn previously-deleted facts
             ts_del = await db.execute(
@@ -512,19 +478,24 @@ async def run_periodic_maintenance() -> None:
             if ts_del.rowcount and ts_del.rowcount > 0:
                 logger.info(f"Purged {ts_del.rowcount} expired memory tombstones.")
 
+            await db.commit()
             # 2. Idle sessions episode summarization (idle >= 5 min and has unsummarized turns)
             five_mins_ago = now - timedelta(minutes=5)
             max_turn_subq = (
                 select(func.coalesce(func.max(Message.turn_seq), 0))
-                .where((Message.session_id == DbSession.id) & (Message.is_active.is_(True)))
+                .where(Message.session_id == DbSession.id, Message.is_active.is_(True),
+                       Message.role == "model", Message.memory_access.in_(("local", "share")))
                 .scalar_subquery()
             )
             idle_stmt = (
                 select(DbSession.id, DbSession.user_id)
                 .join(User, User.id == DbSession.user_id)
+                .outerjoin(Space, Space.id == DbSession.space_id)
                 .where(
                     (DbSession.user_id.isnot(None)) &
                     (User.memory_enabled == True) &
+                    User.memory_learning.is_(True) & DbSession.memory_excluded.is_(False) &
+                    (DbSession.space_id.is_(None) | (Space.memory_mode != "off")) &
                     (DbSession.updated_at <= five_mins_ago) &
                     (DbSession.last_summarized_turn_seq < max_turn_subq)
                 )
@@ -535,81 +506,67 @@ async def run_periodic_maintenance() -> None:
             for s_id, u_id in idle_sessions:
                 await summarize_episode_block(str(s_id), str(u_id), force_idle=True, db=db)
 
-            # 3. Compile dirty profiles
-            await consolidate_user_profiles(db)
+            await db.commit()
 
         except Exception as e:
             logger.error("Memory maintenance failed (%s)", type(e).__name__)
 
+async def process_memory_task(task_type: str, payload: dict) -> None:
+    logger.debug("Processing memory task %s", task_type)
+    if task_type == "reconcile_memory":
+        async with AsyncSessionLocal() as db:
+            await reconcile_saved_memory(
+                db=db,
+                user_id=payload.get("user_id"),
+                memory_id=payload.get("memory_id"),
+                session_id=payload.get("session_id"),
+                source_type=payload.get("source_type", "inferred"),
+            )
+            await db.commit()
+    elif task_type in ["maybe_summarize_episode", "summarize_session"]:
+        await summarize_episode_block(session_id=payload.get("session_id"), user_id=payload.get("user_id"), force_idle=payload.get("force_idle", False))
+    elif task_type == "rollback_session_memories":
+        await rollback_session_memories(session_id=payload.get("session_id"), user_id=payload.get("user_id"))
+    elif task_type == "consolidate_profiles":
+        async with AsyncSessionLocal() as db:
+            await consolidate_user_profiles(db)
+    else:
+        logger.warning(f"Unknown task type: {task_type}")
+
+
 async def run_worker():
-    """Daemon loop polling Redis queue and running periodic maintenance."""
-    logger.info("Memory Worker started. Listening on Redis queue...")
-    running = True
+    """Run BullMQ consumers alongside periodic PostgreSQL maintenance."""
+    stopped = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        loop.add_signal_handler(sig, stopped.set)
 
-    def stop_signal(sig, frame):
-        nonlocal running
-        logger.info(f"Received stop signal ({sig}). Gracefully shutting down worker...")
-        running = False
-
-    try:
-        loop = asyncio.get_running_loop()
-        for sig in (signal.SIGINT, signal.SIGTERM):
-            loop.add_signal_handler(sig, lambda s=sig: stop_signal(s, None))
-    except Exception:
-        pass
-
-    last_maintenance = time.monotonic()
-    try:
-        recovered = await recover_processing_tasks()
-        if recovered:
-            logger.warning("Recovered %s memory jobs left by previous worker", recovered)
-    except Exception as error:
-        logger.error("Could not recover pending memory jobs (%s)", type(error).__name__)
-
-    while running:
-        try:
-            # Check periodic maintenance every 60 seconds
-            if time.monotonic() - last_maintenance > 60:
-                last_maintenance = time.monotonic()
-                await run_periodic_maintenance()
-
-            task = await pop_memory_task(timeout=2)
-            if not task:
-                await asyncio.sleep(0.1)
-                continue
-
-            task_type = task.get("task_type")
-            payload = task.get("payload", {})
-            logger.debug("Processing memory task %s", task_type)
+    async def maintain():
+        while not stopped.is_set():
+            await run_periodic_maintenance()
             try:
-                if task_type == "extract_turn_facts":
-                    await extract_turn_facts(
-                        user_id=payload.get("user_id"), session_id=payload.get("session_id"),
-                        user_prompt=payload.get("user_prompt"), assistant_response=payload.get("assistant_response", ""),
-                        raise_on_error=True
-                    )
-                elif task_type in ["maybe_summarize_episode", "summarize_session"]:
-                    await summarize_episode_block(session_id=payload.get("session_id"), user_id=payload.get("user_id"), force_idle=payload.get("force_idle", False))
-                elif task_type == "rollback_session_memories":
-                    await rollback_session_memories(session_id=payload.get("session_id"), user_id=payload.get("user_id"))
-                elif task_type == "consolidate_profiles":
-                    async with AsyncSessionLocal() as db:
-                        await consolidate_user_profiles(db)
-                else:
-                    logger.warning(f"Unknown task type: {task_type}")
-                await ack_memory_task(task)
-            except Exception as error:
-                logger.error("Memory task %s failed (%s)", task_type, type(error).__name__)
-                await retry_memory_task(task)
+                await asyncio.wait_for(stopped.wait(), timeout=60)
+            except TimeoutError:
+                pass
 
-        except asyncio.CancelledError:
-            break
-        except Exception as e:
-            logger.error("Memory worker loop failed (%s)", type(e).__name__)
-            await asyncio.sleep(1.0)
+    async def process(job):
+        await process_memory_task(job.name, job.data)
 
-    await close_redis()
-    logger.info("Memory Worker terminated.")
+    from app.services.file_index import run_file_index_worker
+    from app.workers.source_worker import run_source_worker_loop
+
+    try:
+        count = await import_legacy_jobs()
+        logger.info("BullMQ worker started; imported %s legacy jobs", count)
+        async with asyncio.TaskGroup() as tasks:
+            tasks.create_task(run_job_worker(MEMORY_JOBS, process, stopped))
+            tasks.create_task(run_source_worker_loop(stopped))
+            tasks.create_task(run_file_index_worker(stopped))
+            tasks.create_task(maintain())
+    finally:
+        await close_job_queues()
+        await close_redis()
+
 
 if __name__ == "__main__":
     asyncio.run(run_worker())

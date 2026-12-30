@@ -29,6 +29,45 @@ SKIP_TOOLS = {"compact_context", "get_tool_result"}
 SNIPPET_CHARS = 160
 ARGS_CHARS = 80
 FULL_RESULT_CHARS = 8000
+_HISTORY_START = "<tool_history>"
+_HISTORY_END = "</tool_history>"
+
+
+class ToolHistoryOutputFilter:
+    """Remove echoed history blocks while streaming ordinary reply text."""
+
+    def __init__(self):
+        self._inside = False
+        self._pending = ""
+
+    def feed(self, chunk: str) -> str:
+        text = self._pending + chunk
+        self._pending = ""
+        visible = []
+        while text:
+            marker = _HISTORY_END if self._inside else _HISTORY_START
+            before, found, after = text.partition(marker)
+            if not found:
+                # Only a suffix starting with '<' can complete a marker later.
+                start = before.rfind("<")
+                if start >= 0 and marker.startswith(before[start:]):
+                    self._pending = before[start:]
+                    before = before[:start]
+            if not self._inside:
+                visible.append(before)
+            if not found:
+                break
+            self._inside = not self._inside
+            text = after
+        return "".join(visible)
+
+    def finish(self) -> str:
+        """Release ordinary trailing text and discard unfinished history blocks."""
+        tail = "" if self._inside else self._pending
+        self._pending = ""
+        self._inside = False
+        return tail
+
 
 TOOL_HISTORY_NOTE = (
     "\nTOOL HISTORY: Earlier replies of yours start with a <tool_history> block: one line per tool you ran "
@@ -95,9 +134,16 @@ def _args(args: Any) -> str:
 
 def _result_for_model(tool: Dict[str, Any]) -> Any:
     result = tool.get("result")
-    # render_ui's spec is for the screen; the model only needs what it showed.
-    if tool.get("name") == "render_ui" and isinstance(result, dict) and isinstance(result.get("ui_spec"), dict):
-        return {"status": result.get("status", "rendered"), "summary": result.get("summary", "Rendered interactive UI.")}
+    name = tool.get("name") or tool.get("tool") or ""
+    # UI/artifact specs are for the screen; the model only needs a compact summary.
+    if isinstance(result, dict):
+        if name == "render_inline_ui" and isinstance(result.get("ui_block"), dict):
+            return {"status": result.get("status", "rendered"), "summary": result.get("summary", "Rendered inline visual.")}
+        if name == "manage_artifact" and isinstance(result.get("artifact"), dict):
+            art = result["artifact"]
+            return {"status": result.get("status", "ok"), "artifact_id": art.get("id"), "title": art.get("title"), "summary": result.get("summary", "Updated artifact.")}
+        if name == "render_ui" and isinstance(result.get("ui_spec"), dict):
+            return {"status": result.get("status", "rendered"), "summary": result.get("summary", "Rendered interactive UI.")}
     return result
 
 
@@ -127,10 +173,16 @@ def annotate_history(history: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]
             tool_id = f"t{reply_no}.{call_no}"
             index[tool_id] = tool
             lines.append(f"[{tool_id} {name}({_args(tool.get('args'))}) → {_snippet(_result_for_model(tool))}]")
-        if lines:
+        content = msg.get("content") or ""
+        if _HISTORY_START in content:
+            output_filter = ToolHistoryOutputFilter()
+            content = output_filter.feed(content) + output_filter.finish()
+        if lines or content != (msg.get("content") or ""):
             msg = dict(msg)
-            stub = "<tool_history>\n" + "\n".join(lines) + "\n</tool_history>"
-            msg["content"] = f"{stub}\n{msg.get('content') or ''}"
+            if lines:
+                stub = f"{_HISTORY_START}\n" + "\n".join(lines) + f"\n{_HISTORY_END}"
+                content = f"{stub}\n{content}"
+            msg["content"] = content
         out.append(msg)
     return out, index
 

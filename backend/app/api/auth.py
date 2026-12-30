@@ -1,7 +1,9 @@
+import asyncio
 import uuid
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException, status, Request, Response
-from pydantic import BaseModel, EmailStr
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import BaseModel, EmailStr, Field
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from fastapi.security import OAuth2PasswordBearer
@@ -21,7 +23,7 @@ from app.core.security import (
 router = APIRouter(prefix="/auth", tags=["auth"])
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login", auto_error=False)
 
-COOKIE_MAX_AGE = 7 * 24 * 60 * 60  # 7 days
+COOKIE_MAX_AGE = settings.REFRESH_TOKEN_EXPIRE_DAYS * 24 * 60 * 60
 
 def set_refresh_cookie(response: Response, refresh_token: str) -> None:
     response.set_cookie(
@@ -49,13 +51,13 @@ def _serialize_user(user: User) -> dict:
 
 class RegisterRequest(BaseModel):
     email: EmailStr
-    password: str
+    password: str = Field(min_length=1, max_length=72)
     name: Optional[str] = None
     guest_session_id: Optional[str] = None
 
 class LoginRequest(BaseModel):
     email: EmailStr
-    password: str
+    password: str = Field(min_length=1, max_length=72)
     guest_session_id: Optional[str] = None
 
 class RefreshRequest(BaseModel):
@@ -70,18 +72,35 @@ class TokenResponse(BaseModel):
     user: dict
     claimed_session_id: Optional[str] = None
 
+def _check_password_size(password: str) -> None:
+    if len(password.encode("utf-8")) > 72:
+        raise HTTPException(422, detail=[{
+            "type": "string_too_long",
+            "loc": ["body", "password"],
+            "msg": "Password must have at most 72 UTF-8 bytes",
+            "input": None,
+        }])
+
+
+def _parse_token_user_uuid(token: str, expected_type: str) -> uuid.UUID:
+    payload = decode_token(token)
+    if payload.get("type") != expected_type:
+        raise ValueError("Invalid token type")
+    user_id = payload.get("sub")
+    if not user_id:
+        raise ValueError("Missing subject")
+    return uuid.UUID(str(user_id))
+
+
 async def get_current_user(token: str = Depends(oauth2_scheme), db: AsyncSession = Depends(get_db)) -> User:
     if not token:
         raise HTTPException(status_code=401, detail="Not authenticated")
     try:
-        payload = decode_token(token)
-        user_id = payload.get("sub")
-        if not user_id:
-            raise HTTPException(status_code=401, detail="Invalid token")
+        user_uuid = _parse_token_user_uuid(token, "access")
     except Exception:
         raise HTTPException(status_code=401, detail="Could not validate credentials")
 
-    stmt = select(User).where(User.id == user_id)
+    stmt = select(User).where(User.id == user_uuid)
     result = await db.execute(stmt)
     user = result.scalar_one_or_none()
     if not user:
@@ -92,14 +111,11 @@ async def get_current_user_optional(token: Optional[str] = Depends(oauth2_scheme
     if not token:
         return None
     try:
-        payload = decode_token(token)
-        user_id = payload.get("sub")
-        if not user_id:
-            return None
+        user_uuid = _parse_token_user_uuid(token, "access")
     except Exception:
         return None
 
-    stmt = select(User).where(User.id == user_id)
+    stmt = select(User).where(User.id == user_uuid)
     result = await db.execute(stmt)
     return result.scalar_one_or_none()
 
@@ -109,20 +125,16 @@ async def register(
     response: Response,
     db: AsyncSession = Depends(get_db)
 ):
-    stmt = select(User).where(User.email == req.email)
-    res = await db.execute(stmt)
-    if res.scalar_one_or_none():
-        raise HTTPException(status_code=400, detail="Email already registered")
-
+    _check_password_size(req.password)
+    normalized_email = str(req.email).strip().lower()
     clean_name = (req.name or "").strip()[:120]
-    user = User(
-        email=req.email,
-        name=clean_name,
-        password_hash=hash_password(req.password)
-    )
-    db.add(user)
+    pw_hash = await asyncio.to_thread(hash_password, req.password)
+    user = await db.scalar(insert(User).values(
+        email=normalized_email, name=clean_name, password_hash=pw_hash,
+    ).on_conflict_do_nothing(index_elements=["email"]).returning(User))
+    if not user:
+        raise HTTPException(status_code=400, detail="Email already registered")
     await db.commit()
-    await db.refresh(user)
 
     access_token = create_access_token({"sub": str(user.id), "email": user.email})
     refresh_token = create_refresh_token({"sub": str(user.id)})
@@ -135,8 +147,6 @@ async def register(
     return {
         "access_token": access_token,
         "accessToken": access_token,
-        "refresh_token": refresh_token,
-        "refreshToken": refresh_token,
         "token_type": "bearer",
         "user": _serialize_user(user),
         "claimed_session_id": claimed_id
@@ -148,11 +158,14 @@ async def login(
     response: Response,
     db: AsyncSession = Depends(get_db)
 ):
-    stmt = select(User).where(User.email == req.email)
+    _check_password_size(req.password)
+    normalized_email = str(req.email).strip().lower()
+    stmt = select(User).where(User.email == normalized_email)
     res = await db.execute(stmt)
     user = res.scalar_one_or_none()
 
-    if not user or not verify_password(req.password, user.password_hash):
+    valid_pw = user is not None and await asyncio.to_thread(verify_password, req.password, user.password_hash)
+    if not valid_pw:
         raise HTTPException(status_code=401, detail="Invalid email or password")
 
     access_token = create_access_token({"sub": str(user.id), "email": user.email})
@@ -166,8 +179,6 @@ async def login(
     return {
         "access_token": access_token,
         "accessToken": access_token,
-        "refresh_token": refresh_token,
-        "refreshToken": refresh_token,
         "token_type": "bearer",
         "user": _serialize_user(user),
         "claimed_session_id": claimed_id
@@ -190,16 +201,11 @@ async def refresh_session(
         raise HTTPException(status_code=401, detail="No refresh token provided")
 
     try:
-        payload = decode_token(token)
-        if payload.get("type") != "refresh":
-            raise HTTPException(status_code=401, detail="Invalid token type")
-        user_id = payload.get("sub")
-        if not user_id:
-            raise HTTPException(status_code=401, detail="Invalid token payload")
+        user_uuid = _parse_token_user_uuid(token, "refresh")
     except Exception:
         raise HTTPException(status_code=401, detail="Could not validate refresh token")
 
-    stmt = select(User).where(User.id == user_id)
+    stmt = select(User).where(User.id == user_uuid)
     res = await db.execute(stmt)
     user = res.scalar_one_or_none()
     if not user:
@@ -212,8 +218,6 @@ async def refresh_session(
     return {
         "access_token": access_token,
         "accessToken": access_token,
-        "refresh_token": new_refresh_token,
-        "refreshToken": new_refresh_token,
         "token_type": "bearer",
         "user": _serialize_user(user)
     }
@@ -224,6 +228,5 @@ async def logout(response: Response):
     return {"message": "Logged out successfully"}
 
 @router.get("/me")
-@router.get("/user")
 async def get_me(current_user: User = Depends(get_current_user)):
     return _serialize_user(current_user)

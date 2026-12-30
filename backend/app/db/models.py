@@ -1,17 +1,13 @@
 import uuid
 from datetime import datetime, timezone
-from typing import Optional, List
 from sqlalchemy import (
-    Column, String, Text, Integer, Float, Boolean, DateTime,
-    ForeignKey, Index, Computed
+    Column, JSON, String, Text, Integer, Float, Boolean, DateTime,
+    ForeignKey, Computed, UniqueConstraint, text, func
 )
 from sqlalchemy.dialects.postgresql import UUID, JSONB, TSVECTOR
 from sqlalchemy.orm import relationship
 from pgvector.sqlalchemy import HALFVEC
 from app.db.database import Base
-
-def generate_uuid():
-    return str(uuid.uuid4())
 
 class User(Base):
     __tablename__ = "users"
@@ -23,6 +19,9 @@ class User(Base):
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
     
     # Memory v2 User Fields
+    memory_learning = Column(Boolean, nullable=False, server_default="true")
+    memory_history = Column(Boolean, nullable=False, server_default="true")
+    memory_share = Column(Boolean, nullable=False, server_default="false")
     memory_enabled = Column(Boolean, default=True, nullable=False)
     compiled_memory_profile = Column(Text, default="", nullable=False)
     profile_dirty = Column(Boolean, default=False, nullable=False)
@@ -50,12 +49,58 @@ class Space(Base):
     updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc), nullable=False)
 
     # Memory v2 Space Fields
+    memory_mode = Column(String(12), nullable=False, server_default="default")
     compiled_space_profile = Column(Text, default="", nullable=False)
     profile_dirty = Column(Boolean, default=False, nullable=False)
 
     user = relationship("User", back_populates="spaces")
     sessions = relationship("Session", back_populates="space", cascade="all, delete-orphan")
     documents = relationship("Document", back_populates="space", cascade="all, delete-orphan")
+    sources = relationship("SpaceSource", back_populates="space", cascade="all, delete-orphan")
+    progress_items = relationship("SpaceProgress", back_populates="space", cascade="all, delete-orphan")
+
+
+class SpaceProgress(Base):
+    __tablename__ = "space_progress"
+    __table_args__ = (
+        UniqueConstraint("space_id", "topic_key", name="ux_space_progress_space_topic"),
+    )
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    space_id = Column(UUID(as_uuid=True), ForeignKey("spaces.id", ondelete="CASCADE"), nullable=False, index=True)
+    topic_key = Column(String(120), nullable=False)
+    topic = Column(String(160), nullable=False)
+    section = Column(String(120), default="", server_default="", nullable=False)
+    level = Column(String(24), default="introduced", server_default="introduced", nullable=False)
+    notes = Column(Text, default="", server_default="", nullable=False)
+    next_step = Column(String(300), default="", server_default="", nullable=False)
+    source_session_id = Column(UUID(as_uuid=True), ForeignKey("sessions.id", ondelete="SET NULL"), nullable=True)
+    position = Column(Integer, default=0, server_default="0", nullable=False)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc), nullable=False)
+
+    space = relationship("Space", back_populates="progress_items")
+    revisions = relationship("SpaceProgressRevision", back_populates="progress", cascade="all, delete-orphan")
+
+
+class SpaceProgressRevision(Base):
+    __tablename__ = "space_progress_revisions"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    progress_id = Column(UUID(as_uuid=True), ForeignKey("space_progress.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    space_id = Column(UUID(as_uuid=True), ForeignKey("spaces.id", ondelete="CASCADE"), nullable=False, index=True)
+    session_id = Column(UUID(as_uuid=True), ForeignKey("sessions.id", ondelete="CASCADE"), nullable=True, index=True)
+    topic = Column(String(160), nullable=False)
+    section = Column(String(120), default="", server_default="", nullable=False)
+    level = Column(String(24), default="introduced", server_default="introduced", nullable=False)
+    notes = Column(Text, default="", server_default="", nullable=False)
+    next_step = Column(String(300), default="", server_default="", nullable=False)
+    seq = Column(Integer, default=1, server_default="1", nullable=False)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+
+    progress = relationship("SpaceProgress", back_populates="revisions")
 
 
 class Session(Base):
@@ -69,6 +114,9 @@ class Session(Base):
     updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc), nullable=False)
     
     # Memory v2 Session Fields
+    temporary_until = Column(DateTime(timezone=True), nullable=True)
+    memory_excluded = Column(Boolean, nullable=False, server_default="false")
+    learning_progress = Column(JSONB().with_variant(JSON(), "sqlite"), nullable=False, server_default="[]")
     last_summarized_turn_seq = Column(Integer, default=0, nullable=False)
     # Context compaction: the model-facing summary of this chat's older messages, and the
     # created_at of the last message it covers. Only messages after it are sent verbatim.
@@ -88,6 +136,7 @@ class Message(Base):
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     session_id = Column(UUID(as_uuid=True), ForeignKey("sessions.id", ondelete="CASCADE"), nullable=False, index=True)
     user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
+    memory_access = Column(String(12), nullable=False, server_default="local")
     turn_seq = Column(Integer, default=0, nullable=False)
     # Versions: the message before this one, and which branch is shown (app/db/branches.py)
     parent_id = Column(UUID(as_uuid=True), ForeignKey("messages.id", ondelete="CASCADE"), nullable=True, index=False)
@@ -117,7 +166,7 @@ class UserMemory(Base):
     fact_content = Column(Text, nullable=False)
     category = Column(String(100), default="general", nullable=False)  # preference, background, constraint, identity, project
     
-    status = Column(String(20), default="active", nullable=False, index=True)  # active, superseded, expired, deleted
+    status = Column(String(20), default="active", nullable=False, index=True)  # pending, active, inactive_branch, superseded, expired
     source_type = Column(String(20), default="inferred", nullable=False)      # explicit, inferred, consolidated
     is_locked = Column(Boolean, default=False, nullable=False)
     is_active = Column(Boolean, default=True, nullable=False, index=True)      # Backwards compatibility guard
@@ -144,6 +193,7 @@ class UserMemory(Base):
 class MemorySessionEvidence(Base):
     __tablename__ = "memory_session_evidence"
 
+    message_ids = Column(JSONB, nullable=False, server_default="[]")
     memory_id = Column(UUID(as_uuid=True), ForeignKey("user_memories.id", ondelete="CASCADE"), primary_key=True)
     session_id = Column(UUID(as_uuid=True), ForeignKey("sessions.id", ondelete="CASCADE"), primary_key=True, index=True)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
@@ -155,6 +205,7 @@ class MemoryTombstone(Base):
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     space_id = Column(UUID(as_uuid=True), ForeignKey("spaces.id", ondelete="CASCADE"), nullable=True, index=True)
+    all_scopes = Column(Boolean, nullable=False, server_default="false")
     fact_pattern = Column(Text, nullable=False)
     embedding = Column(HALFVEC(1024), nullable=True)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
@@ -207,6 +258,47 @@ class SessionSummary(Base):
     user = relationship("User")
 
 
+class ExternalConnection(Base):
+    __tablename__ = "external_connections"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    provider = Column(String(32), nullable=False)
+    auth_type = Column(String(32), default="github_app", server_default="github_app", nullable=False)
+    external_account_id = Column(String(128), default="", server_default="", nullable=False)
+    account_login = Column(String(128), default="", server_default="", nullable=False)
+    installation_id = Column(String(64), nullable=True)
+    scopes = Column(JSONB().with_variant(JSON(), "sqlite"), default=list, server_default="[]", nullable=False)
+    encrypted_access_token = Column(Text, default="", server_default="", nullable=False)
+    encrypted_refresh_token = Column(Text, default="", server_default="", nullable=False)
+    token_expires_at = Column(DateTime(timezone=True), nullable=True)
+    meta = Column("metadata", JSONB().with_variant(JSON(), "sqlite"), default=dict, server_default="{}", nullable=False)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc), nullable=False)
+
+
+class SpaceSource(Base):
+    __tablename__ = "space_sources"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    space_id = Column(UUID(as_uuid=True), ForeignKey("spaces.id", ondelete="CASCADE"), nullable=False, index=True)
+    connection_id = Column(UUID(as_uuid=True), ForeignKey("external_connections.id", ondelete="SET NULL"), nullable=True)
+    kind = Column(String(32), nullable=False)
+    title = Column(String(255), nullable=False)
+    config = Column(JSONB().with_variant(JSON(), "sqlite"), default=dict, server_default="{}", nullable=False)
+    status = Column(String(24), default="ready", server_default="ready", nullable=False, index=True)
+    sync_cursor = Column(Text, nullable=True)
+    item_count = Column(Integer, default=0, server_default="0", nullable=False)
+    error_message = Column(Text, nullable=True)
+    last_synced_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc), nullable=False)
+
+    space = relationship("Space", back_populates="sources")
+    documents = relationship("Document", back_populates="source", cascade="all, delete-orphan")
+
+
 class Document(Base):
     __tablename__ = "documents"
     
@@ -214,15 +306,22 @@ class Document(Base):
     user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     space_id = Column(UUID(as_uuid=True), ForeignKey("spaces.id", ondelete="CASCADE"), nullable=True, index=True)
     session_id = Column(UUID(as_uuid=True), ForeignKey("sessions.id", ondelete="CASCADE"), nullable=True, index=True)
+    source_id = Column(UUID(as_uuid=True), ForeignKey("space_sources.id", ondelete="CASCADE"), nullable=True)
+    source_kind = Column(String(32), default="file", server_default="file", nullable=False)
     filename = Column(String(255), nullable=False)
     file_type = Column(String(50), nullable=False)  # pdf, docx, csv, text
     storage_key = Column(Text, nullable=True)
+    external_path = Column(Text, nullable=True)
+    canonical_url = Column(Text, nullable=True)
+    content_hash = Column(String(64), nullable=True)
+    meta = Column("metadata", JSONB().with_variant(JSON(), "sqlite"), default=dict, server_default="{}", nullable=False)
     total_pages = Column(Integer, default=1, nullable=False)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
     
     user = relationship("User", back_populates="documents")
     space = relationship("Space", back_populates="documents")
     session = relationship("Session", back_populates="documents")
+    source = relationship("SpaceSource", back_populates="documents")
     chunks = relationship("DocumentChunk", back_populates="document", cascade="all, delete-orphan")
 
 
@@ -233,6 +332,7 @@ class DocumentChunk(Base):
     document_id = Column(UUID(as_uuid=True), ForeignKey("documents.id", ondelete="CASCADE"), nullable=False, index=True)
     page_number = Column(Integer, default=1, nullable=False, index=True)
     chunk_text = Column(Text, nullable=False)
+    meta = Column("metadata", JSONB().with_variant(JSON(), "sqlite"), default=dict, server_default="{}", nullable=False)
     embedding = Column(HALFVEC(1024), nullable=True)
     search_vector = Column(
         TSVECTOR,
@@ -260,20 +360,6 @@ class ToolCall(Base):
     
     session = relationship("Session", back_populates="tool_calls")
     message = relationship("Message", back_populates="tool_calls")
-    artifacts = relationship("GeneratedArtifact", back_populates="tool_call", cascade="all, delete-orphan")
-
-
-class GeneratedArtifact(Base):
-    __tablename__ = "generated_artifacts"
-    
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    tool_call_id = Column(UUID(as_uuid=True), ForeignKey("tool_calls.id", ondelete="CASCADE"), nullable=True, index=True)
-    artifact_type = Column(String(50), nullable=False)  # plot, csv, file, table
-    file_path = Column(String(512), nullable=False)
-    mime_type = Column(String(100), default="image/png", nullable=False)
-    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
-    
-    tool_call = relationship("ToolCall", back_populates="artifacts")
 
 
 class ProviderConnection(Base):
@@ -308,3 +394,35 @@ class UserPreference(Base):
     favorites = Column(JSONB)
     last_model_id = Column(Text)
     thinking_mode = Column(String(12))
+
+
+class AttachmentCleanupJob(Base):
+    __tablename__ = "attachment_cleanup_jobs"
+
+    storage_key = Column(Text, primary_key=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class GuestSessionClaim(Base):
+    __tablename__ = "guest_session_claims"
+
+    guest_id = Column(Text, primary_key=True)
+    session_id = Column(UUID(as_uuid=True), ForeignKey("sessions.id", ondelete="CASCADE"), nullable=False)
+
+
+class GuestSessionDeletion(Base):
+    __tablename__ = "guest_session_deletions"
+
+    guest_id = Column(Text, primary_key=True)
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+
+
+class ChatTurnLease(Base):
+    __tablename__ = "chat_turn_leases"
+
+    session_id = Column(UUID(as_uuid=True), ForeignKey("sessions.id", ondelete="CASCADE"), primary_key=True)
+    prompt_id = Column(UUID(as_uuid=True), ForeignKey("messages.id", ondelete="CASCADE"), nullable=False)
+    lease_id = Column(UUID(as_uuid=True), nullable=False, default=uuid.uuid4, server_default=text("gen_random_uuid()"))
+    owns_prompt = Column(Boolean, nullable=False, server_default=text("true"))
+    restore_prompt_id = Column(UUID(as_uuid=True))
+    expires_at = Column(DateTime(timezone=True), nullable=False)

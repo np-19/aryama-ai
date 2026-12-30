@@ -1,4 +1,5 @@
 import re
+from sqlalchemy import func
 from typing import List, Dict, Any, Callable
 
 _SYMBOL_REGEX = re.compile(r"[_/\\:\.\+\-#@\d]|[A-Z]{3,}")
@@ -8,6 +9,18 @@ def is_symbol_heavy_query(query: str) -> bool:
     if not query:
         return False
     return bool(_SYMBOL_REGEX.search(query))
+
+
+def rrf_weights(query: str) -> tuple[float, float]:
+    """Return (w_fts, w_vec) tuned for symbol-heavy vs semantic queries."""
+    if is_symbol_heavy_query(query):
+        return 1.5, 0.8
+    return 0.9, 1.3
+
+
+def escape_like(value: str) -> str:
+    """Escape SQL LIKE wildcards so literal % and _ match only themselves."""
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 def rrf_merge(
     vec_items: List[Any],
@@ -56,3 +69,15 @@ def rrf_merge(
 
     sorted_results = sorted(fused.values(), key=lambda x: x["score"], reverse=True)
     return sorted_results[:top_k]
+
+def topic_query(text: str):
+    """Build a bounded OR query from words, never raw tsquery syntax."""
+    noise = {"the", "and", "for", "with", "can", "you", "user", "this", "that",
+             "was", "what", "where", "last", "continue", "resume", "please", "next",
+             "now", "learn", "learning", "understands", "understand", "struggles",
+             "about", "from", "have", "has", "our", "how", "still", "again"}
+    words = dict.fromkeys(w for w in re.findall(r"[^\W_]{3,}", text[:2000].lower())
+                          if w not in noise and len(w) <= 64)
+    if not words:
+        return None
+    return func.websearch_to_tsquery("english", " OR ".join(list(words)[:12]))

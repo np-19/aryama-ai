@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.schema import CreateTable
 
 from app.api.spaces import SpaceCreateRequest, SpaceUpdateRequest, create_space, get_space_detail, list_spaces, update_space
-from app.db.models import Document, Session as ChatSession, Space
+from app.db.models import Document, Session as ChatSession, Space, SpaceSource
 
 
 class AsyncTestSession:
@@ -18,6 +18,9 @@ class AsyncTestSession:
 
     async def execute(self, statement):
         return self.session.execute(statement)
+
+    async def scalars(self, statement):
+        return self.session.scalars(statement)
 
     async def scalar(self, statement):
         return self.session.scalar(statement)
@@ -39,7 +42,7 @@ def workspace():
     other_id = uuid4()
     now = datetime.now(timezone.utc)
     with engine.begin() as conn:
-        for model in (Space, ChatSession, Document):
+        for model in (Space, ChatSession, SpaceSource, Document):
             conn.execute(CreateTable(model.__table__))
         conn.exec_driver_sql("CREATE TABLE messages (id UUID PRIMARY KEY, session_id UUID NOT NULL)")
         conn.exec_driver_sql("CREATE TABLE document_chunks (id UUID PRIMARY KEY, document_id UUID NOT NULL)")
@@ -105,7 +108,7 @@ async def test_space_detail_counts_chunks_in_the_file_query(workspace):
     ]
     assert [chat["title"] for chat in space["sessions"]] == ["Latest", "Earlier"]
     assert space["sessions_has_more"] is False
-    assert len(queries) == 3
+    assert len(queries) == 4
 
 
 @pytest.mark.asyncio
@@ -145,3 +148,24 @@ async def test_space_default_model_can_be_set_or_cleared(workspace, monkeypatch)
     assert (await get_space_detail(str(space_id), owner, db))["space"]["default_model_id"] == "model-one"
     assert (await update_space(str(space_id), SpaceUpdateRequest(name="Edited"), owner, db))["default_model_id"] == "model-one"
     assert (await update_space(str(space_id), SpaceUpdateRequest(default_model_id=None), owner, db))["default_model_id"] is None
+
+
+@pytest.mark.asyncio
+async def test_space_persists_instructions_up_to_30000_characters(workspace):
+    db, owner, _, _ = workspace
+    original = "a" * 30_000
+    created = await create_space(
+        SpaceCreateRequest(name="Research", system_instruction=original), owner, db,
+    )
+    assert created["system_instruction"] == original
+
+    replacement = "b" * 30_000
+    await update_space(created["id"], SpaceUpdateRequest(system_instruction=replacement), owner, db)
+    detail = await get_space_detail(created["id"], owner, db)
+    assert detail["space"]["system_instruction"] == replacement
+
+
+@pytest.mark.parametrize("request_model", [SpaceCreateRequest, SpaceUpdateRequest])
+def test_space_rejects_instructions_over_30000_characters(request_model):
+    with pytest.raises(ValidationError, match="at most 30000 characters"):
+        request_model(name="Research", system_instruction="x" * 30_001)

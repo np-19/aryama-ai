@@ -5,7 +5,10 @@ import json
 import httpx
 
 from app.providers.base import BaseLLMProvider
-from app.providers.error_logging import log_provider_failure, provider_http_message, stream_error_reason
+from app.providers.error_logging import (
+    classify_http_status, classify_stream_error_payload, extract_error_fields,
+    log_provider_failure,
+)
 from app.providers.models import LLMChunk, LLMChunkType, Role
 
 
@@ -55,14 +58,21 @@ class AnthropicProvider(BaseLLMProvider):
         calls = {}
         finish_reason = None
         try:
-            async with httpx.AsyncClient(timeout=60, trust_env=False) as client:
+            endpoint = (self.base_url or "https://api.anthropic.com/v1").rstrip("/") + "/messages"
+            async with httpx.AsyncClient(timeout=httpx.Timeout(120.0, connect=15.0), trust_env=False) as client:
                 async with client.stream(
-                    "POST", self.base_url + "/messages", json=payload,
+                    "POST", endpoint, json=payload,
                     headers={"x-api-key": self.api_key, "anthropic-version": "2023-06-01"},
                 ) as response:
                     if response.status_code != 200:
-                        log_provider_failure("anthropic", "chat", status=response.status_code, **diagnostic)
-                        yield LLMChunk(type=LLMChunkType.ERROR, error=provider_http_message(response.status_code))
+                        raw_err = (await response.aread()).decode("utf-8", errors="replace")[:16384]
+                        code, detail = extract_error_fields(raw_err)
+                        reason, retryable, user_msg = classify_http_status(response.status_code, code)
+                        log_provider_failure(
+                            "anthropic", "chat", status=response.status_code, reason=reason,
+                            detail=detail, **diagnostic,
+                        )
+                        yield LLMChunk(type=LLMChunkType.ERROR, error=user_msg, error_code=reason, retryable=retryable)
                         return
                     async for line in response.aiter_lines():
                         if not line.startswith("data:"):
@@ -95,22 +105,49 @@ class AnthropicProvider(BaseLLMProvider):
                             if event["delta"].get("stop_reason") == "max_tokens":
                                 finish_reason = "length"
                         elif kind == "error":
-                            log_provider_failure("anthropic", "chat", reason=stream_error_reason(event.get("error")), **diagnostic)
-                            yield LLMChunk(type=LLMChunkType.ERROR, error="The provider interrupted the response.")
+                            err = classify_stream_error_payload(
+                                event.get("error") or event,
+                                provider="anthropic", operation="chat", **diagnostic,
+                            )
+                            log_provider_failure(
+                                "anthropic", "chat", reason=err.reason, status=err.http_status,
+                                detail=err.upstream_detail, **diagnostic,
+                            )
+                            yield LLMChunk(
+                                type=LLMChunkType.ERROR,
+                                error=err.user_message,
+                                error_code=err.reason,
+                                retryable=err.retryable,
+                            )
                             return
                         elif kind == "message_stop":
                             break
                     else:
                         log_provider_failure("anthropic", "chat", reason="incomplete_stream", **diagnostic)
-                        yield LLMChunk(type=LLMChunkType.ERROR, error="The provider stream ended early.")
+                        yield LLMChunk(
+                            type=LLMChunkType.ERROR,
+                            error="The model provider closed the connection before completing the response.",
+                            error_code="incomplete_stream",
+                            retryable=True,
+                        )
                         return
         except httpx.TimeoutException as error:
             log_provider_failure("anthropic", "chat", reason="timeout", error=error, **diagnostic)
-            yield LLMChunk(type=LLMChunkType.ERROR, error="The provider timed out before finishing the reply.")
+            yield LLMChunk(
+                type=LLMChunkType.ERROR,
+                error="The model request timed out.",
+                error_code="timeout",
+                retryable=True,
+            )
             return
         except (httpx.HTTPError, ValueError, KeyError, TypeError) as error:
-            log_provider_failure("anthropic", "chat", reason="request_failed", error=error, **diagnostic)
-            yield LLMChunk(type=LLMChunkType.ERROR, error="Could not complete the Anthropic response.")
+            log_provider_failure("anthropic", "chat", reason="network_error", error=error, **diagnostic)
+            yield LLMChunk(
+                type=LLMChunkType.ERROR,
+                error="Could not complete the Anthropic response.",
+                error_code="network_error",
+                retryable=True,
+            )
             return
         if usage:
             cached = usage.get("cache_read_input_tokens") or 0

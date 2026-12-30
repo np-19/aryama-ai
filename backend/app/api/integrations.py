@@ -32,7 +32,7 @@ class KeyInput(BaseModel):
 
 
 class ProviderInput(KeyInput):
-    provider: Literal["aicredits", "anthropic", "openai", "gemini", "custom"]
+    provider: Literal["anthropic", "openai", "gemini", "custom"]
     base_url: str = Field(default="", max_length=2048)
 
     def destination(self):
@@ -46,8 +46,12 @@ class ProviderInput(KeyInput):
 
 class ModelInput(BaseModel):
     id: str = Field(min_length=1, max_length=200, pattern=r"^[\w.\-:/@]+$")
+    name: str | None = Field(default=None, max_length=120)
+    context_window: int | None = Field(default=None, ge=1024, le=10_000_000)
     vision: bool = False
     tools: bool = False
+    thinking: bool | None = None
+    description: str | None = Field(default=None, max_length=240)
 
 
 class EnabledModels(BaseModel):
@@ -98,10 +102,26 @@ async def connect(body: NewConnection, user: User = Depends(get_current_user), d
     cipher()
     endpoint = body.destination()
     key = body.api_key.get_secret_value()
-    await discover_models(body.provider, endpoint, key)
+    discovered = await discover_models(body.provider, endpoint, key)
+    discovered_by_id = {
+        item["id"]: item
+        for item in (discovered or [])
+        if isinstance(item, dict) and item.get("id")
+    }
+    saved_models = []
+    for model in body.models:
+        dumped = model.model_dump(exclude_none=True)
+        meta = discovered_by_id.get(model.id)
+        if meta:
+            dumped.setdefault("name", meta.get("name"))
+            dumped.setdefault("context_window", meta.get("context_window"))
+            dumped.setdefault("thinking", meta.get("thinking"))
+            if meta.get("description") and "description" not in dumped:
+                dumped["description"] = meta["description"]
+        saved_models.append({k: v for k, v in dumped.items() if v is not None})
     row = ProviderConnection(
         id=uuid.uuid4(), user_id=user.id, provider=body.provider, name=body.name.strip(),
-        base_url=endpoint, models=[model.model_dump() for model in body.models],
+        base_url=endpoint, models=saved_models,
     )
     save_key(row, key)
     result = public_connection(row)
@@ -133,7 +153,7 @@ async def refresh_models(connection_id: uuid.UUID, user: User = Depends(get_curr
 @router.put("/{connection_id}/models")
 async def manage_models(connection_id: uuid.UUID, body: EnabledModels, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     row = await owned_connection(db, user.id, connection_id, lock=True)
-    row.models = [model.model_dump() for model in body.models]
+    row.models = [model.model_dump(exclude_none=True) for model in body.models]
     await db.execute(delete(ProviderPreference).where(
         ProviderPreference.user_id == user.id,
         ProviderPreference.default_model_id.startswith(f"connected:{row.id}:"),
@@ -162,11 +182,23 @@ async def replace_key(connection_id: uuid.UUID, body: ReplacementKey, user: User
 
 @router.delete("/{connection_id}", status_code=204)
 async def disconnect(connection_id: uuid.UUID, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    from sqlalchemy import update
+    from app.db.models import Space, UserPreference
+
     row = await owned_connection(db, user.id, connection_id, lock=True)
+    prefix = f"connected:{row.id}:"
     await db.execute(delete(ProviderPreference).where(
         ProviderPreference.user_id == user.id,
-        ProviderPreference.default_model_id.startswith(f"connected:{row.id}:"),
+        ProviderPreference.default_model_id.startswith(prefix),
     ))
+    await db.execute(update(Space).where(
+        Space.user_id == user.id,
+        Space.default_model_id.startswith(prefix),
+    ).values(default_model_id=None))
+    await db.execute(update(UserPreference).where(
+        UserPreference.user_id == user.id,
+        UserPreference.last_model_id.startswith(prefix),
+    ).values(last_model_id=None))
     await db.delete(row)
     await db.commit()
     return Response(status_code=204)

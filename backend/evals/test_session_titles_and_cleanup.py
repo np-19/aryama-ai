@@ -86,6 +86,7 @@ async def test_discard_unanswered_prompt_deletes_empty_session():
     exec_result.scalar_one_or_none.return_value = newest_msg
 
     fake_db = AsyncMock()
+    fake_db.scalars.return_value = MagicMock(all=lambda: [])
     fake_db.execute = AsyncMock(return_value=exec_result)
     fake_db.delete = AsyncMock()
     fake_db.flush = AsyncMock()
@@ -131,6 +132,7 @@ async def test_discard_unanswered_prompt_keeps_non_empty_session():
     exec_result.scalar_one_or_none.return_value = newest_msg
 
     fake_db = AsyncMock()
+    fake_db.scalars.return_value = MagicMock(all=lambda: [])
     fake_db.execute = AsyncMock(return_value=exec_result)
     fake_db.delete = AsyncMock()
     fake_db.flush = AsyncMock()

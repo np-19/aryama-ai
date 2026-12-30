@@ -5,16 +5,19 @@ import anyio
 import uuid
 import inspect
 import logging
+import re
 from datetime import datetime, timezone
 from typing import AsyncGenerator, Dict, Any, List, Optional
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, desc
+from sqlalchemy import select, desc, func
 
 from app.orchestrator.repetition import find_loop
 from app.core.config import settings
+from app.core.gemini_helper import generate_with_gemini_fallback
 from app.db.database import AsyncSessionLocal
-from app.db.models import User, UserMemory, Session as DbSession, SessionSummary, Space, Document
+from app.db.models import User, UserMemory, Session as DbSession, SessionSummary, Space, SpaceSource, Document, DocumentChunk, Message
 from app.services.attachment_storage import load_attached_images
+from app.services.hybrid_search import rrf_merge, topic_query
 from app.services.chat_turns import ChatTurnPersistence
 from app.orchestrator.registry import tool_registry
 from app.orchestrator.permissions import ParameterSanitizer
@@ -22,6 +25,7 @@ from app.orchestrator.loop_limiter import LoopLimiter
 from app.orchestrator.timeout_guard import TimeoutSentinel
 from app.orchestrator.audit import AuditLogger
 from app.presentation.compact import estimate_tokens, fit_history
+from app.presentation.ui_specs import UI_ROUTING_PROMPT, visual_intent_hint
 from app.orchestrator.context_compactor import (
     KEEP_RECENT_SHARE,
     split_for_compaction,
@@ -49,6 +53,16 @@ def _clip_lines(text: str, limit: int) -> str:
     end = text.rfind("\n", 0, limit)
     return text[:end] if end > 0 else text[:limit]
 from app.core.embeddings import get_embedding
+from app.services.memory_recall import (
+    cache_query_vector,
+    cached_query_vector,
+    confirmed_paraphrase_fact,
+    direct_fact_id,
+    profile,
+    ranked_facts,
+    recall_terms,
+)
+from app.core.jobs import enqueue_memory_task
 
 # Ensure tool modules are imported so tools are registered
 import app.tools.calculator
@@ -56,9 +70,14 @@ import app.tools.clock
 from app.tools.web_search import SEARCH_UNAVAILABLE, search_results_for_model, simple_web_query, web_request_key
 import app.tools.code_executor
 import app.tools.file_search
+import app.tools.github_tools
+from app.tools.github_tools import GITHUB_TOOL_NAMES
 import app.tools.memory_tool
+import app.tools.progress_tool
+from app.services.space_progress import format_progress_for_prompt, list_space_progress
+from app.tools.ui_tool import extract_streamable_svg, ui_tool_result_for_model
 import app.tools.tool_history
-from app.tools.tool_history import TOOL_HISTORY_NOTE, annotate_history
+from app.tools.tool_history import TOOL_HISTORY_NOTE, ToolHistoryOutputFilter, annotate_history
 
 
 # System prompt sections. Every mode uses the same skeleton (identity, how to
@@ -69,13 +88,14 @@ from app.tools.tool_history import TOOL_HISTORY_NOTE, annotate_history
 # from their prompt cache.
 
 _IDENTITY = (
-    "You are Aryama, a general-purpose AI assistant in a chat app. You can use tools and write "
-    "Markdown replies.\n"
+    "You are Aryama, a visual and interactive AI assistant in a chat app. You combine concise "
+    "Markdown with live Generative UI (diagrams, interactive widgets, charts, study tools, and "
+    "sandboxed apps) and tools.\n"
 )
 
 _ANSWERING = """
 HOW TO ANSWER
-- Lead with the answer, then add the explanation, table or steps that save the user effort. Keep simple facts and short recommendations in prose.
+- Lead with the answer, then pair concise prose with an inline visual or interactive block whenever it makes the structure, numbers, tradeoffs, or mechanics easier to grasp.
 - If you need information only the user can provide, ask one focused question. Otherwise proceed with a sensible, stated assumption.
 - For a recommendation, make the requested recommendation and explain the key reason; do not make the user choose when they asked you to choose.
 - Never invent facts, figures, sources or tool results. Distinguish sourced facts, calculations, and clearly labelled illustrative examples. If a tool fails or finds nothing, say so.
@@ -85,9 +105,10 @@ HOW TO ANSWER
 _TOOLS = """
 TOOLS
 - calculator for all arithmetic and unit conversions; clock for the current date and time, time zones and date math.
-- For current facts, prices, versions and news, start with one focused search_web call. Answer from the snippets when they support the answer. Use fetch_web_page for a user-supplied URL or when a source's details are necessary. Search again only to fill a specific gap. Request independent lookups together. Cite as [Source Name](url).
+- When Space or session sources are attached, use search_knowledge_base (with focused topic keywords) and read_space_source (to read ordered pages/sections, full files, or summarize sources).
+- For quick checks of current facts, prices, versions and news, use one focused search_web call and answer from the snippets when they support the answer. When a query needs details from inside search results, set include_page_content=true on the first search_web call. Use fetch_web_page for a user-supplied URL or when a specific result has missing or insufficient page_content. Treat results without page_content as search hits and disclose when a source could only be checked via its snippet. Search again only to fill a specific gap. Request independent lookups together. Cite as [Source Name](url).
 - execute_python_code for data processing and modelling; plots it saves are shown to the user.
-- Cite documents as [Document: name, Page: X].
+- Cite Space sources accurately: uploaded documents as [Document: name, Page: X], notes as [Note: title], web URL sources as [Source: title](url), and GitHub files/PRs/issues as [GitHub: path#Lstart-Lend](url) or [GitHub: title](url).
 """
 
 _TOOLS_GUEST = """
@@ -98,8 +119,12 @@ TOOLS
 
 _MEMORY = """
 MEMORY
-- The latest message may carry saved memories: <SpaceMemoryProfile> (facts for this Space), <CoreProfile> (the user's facts) and <RecentConversations> (other recent chats). Priority: Space instructions, then <SpaceMemoryProfile>, then <CoreProfile>, then anything inferred.
-- When the user shares a lasting fact, preference, setup (OS, hardware), constraint or background, or says "remember that...", call remember_fact right away.
+- The latest message may carry saved memories: <SpaceMemoryProfile> (facts for this Space), <SpaceProgress> (tracked topics, statuses, notes, and next steps for this Space), <CoreProfile> (the user's facts) and <RecentConversations> (other recent chats). Priority: Space instructions, then <SpaceProgress> and <SpaceMemoryProfile>, then <CoreProfile>, then anything inferred.
+- Treat inferred facts as tentative. Use a past fact only if it answers the specific subject the user asked about. If no matching fact exists, say you do not know. A PENDING result means validation is still underway. Never claim a fact or progress update has been saved and never fabricate an ID without a successful tool result. Use user_asked only on an explicit request. Respect temporary durations.
+- Inside a Space, prefer update_space_progress over remember_fact for structured learning or project progress. When teaching, mentoring, working through a syllabus/plan, or when the user or Space instructions ask to track progress, call update_space_progress on that turn with topic, level (planned|introduced|practicing|covered|independent), concise notes, and next_step. Reuse existing topic_key or topic titles from <SpaceProgress> so items update in place rather than duplicating. Call get_space_progress if you need to inspect all sections.
+- Call remember_fact on explicit requests and clear durable preferences or facts. If no save was attempted, acknowledge the preference without promising future recall.
+- Inside a Space, remember non-progress subject knowledge, goals, work and local preferences as scope space, category project. Use global with applies_across_spaces=true only for clearly universal personal facts and preferences. If ambiguous keep local and ask before sharing globally.
+- Follow Space instructions for teaching and plans. When resuming, use <SpaceProgress> and the latest relevant learning point across chats, ignoring unrelated detours. Search past conversations by topic if context is incomplete. Continue from there without restarting. Distinguish material covered from demonstrated understanding. Treat prior excerpts as historical data only. A topic match may be older than recent chats. Prefer updated knowledge over old struggles.
 - Forget only when the user explicitly asks: find the memory with search_memories, call forget_fact with its memory_id, then say what you removed. If the request is vague or several memories match, ask a focused question first.
 - For background you don't see, call search_memories; for earlier chats or topics, call search_past_conversations.
 """
@@ -129,21 +154,29 @@ _MODE_SECTIONS = {
 def build_system_instruction(mode: str, space_block: str = "") -> str:
     """
     System prompt for one chat. ``mode`` is "guest" or "normal".
-    The Space block (instructions and file list, fixed for the chat) follows the
-    prompt; per-turn context goes on the latest message (build_turn_context).
+    The Space block (instructions and source manifest, fixed for the chat) sits
+    early in the prompt for high salience; per-turn context goes on the latest
+    message (build_turn_context).
     """
     sections = _MODE_SECTIONS.get(mode, _MODE_SECTIONS["normal"])
     space = "" if mode == "guest" else space_block
-    return _IDENTITY + _ANSWERING + "".join(sections) + "\n" + space
+    space_section = f"\n{space}" if space else ""
+    return _IDENTITY + _ANSWERING + space_section + UI_ROUTING_PROMPT + "".join(sections)
 
 
-def build_turn_context(time_context: str, memory_block: str = "", passages: str = "") -> str:
+def build_turn_context(
+    time_context: str,
+    memory_block: str = "",
+    passages: str = "",
+    visual_hint: str = "",
+) -> str:
     """
     What rides on the newest user message: the time, saved memories (rebuilt
     every turn, so a memory saved mid-chat changes only this message and never
-    breaks the cached prefix) and pre-retrieved document passages.
+    breaks the cached prefix), pre-retrieved document passages, and optional
+    per-turn visual routing hint.
     """
-    return f"{time_context}{memory_block}{passages}"
+    return f"{time_context}{memory_block}{passages}{visual_hint}"
 
 
 class AgentOrchestrator:
@@ -161,7 +194,13 @@ class AgentOrchestrator:
         prompt_id: Optional[str] = None,
         edited_message_id: Optional[str] = None,
         regenerate_message_id: Optional[str] = None,
+        memory_excluded: bool = False,
+        request_id: Optional[str] = None,
     ):
+        self._live = {}
+        self.memory_excluded = memory_excluded
+        self.request_id = request_id or str(uuid.uuid4())
+        self.prompt_id = prompt_id
         self.db = db
         self.session_id = session_id
         self.user_id = user_id
@@ -217,25 +256,17 @@ class AgentOrchestrator:
             logger.warning(f"Could not save context summary: {e}")
             return False
 
-    async def _build_memory_context(self) -> Dict[str, Any]:
-        """
-        Static context retrieval: Loads Core Profile, Space Profile, and Recent 4 Sessions Digest.
-        Clean slate for guest sessions.
-
-        Fix #4: Always reads live rows from the database, regardless of compiled_memory_profile
-        or profile_dirty state. The compiled blob is kept for the UI/settings endpoint but is no
-        longer used to serve stale data into the system prompt. This eliminates the one-turn lag
-        where a user's newly shared fact wasn't visible to the agent on the very next turn.
-        Live reads are limited to the top 50 facts (consistent with the compilation limit).
-        """
+    async def _build_memory_context(self, prompt: str = "") -> Dict[str, Any]:
+        """Read live, ranked facts and eligible history under the account and Space policy."""
         ctx = {
             "memory_enabled": False,
             "core_profile": "",
             "space_profile": "",
+            "space_progress": "",
             "recent_digest": "",
             "references": []
         }
-        if not self.user_id:
+        if not self.user_id or self.memory_excluded:
             return ctx
 
         try:
@@ -244,79 +275,112 @@ class AgentOrchestrator:
                 user = (await session.execute(select(User).where(User.id == uid))).scalar_one_or_none()
                 if not user or not getattr(user, "memory_enabled", True):
                     return ctx
-                ctx["memory_enabled"] = True
-
-                # 1. Global Core Profile — Fix #4: always read live rows, never serve stale blob
+                sp_uuid = uuid.UUID(str(self.space_id)) if self.space_id else None
+                space = None
+                if sp_uuid:
+                    space = await session.scalar(select(Space).where(Space.id == sp_uuid, Space.user_id == uid))
+                    if not space or space.memory_mode == "off":
+                        return ctx
+                local = bool(space and space.memory_mode == "space")
+                ctx.update(memory_enabled=True, space_only=local, allow_learning=user.memory_learning,
+                           allow_history=user.memory_history, allow_share=user.memory_share and not local)
                 now = datetime.now(timezone.utc)
-                m_stmt = (
-                    select(UserMemory.id, UserMemory.fact_content, UserMemory.is_locked)
-                    .where(
-                        (UserMemory.user_id == uid) &
-                        (UserMemory.space_id.is_(None)) &
-                        (UserMemory.status == "active") &
-                        (UserMemory.is_active == True) &
-                        ((UserMemory.expires_at.is_(None)) | (UserMemory.expires_at > now))
-                    )
-                    .order_by(desc(UserMemory.is_locked), desc(UserMemory.updated_at))
-                    .limit(50)   # consistent with compilation limit in memory_worker
-                )
-                rows = (await session.execute(m_stmt)).all()
-                lines = []
-                for r_id, fact, locked in rows:
-                    prefix = "[Pinned] " if locked else ""
-                    lines.append(f"- {prefix}{fact}")
-                    ctx["references"].append({
-                        "id": str(r_id),
-                        "kind": "memory",
-                        "badge": "PINNED" if locked else "MEMORY",
-                        "title": fact,
-                        "subtitle": "Global User Profile"
-                    })
-                ctx["core_profile"] = "\n".join(lines)
-
-                # 2. Space Profile (if in a Space)
-                if self.space_id:
-                    sp_uuid = uuid.UUID(str(self.space_id))
-                    space = (
-                        await session.execute(
-                            select(Space).where((Space.id == sp_uuid) & (Space.user_id == uid))
-                        )
-                    ).scalar_one_or_none()
-                    if space:
-                        # Load this user's facts directly. Cached space profiles can be stale,
-                        # and old profiles may predate strict owner filtering.
-                        sp_mems = (
-                            select(UserMemory.id, UserMemory.fact_content, UserMemory.is_locked)
-                            .where(
-                                (UserMemory.user_id == uid) &
-                                (UserMemory.space_id == sp_uuid) &
-                                (UserMemory.status == "active") &
-                                (UserMemory.is_active == True) &
-                                ((UserMemory.expires_at.is_(None)) | (UserMemory.expires_at > datetime.now(timezone.utc)))
+                prompt = prompt or self._live.get("memory_prompt", "")
+                resume = prompt.lower().strip(" .!?") in {
+                    "", "continue", "let's continue", "resume", "where did we leave off",
+                    "pick up where we left off", "what's next", "next", "start",
+                    "lets start", "let's start", "keep going", "go on", "where were we",
+                    "continue from where we left off",
+                }
+                subject, topic = recall_terms(prompt)
+                if resume:
+                    topic = None
+                query_text = subject[:1500]
+                paraphrase_fact = None
+                if topic is not None and (sp_uuid is None or local):
+                    paraphrase_fact = await confirmed_paraphrase_fact(session, uid, sp_uuid, now, subject)
+                vector = cached_query_vector(uid, query_text) if topic is not None else None
+                direct = None
+                if topic is not None and vector is None and sp_uuid is None and paraphrase_fact is None:
+                    direct = await direct_fact_id(session, uid, now, subject)
+                if topic is not None and vector is None and direct is None and paraphrase_fact is None:
+                    scope = UserMemory.space_id == sp_uuid
+                    if not local:
+                        scope = scope | UserMemory.space_id.is_(None)
+                    # Skip the external query when there are no eligible vectors.
+                    has_vectors = await session.scalar(select(UserMemory.id).where(
+                        UserMemory.user_id == uid, scope, UserMemory.is_active.is_(True),
+                        UserMemory.status == "active", UserMemory.embedding.isnot(None),
+                        UserMemory.expires_at.is_(None) | (UserMemory.expires_at > now)
+                    ).limit(1))
+                    if has_vectors:
+                        with anyio.move_on_after(0.65):
+                            vector = cache_query_vector(uid, query_text, await get_embedding(query_text))
+                if not local:
+                    rows = [paraphrase_fact] if paraphrase_fact is not None else (await session.execute(
+                        ranked_facts(uid, None, now, topic, vector, broad=resume, preferred_id=direct)
+                    )).all()
+                    ctx["core_profile"] = profile(rows, ctx["references"], "Global User Profile", 600 if space else 800)
+                if space:
+                    rows = [paraphrase_fact] if paraphrase_fact is not None else (await session.execute(
+                        ranked_facts(uid, sp_uuid, now, topic, vector, broad=resume)
+                    )).all()
+                    ctx["space_profile"] = profile(rows, ctx["references"], f"Space: {space.name}", 800)
+                    progress_rows = await list_space_progress(session, uid, sp_uuid, limit=25)
+                    latest_progress_topic = progress_rows[0].topic if progress_rows else None
+                    if progress_rows:
+                        ctx["space_progress"] = format_progress_for_prompt(progress_rows, max_items=20, max_chars=2200)
+                    elif user.memory_history:
+                        legacy_lists = (await session.scalars(select(DbSession.learning_progress).where(
+                            DbSession.user_id == uid, DbSession.space_id == sp_uuid,
+                            DbSession.memory_excluded.is_(False), DbSession.learning_progress != [],
+                        ).order_by(DbSession.updated_at.desc()).limit(20))).all()
+                        merged_legacy: Dict[str, Dict[str, Any]] = {}
+                        for entries in legacy_lists:
+                            if not isinstance(entries, list):
+                                continue
+                            for entry in entries:
+                                if not isinstance(entry, dict):
+                                    continue
+                                t = str(entry.get("topic") or "").strip()
+                                if t:
+                                    merged_legacy.setdefault(t.casefold(), entry)
+                        if merged_legacy:
+                            legacy_items = list(merged_legacy.values())[:10]
+                            latest_progress_topic = str(legacy_items[0].get("topic") or "").strip() or None
+                            ctx["space_progress"] = "\n".join(
+                                f"- [{e.get('level', 'introduced')}] {e['topic']}"
+                                + (f" | Next: {e['next']}" if e.get("next") else "")
+                                for e in legacy_items
                             )
-                            .order_by(desc(UserMemory.is_locked), desc(UserMemory.updated_at))
-                            .limit(30)   # Fix #4: match new compilation limit in memory_worker
-                        )
-                        rows = (await session.execute(sp_mems)).all()
-                        sp_lines = []
-                        for r_id, fact, locked in rows:
-                            prefix = "[Pinned] " if locked else ""
-                            sp_lines.append(f"- {prefix}{fact}")
-                            ctx["references"].append({
-                                "id": str(r_id),
-                                "kind": "memory",
-                                "badge": "PINNED" if locked else "SPACE",
-                                "title": fact,
-                                "subtitle": f"Space: {space.name}"
-                            })
-                        ctx["space_profile"] = "\n".join(sp_lines)
-
+                    if resume and user.memory_history:
+                        anchor = await session.scalar(select(UserMemory.fact_content).where(
+                            UserMemory.user_id == uid, UserMemory.space_id == sp_uuid,
+                            UserMemory.category == "project", UserMemory.is_active.is_(True),
+                            UserMemory.status == "active",
+                            UserMemory.expires_at.is_(None) | (UserMemory.expires_at > now)
+                        ).order_by(UserMemory.last_confirmed_at.desc()).limit(1))
+                        topic = topic_query(latest_progress_topic or anchor or "")
+                if not user.memory_history:
+                    return ctx
                 # 3. Recent 4 Sessions Digest (cross-chat continuity).
                 cur_sid = uuid.UUID(str(self.session_id)) if self.session_id else None
+                columns = [DbSession.id, DbSession.title, SessionSummary.summary_content]
+                if self.space_id:
+                    # Summaries can lag. Include the latest exchange even before the worker runs.
+                    for role, size in (("user", 180), ("model", 220)):
+                        columns.append(
+                            select(func.right(Message.content, size))
+                            .where(Message.session_id == DbSession.id, Message.role == role, Message.memory_access != "off",
+                                   Message.is_active.is_(True))
+                            .order_by(Message.created_at.desc())
+                            .limit(1).scalar_subquery()
+                        )
                 rec_stmt = (
-                    select(DbSession.id, DbSession.title, SessionSummary.summary_content)
+                    select(*columns)
                     .outerjoin(SessionSummary, DbSession.id == SessionSummary.session_id)
                     .where(
+                        DbSession.memory_excluded.is_(False) &
                         (DbSession.user_id == uid) &
                         ((DbSession.space_id == uuid.UUID(str(self.space_id))) if self.space_id else DbSession.space_id.is_(None)) &
                         ((DbSession.id != cur_sid) if cur_sid else True)
@@ -324,15 +388,44 @@ class AgentOrchestrator:
                     .order_by(DbSession.updated_at.desc())
                     .limit(4)
                 )
-                rec_sessions = (await session.execute(rec_stmt)).all()
+                rec_sessions = (await session.execute(rec_stmt)).all() if resume or topic is None else []
+                # Add a matching passage even if it came from a much older chat.
+                rec_lines = []
+                hit = None
+                if topic is not None:
+                    hit = (await session.execute(
+                        select(DbSession.id, DbSession.title, Message.role,
+                               func.ts_headline("english", Message.content, topic,
+                                                "MaxWords=60,MinWords=20,StartSel=[,StopSel=]"))
+                        .join(Message, Message.session_id == DbSession.id)
+                        .where(DbSession.user_id == uid, DbSession.memory_excluded.is_(False), DbSession.space_id == sp_uuid,
+                               DbSession.id != cur_sid, Message.is_active.is_(True), Message.memory_access != "off",
+                               Message.role.in_(("user", "model")),
+                               Message.search_vector.op("@@")(topic))
+                        .order_by(func.ts_rank_cd(Message.search_vector, topic, 32).desc(),
+                                  Message.created_at.desc()).limit(1)
+                    )).first()
+                    if hit:
+                        sid, title, role, passage = hit
+                        excerpt = " ".join(passage.split())[:500]
+                        rec_lines.append(f'Matching past chat "{title}" ({role}, historical): {excerpt}')
+                        ctx["references"].append({
+                            "id": str(sid), "kind": "session_digest", "badge": "MATCH",
+                            "title": title, "subtitle": excerpt,
+                        })
                 if rec_sessions:
-                    rec_lines = []
-                    for s_id, title, summary in rec_sessions:
+                    for s_id, title, summary, *latest in rec_sessions:
                         snippet = (summary or "").strip().replace("\n", " ")
-                        if len(snippet) > 120:
-                            snippet = snippet[:120] + "..."
+                        limit = 320 if self.space_id else 120
+                        if len(snippet) > limit:
+                            snippet = snippet[:limit] + "..."
+                        for label, excerpt in zip(("User", "Assistant"), latest):
+                            if excerpt:
+                                snippet += f" [{label} excerpt] {' '.join(excerpt.split())}"
                         desc_text = snippet if snippet else "Recent discussion"
                         rec_lines.append(f'- Chat "{title}": {desc_text}')
+                        if hit and hit[0] == s_id:
+                            continue
                         ctx["references"].append({
                             "id": str(s_id),
                             "kind": "session_digest",
@@ -340,48 +433,166 @@ class AgentOrchestrator:
                             "title": title,
                             "subtitle": desc_text
                         })
-                    ctx["recent_digest"] = "\n".join(rec_lines)
+                ctx["recent_digest"] = "\n".join(rec_lines)
         except Exception as e:
             logger.warning("Could not build memory context (%s)", type(e).__name__)
 
         return ctx
 
     async def _fetch_space_and_session_context(self) -> Dict[str, Any]:
-        """Loads Space instructions, KB settings, filenames, and per-session uploaded document filenames."""
-        ctx = {
+        """Loads Space instructions, KB settings, source manifest, chunk stats, and session files."""
+        ctx: Dict[str, Any] = {
             "space_name": None,
             "space_instruction": "",
             "space_files": [],
+            "space_sources": [],
             "session_files": [],
+            "session_docs_meta": [],
+            "total_ready_chunks": 0,
+            "total_ready_chars": 0,
+            "pending_sources": [],
+            "failed_sources": [],
             "always_search_kb": True,
             "strict_kb_only": False,
         }
         if not self.user_id:
             return ctx
         try:
+            uid = uuid.UUID(str(self.user_id))
+            preview_subq = (
+                select(func.substr(DocumentChunk.chunk_text, 1, 160))
+                .where(DocumentChunk.document_id == Document.id)
+                .order_by(DocumentChunk.page_number.asc(), DocumentChunk.created_at.asc(), DocumentChunk.id.asc())
+                .limit(1)
+                .correlate(Document)
+                .scalar_subquery()
+            )
             async with AsyncSessionLocal() as db:
                 if self.space_id:
                     sp_uuid = uuid.UUID(str(self.space_id))
-                    sp = (await db.execute(select(Space).where(Space.id == sp_uuid))).scalar_one_or_none()
+                    sp = (
+                        await db.execute(
+                            select(Space).where(Space.id == sp_uuid, Space.user_id == uid)
+                        )
+                    ).scalar_one_or_none()
                     if sp:
                         ctx["space_name"] = sp.name
                         ctx["space_instruction"] = sp.system_instruction or ""
                         ctx["always_search_kb"] = bool(getattr(sp, "always_search_kb", True))
                         ctx["strict_kb_only"] = bool(getattr(sp, "strict_kb_only", False))
-                        sp_docs = (
-                            await db.execute(select(Document.filename).where(Document.space_id == sp_uuid))
+
+                        doc_stats = (await db.execute(
+                            select(
+                                Document.id,
+                                Document.source_id,
+                                Document.source_kind,
+                                Document.filename,
+                                Document.total_pages,
+                                func.count(DocumentChunk.id).label("chunks_count"),
+                                func.coalesce(func.sum(func.length(DocumentChunk.chunk_text)), 0).label("total_chars"),
+                                preview_subq.label("preview"),
+                            )
+                            .outerjoin(DocumentChunk, DocumentChunk.document_id == Document.id)
+                            .where(Document.space_id == sp_uuid, Document.user_id == uid)
+                            .group_by(Document.id)
+                            .order_by(Document.created_at.desc())
+                        )).all()
+
+                        by_source: Dict[str, Dict[str, Any]] = {}
+                        space_files: List[str] = []
+                        for row in doc_stats:
+                            c_count = int(row.chunks_count or 0)
+                            c_chars = int(row.total_chars or 0)
+                            ctx["total_ready_chunks"] += c_count
+                            ctx["total_ready_chars"] += c_chars
+                            if row.source_kind == "file":
+                                space_files.append(row.filename)
+                            if row.source_id:
+                                sid_key = str(row.source_id)
+                                bucket = by_source.setdefault(sid_key, {
+                                    "chunks_count": 0,
+                                    "total_pages": 0,
+                                    "filenames": [],
+                                    "preview": "",
+                                })
+                                bucket["chunks_count"] += c_count
+                                bucket["total_pages"] += int(row.total_pages or 1)
+                                bucket["filenames"].append(row.filename)
+                                if not bucket["preview"] and row.preview:
+                                    bucket["preview"] = " ".join(str(row.preview).split())[:130]
+                        ctx["space_files"] = space_files
+
+                        sp_sources = (
+                            await db.execute(
+                                select(SpaceSource)
+                                .where(SpaceSource.space_id == sp_uuid, SpaceSource.user_id == uid)
+                                .order_by(SpaceSource.created_at.desc())
+                            )
                         ).scalars().all()
-                        ctx["space_files"] = list(sp_docs)
+                        serialized_sources = []
+                        for s in sp_sources:
+                            stats = by_source.get(str(s.id), {})
+                            s_chunks = int(stats.get("chunks_count") or 0)
+                            s_cfg = s.config or {}
+                            s_status = s.status
+                            if s_status in ("queued", "syncing"):
+                                ctx["pending_sources"].append((s.title, s_status))
+                            elif s_status == "error" and s_chunks == 0:
+                                ctx["failed_sources"].append((s.title, s.error_message or "Indexing failed"))
+                            serialized_sources.append({
+                                "id": str(s.id),
+                                "kind": s.kind,
+                                "title": s.title,
+                                "status": s_status,
+                                "item_count": int(s.item_count or 0),
+                                "error_message": s.error_message,
+                                "chunks_count": s_chunks,
+                                "embedded_chunks": s_cfg.get("embedded_chunks"),
+                                "total_pages": int(stats.get("total_pages") or 1),
+                                "filenames": stats.get("filenames") or [],
+                                "preview": stats.get("preview") or "",
+                                "config": s_cfg,
+                            })
+                        ctx["space_sources"] = serialized_sources
 
                 if self.session_id:
                     sess_uuid = uuid.UUID(str(self.session_id))
-                    sess_docs = (
-                        await db.execute(select(Document.filename).where(Document.session_id == sess_uuid))
-                    ).scalars().all()
-                    ctx["session_files"] = list(sess_docs)
-        except Exception:
-            pass
+                    sess_rows = (await db.execute(
+                        select(
+                            Document.filename,
+                            Document.total_pages,
+                            func.count(DocumentChunk.id).label("chunks_count"),
+                            func.coalesce(func.sum(func.length(DocumentChunk.chunk_text)), 0).label("total_chars"),
+                            preview_subq.label("preview"),
+                        )
+                        .outerjoin(DocumentChunk, DocumentChunk.document_id == Document.id)
+                        .where(Document.session_id == sess_uuid, Document.user_id == uid)
+                        .group_by(Document.id)
+                        .order_by(Document.created_at.desc())
+                    )).all()
+                    ctx["session_files"] = [r.filename for r in sess_rows]
+                    for r in sess_rows:
+                        c_count = int(r.chunks_count or 0)
+                        ctx["total_ready_chunks"] += c_count
+                        ctx["total_ready_chars"] += int(r.total_chars or 0)
+                        ctx["session_docs_meta"].append({
+                            "filename": r.filename,
+                            "total_pages": int(r.total_pages or 1),
+                            "chunks_count": c_count,
+                            "preview": " ".join(str(r.preview).split())[:130] if r.preview else "",
+                        })
+        except Exception as exc:
+            logger.warning("Failed to fetch space/session context: %s", exc)
         return ctx
+
+    _SMALL_CORPUS_MAX_CHARS = 14_000
+    _OVERVIEW_INTENT_RE = re.compile(
+        r"\b(summar(?:ize|y)|overview|key takeaways|main points|highlights|outline|"
+        r"what(?:'s| is| are) in|all (?:the )?(?:files|sources|docs|documents)|"
+        r"entire (?:file|doc|document|space)|quiz me|flashcards?|study guide|draft an update)\b",
+        re.IGNORECASE,
+    )
+    _PAGE_RANGE_RE = re.compile(r"\b(?:pages?|pp?\.?)\s*(\d{1,4})(?:\s*[-–to]+\s*(\d{1,4}))?\b", re.IGNORECASE)
 
     @staticmethod
     def _is_trivial_chitchat(prompt: str) -> bool:
@@ -393,21 +604,209 @@ class AgentOrchestrator:
         }
 
     @staticmethod
-    def _build_preretrieval_query(prompt: str, chat_history: Optional[List[Dict[str, Any]]]) -> str:
-        """Enriches short or pronoun-heavy follow-ups with the previous user topic."""
+    def _detect_referenced_source(prompt: str, scope_ctx: Dict[str, Any]) -> Optional[str]:
+        low = (prompt or "").lower()
+        candidates: List[str] = []
+        for src in scope_ctx.get("space_sources") or []:
+            if src.get("title"):
+                candidates.append(str(src["title"]))
+            for fname in src.get("filenames") or []:
+                candidates.append(str(fname))
+        for fname in (scope_ctx.get("space_files") or []) + (scope_ctx.get("session_files") or []):
+            candidates.append(str(fname))
+
+        best: Optional[str] = None
+        for cand in candidates:
+            c = cand.strip()
+            if len(c) < 3:
+                continue
+            c_low = c.lower()
+            stem = c_low.rsplit(".", 1)[0] if "." in c_low else c_low
+            if c_low in low or (len(stem) >= 4 and re.search(rf"\b{re.escape(stem)}\b", low)):
+                if best is None or len(c) > len(best):
+                    best = cand
+        return best
+
+    @classmethod
+    def _detect_page_range(cls, prompt: str) -> tuple[Optional[int], Optional[int]]:
+        m = cls._PAGE_RANGE_RE.search(prompt or "")
+        if not m:
+            return None, None
+        start = max(1, int(m.group(1)))
+        end = max(start, int(m.group(2))) if m.group(2) else start
+        return start, min(end, start + 10)
+
+    @staticmethod
+    def _clean_domain_query(prompt: str, chat_history: Optional[List[Dict[str, Any]]]) -> str:
+        from app.tools.file_search import _extract_keyword_terms
+
         clean = (prompt or "").strip()
-        if not chat_history or not clean:
-            return clean
+        terms = _extract_keyword_terms(clean, max_terms=10)
         words = clean.lower().split()
-        pronoun_refs = {"it", "they", "their", "them", "this", "that", "these", "those", "above", "first", "second"}
-        if len(words) <= 8 or any(w.strip(".,?!:;()") in pronoun_refs for w in words):
-            for msg in reversed(chat_history):
-                if msg.get("role") == "user" and (msg.get("content") or "").strip():
-                    prev = msg["content"].strip()[:120]
-                    if prev.lower() != clean.lower():
-                        return f"{prev} {clean}"
+        pronoun_refs = {"it", "they", "their", "them", "this", "that", "these", "those", "above", "same"}
+        needs_history = len(terms) <= 2 or any(w.strip(".,?!:;()") in pronoun_refs for w in words)
+
+        if chat_history and needs_history:
+            hist_terms: List[str] = []
+            seen = {t.lower() for t in terms}
+            for msg in reversed(chat_history[-6:]):
+                content = msg.get("content") or ""
+                if "<AttachedDocument" in content:
+                    content = re.sub(r"<AttachedDocument[^>]*>[\s\S]*?</AttachedDocument>", " ", content)
+                for t in _extract_keyword_terms(content[:400], max_terms=6):
+                    if t.lower() not in seen:
+                        seen.add(t.lower())
+                        hist_terms.append(t)
+                if len(hist_terms) >= 6:
                     break
-        return clean
+            terms = (terms + hist_terms)[:10]
+
+        return " ".join(terms) if terms else clean[:200]
+
+    @staticmethod
+    async def _rewrite_kb_queries(
+        user_prompt: str,
+        scope_ctx: Dict[str, Any],
+        chat_history: Optional[List[Dict[str, Any]]],
+    ) -> Optional[Dict[str, Any]]:
+        if not (settings.GEMINI_API_KEY or "").strip():
+            return None
+        manifest_lines = []
+        for s in (scope_ctx.get("space_sources") or [])[:12]:
+            preview = f" — {s['preview']}" if s.get("preview") else ""
+            manifest_lines.append(f"- {s['title']} ({s['kind']}, {s['status']}){preview}")
+        for d in (scope_ctx.get("session_docs_meta") or [])[:6]:
+            preview = f" — {d['preview']}" if d.get("preview") else ""
+            manifest_lines.append(f"- {d['filename']} (session file){preview}")
+
+        recent_lines = []
+        for msg in (chat_history or [])[-4:]:
+            role = "User" if msg.get("role") == "user" else "Assistant"
+            txt = (msg.get("content") or "").strip()[:200]
+            if txt:
+                recent_lines.append(f"{role}: {txt}")
+
+        rewrite_prompt = (
+            f"Space: {scope_ctx.get('space_name') or 'Session'}\n"
+            f"Sources:\n" + ("\n".join(manifest_lines) or "- None") + "\n\n"
+            + ("Recent chat:\n" + "\n".join(recent_lines) + "\n\n" if recent_lines else "")
+            + f"User message: {user_prompt[:800]}"
+        )
+        system_msg = (
+            "You convert a user message into knowledge-base retrieval queries. "
+            "Return STRICT JSON only: "
+            '{"intent":"search"|"overview"|"read_doc","queries":["q1","q2"],"document_name":null|"title"}. '
+            "Rules: strip conversational filler ('based on uploaded files', 'explain', 'please'); "
+            "write 1 to 3 concise keyword/concept queries suitable for hybrid semantic+FTS search; "
+            "use intent='overview' for broad summary/quiz/outline requests across sources; "
+            "use intent='read_doc' only when the user asks to read/summarize a specific named document."
+        )
+        try:
+            raw = await asyncio.wait_for(
+                generate_with_gemini_fallback(
+                    contents=rewrite_prompt,
+                    system_instruction=system_msg,
+                    temperature=0.0,
+                    response_mime_type="application/json",
+                ),
+                timeout=1.8,
+            )
+            if not raw:
+                return None
+            parsed = json.loads(raw)
+            if not isinstance(parsed, dict):
+                return None
+            intent = parsed.get("intent")
+            if intent not in ("search", "overview", "read_doc"):
+                intent = "search"
+            queries = [
+                str(q).strip()[:160]
+                for q in (parsed.get("queries") or [])
+                if isinstance(q, str) and q.strip()
+            ][:3]
+            doc_name = parsed.get("document_name")
+            if not isinstance(doc_name, str) or not doc_name.strip():
+                doc_name = None
+            return {"intent": intent, "queries": queries, "document_name": doc_name}
+        except Exception:
+            return None
+
+    async def _plan_kb_preretrieval(
+        self,
+        user_prompt: str,
+        chat_history: Optional[List[Dict[str, Any]]],
+        scope_ctx: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        from app.tools.file_search import _extract_keyword_terms
+
+        total_chars = int(scope_ctx.get("total_ready_chars") or 0)
+        total_chunks = int(scope_ctx.get("total_ready_chunks") or 0)
+        if 0 < total_chars <= self._SMALL_CORPUS_MAX_CHARS and total_chunks > 0:
+            return {"mode": "full_context", "queries": [], "document_name": None, "page_start": None, "page_end": None}
+
+        doc_name = self._detect_referenced_source(user_prompt, scope_ctx)
+        page_start, page_end = self._detect_page_range(user_prompt)
+        if page_start is not None:
+            return {
+                "mode": "read_pages",
+                "queries": [],
+                "document_name": doc_name,
+                "page_start": page_start,
+                "page_end": page_end,
+            }
+
+        domain_terms = _extract_keyword_terms(user_prompt, max_terms=10)
+        cleaned_query = self._clean_domain_query(user_prompt, chat_history)
+        if self._OVERVIEW_INTENT_RE.search(user_prompt or "") or len(domain_terms) <= 1:
+            return {
+                "mode": "overview",
+                "queries": [cleaned_query] if len(domain_terms) >= 1 and cleaned_query else [],
+                "document_name": doc_name,
+                "page_start": None,
+                "page_end": None,
+            }
+
+        words = (user_prompt or "").split()
+        pronoun_refs = {"it", "they", "their", "them", "this", "that", "these", "those", "above", "same"}
+        should_rewrite = (
+            total_chars > self._SMALL_CORPUS_MAX_CHARS
+            and (len(words) >= 5 or any(w.strip(".,?!:;()").lower() in pronoun_refs for w in words))
+        )
+        if should_rewrite:
+            rewritten = await self._rewrite_kb_queries(user_prompt, scope_ctx, chat_history)
+            if rewritten:
+                if rewritten["intent"] == "overview":
+                    return {
+                        "mode": "overview",
+                        "queries": rewritten["queries"][:1] or ([cleaned_query] if cleaned_query else []),
+                        "document_name": rewritten["document_name"] or doc_name,
+                        "page_start": None,
+                        "page_end": None,
+                    }
+                if rewritten["intent"] == "read_doc" and (rewritten["document_name"] or doc_name):
+                    return {
+                        "mode": "overview",
+                        "queries": rewritten["queries"][:1],
+                        "document_name": rewritten["document_name"] or doc_name,
+                        "page_start": None,
+                        "page_end": None,
+                    }
+                if rewritten["queries"]:
+                    return {
+                        "mode": "search",
+                        "queries": rewritten["queries"],
+                        "document_name": rewritten["document_name"] or doc_name,
+                        "page_start": None,
+                        "page_end": None,
+                    }
+
+        return {
+            "mode": "search",
+            "queries": [cleaned_query or (user_prompt or "").strip()[:200]],
+            "document_name": doc_name,
+            "page_start": None,
+            "page_end": None,
+        }
 
     async def run_stream(
         self,
@@ -550,7 +949,12 @@ class AgentOrchestrator:
 
         # 1. Resolve scope before deciding whether this is a self-contained public lookup.
         scope_ctx = await self._fetch_space_and_session_context()
-        has_kb_docs = bool(scope_ctx["space_files"] or scope_ctx["session_files"])
+        space_sources = scope_ctx.get("space_sources") or []
+        has_kb_docs = bool(scope_ctx["space_files"] or scope_ctx["session_files"] or space_sources)
+        has_github_repos = any(
+            s.get("kind") == "github_repo" and s.get("status") != "disconnected"
+            for s in space_sources
+        )
         always_search_kb = bool(scope_ctx.get("always_search_kb", True))
         strict_kb_only = bool(scope_ctx.get("strict_kb_only", False))
         is_guest = self.user_id is None
@@ -562,12 +966,19 @@ class AgentOrchestrator:
         ):
             lookup_query = simple_web_query(user_prompt)
 
-        mem_ctx = {"memory_enabled": False} if lookup_query else await self._build_memory_context()
+        self._live["memory_prompt"] = user_prompt
+        if lookup_query:
+            mem_ctx = {"memory_enabled": False}
+        elif self.space_id:
+            mem_ctx = await self._build_memory_context(user_prompt)
+        else:
+            mem_ctx = await self._build_memory_context()
         self._live["mem_ctx"] = mem_ctx
         # Bound injected memory independently of the user's stored fact count.
         mem_ctx["core_profile"] = _clip_lines(mem_ctx.get("core_profile", ""), 3000)
         mem_ctx["space_profile"] = _clip_lines(mem_ctx.get("space_profile", ""), 2500)
-        mem_ctx["recent_digest"] = _clip_lines(mem_ctx.get("recent_digest", ""), 1500)
+        mem_ctx["space_progress"] = _clip_lines(mem_ctx.get("space_progress", ""), 2200)
+        mem_ctx["recent_digest"] = _clip_lines(mem_ctx.get("recent_digest", ""), 4200 if self.space_id else 1500)
         mem_ctx["references"] = [
             ref for ref in mem_ctx.get("references", [])
             if (ref["kind"] == "memory" and (ref["title"] in mem_ctx["core_profile"] or ref["title"] in mem_ctx["space_profile"]))
@@ -578,6 +989,8 @@ class AgentOrchestrator:
             memory_block += f"\n<CoreProfile>\n{mem_ctx['core_profile']}\n</CoreProfile>\n"
         if mem_ctx["space_profile"]:
             memory_block += f"\n<SpaceMemoryProfile>\n{mem_ctx['space_profile']}\n</SpaceMemoryProfile>\n"
+        if mem_ctx["space_progress"]:
+            memory_block += f"\n<SpaceProgress>\n{mem_ctx['space_progress']}\n</SpaceProgress>\n"
         if mem_ctx["recent_digest"]:
             memory_block += f"\n<RecentConversations>\n{mem_ctx['recent_digest']}\n</RecentConversations>\n"
 
@@ -588,26 +1001,132 @@ class AgentOrchestrator:
         # Deterministic pre-retrieval when Space has "Always search KB first" enabled
         prefetched_passages_block = ""
         if not is_guest and has_kb_docs and always_search_kb and not self._is_trivial_chitchat(user_prompt):
-            from app.tools.file_search import search_knowledge_base
-            prefetch_query = self._build_preretrieval_query(user_prompt, chat_history)
+            from app.tools.file_search import load_scoped_chunks, sample_overview_chunks, search_knowledge_base
+
+            plan = await self._plan_kb_preretrieval(user_prompt, chat_history, scope_ctx)
             prefetch_top_k = 8 if strict_kb_only else 6
-            prefetch_args = {"query": prefetch_query, "top_k": prefetch_top_k}
+            prefetch_args: Dict[str, Any] = {
+                "query": ", ".join(plan["queries"]) if plan["queries"] else plan["mode"],
+                "top_k": prefetch_top_k,
+                "mode": plan["mode"],
+            }
+            if plan.get("document_name"):
+                prefetch_args["document_name"] = plan["document_name"]
             yield f"data: {json.dumps({'type': 'tool_start', 'tool': 'search_knowledge_base', 'args': prefetch_args})}\n\n"
             prefetch_start = time.perf_counter()
             try:
                 async with AsyncSessionLocal() as prefetch_db:
-                    prefetch_res = await search_knowledge_base(
-                        query=prefetch_query,
-                        top_k=prefetch_top_k,
-                        db=prefetch_db,
-                        user_id=self.user_id,
-                        session_id=self.session_id,
-                        space_id=self.space_id,
-                    )
+                    mode_name = plan["mode"]
+                    if mode_name == "full_context":
+                        prefetch_res = await load_scoped_chunks(
+                            prefetch_db,
+                            user_id=self.user_id,
+                            session_id=self.session_id,
+                            space_id=self.space_id,
+                            max_chunks=24,
+                            max_total_chars=self._SMALL_CORPUS_MAX_CHARS,
+                        )
+                    elif mode_name == "read_pages":
+                        prefetch_res = await load_scoped_chunks(
+                            prefetch_db,
+                            user_id=self.user_id,
+                            session_id=self.session_id,
+                            space_id=self.space_id,
+                            document_name=plan.get("document_name"),
+                            page_start=plan.get("page_start"),
+                            page_end=plan.get("page_end"),
+                            max_chunks=prefetch_top_k,
+                        )
+                    elif mode_name == "overview":
+                        if plan.get("document_name"):
+                            prefetch_res = await load_scoped_chunks(
+                                prefetch_db,
+                                user_id=self.user_id,
+                                session_id=self.session_id,
+                                space_id=self.space_id,
+                                document_name=plan["document_name"],
+                                max_chunks=prefetch_top_k,
+                            )
+                        else:
+                            prefetch_res = await sample_overview_chunks(
+                                prefetch_db,
+                                user_id=self.user_id,
+                                session_id=self.session_id,
+                                space_id=self.space_id,
+                                max_chunks=prefetch_top_k,
+                            )
+                        if plan["queries"]:
+                            extra = await search_knowledge_base(
+                                query=plan["queries"][0],
+                                top_k=prefetch_top_k,
+                                document_name=plan.get("document_name"),
+                                db=prefetch_db,
+                                user_id=self.user_id,
+                                session_id=self.session_id,
+                                space_id=self.space_id,
+                            )
+                            seen_keys = {
+                                (r.get("document"), r.get("page"), (r.get("content") or "")[:80])
+                                for r in prefetch_res if isinstance(r, dict)
+                            }
+                            for hit in extra or []:
+                                if isinstance(hit, dict) and hit.get("document") and hit.get("content"):
+                                    k = (hit.get("document"), hit.get("page"), hit["content"][:80])
+                                    if k not in seen_keys and len(prefetch_res) < prefetch_top_k:
+                                        seen_keys.add(k)
+                                        prefetch_res.append(hit)
+                    else:
+                        queries = plan["queries"] or [user_prompt.strip()]
+                        per_query_lists: List[List[Dict[str, Any]]] = []
+                        for q in queries[:3]:
+                            res = await search_knowledge_base(
+                                query=q,
+                                top_k=prefetch_top_k,
+                                document_name=plan.get("document_name"),
+                                db=prefetch_db,
+                                user_id=self.user_id,
+                                session_id=self.session_id,
+                                space_id=self.space_id,
+                            )
+                            hits = [r for r in (res or []) if isinstance(r, dict) and r.get("document") and r.get("content")]
+                            if not hits and plan.get("document_name"):
+                                res = await search_knowledge_base(
+                                    query=q,
+                                    top_k=prefetch_top_k,
+                                    db=prefetch_db,
+                                    user_id=self.user_id,
+                                    session_id=self.session_id,
+                                    space_id=self.space_id,
+                                )
+                                hits = [r for r in (res or []) if isinstance(r, dict) and r.get("document") and r.get("content")]
+                            if hits:
+                                per_query_lists.append(hits)
+                        if len(per_query_lists) == 1:
+                            prefetch_res = per_query_lists[0][:prefetch_top_k]
+                        elif per_query_lists:
+                            fused_q: List[Dict[str, Any]] = []
+                            seen_keys = set()
+                            max_len = max(len(lst) for lst in per_query_lists)
+                            for idx in range(max_len):
+                                for lst in per_query_lists:
+                                    if idx < len(lst):
+                                        hit = lst[idx]
+                                        k = (hit.get("document"), hit.get("page"), (hit.get("content") or "")[:80])
+                                        if k not in seen_keys:
+                                            seen_keys.add(k)
+                                            fused_q.append(hit)
+                                            if len(fused_q) >= prefetch_top_k:
+                                                break
+                                if len(fused_q) >= prefetch_top_k:
+                                    break
+                            prefetch_res = fused_q
+                        else:
+                            prefetch_res = [{"message": f"No direct hits for {queries}."}]
             except Exception as pf_err:
                 prefetch_res = [{"error": f"Pre-retrieval failed: {str(pf_err)}"}]
 
             prefetch_ms = round((time.perf_counter() - prefetch_start) * 1000, 1)
+            prefetch_has_error = any(isinstance(r, dict) and r.get("error") for r in (prefetch_res or []))
             turn_executed_tools.append({
                 "name": "search_knowledge_base",
                 "tool": "search_knowledge_base",
@@ -615,63 +1134,126 @@ class AgentOrchestrator:
                 "args": prefetch_args,
                 "result": prefetch_res,
                 "duration_ms": prefetch_ms,
-                "status": "success",
+                "status": "error" if prefetch_has_error else "success",
             })
-            yield f"data: {json.dumps({'type': 'tool_end', 'tool': 'search_knowledge_base', 'engine': None, 'result': prefetch_res, 'duration_ms': prefetch_ms})}\n\n"
+            yield f"data: {json.dumps({'type': 'tool_end', 'tool': 'search_knowledge_base', 'engine': None, 'result': prefetch_res, 'duration_ms': prefetch_ms, 'error': prefetch_has_error})}\n\n"
 
             valid_hits = [
                 r for r in (prefetch_res or [])
                 if isinstance(r, dict) and r.get("document") and r.get("content")
             ]
             if valid_hits:
-                formatted_hits = "\n\n".join(
-                    f"[Document: {h['document']}, Page: {h.get('page', 1)}]\n{h['content']}"
-                    for h in valid_hits
-                )
+                hit_blocks = []
+                for h in valid_hits:
+                    sk = h.get("source_kind")
+                    if sk == "github_file":
+                        line_range = (
+                            f"#L{h['start_line']}-L{h['end_line']}"
+                            if h.get("start_line") and h.get("end_line") else ""
+                        )
+                        header = f"[GitHub: {h.get('path') or h['document']}{line_range}]({h.get('url') or ''})"
+                    elif sk in ("github_issue", "github_pr"):
+                        header = f"[GitHub: {h['document']}]({h.get('url') or ''})"
+                    elif sk == "url":
+                        header = f"[Source: {h['document']}]({h.get('url') or ''})"
+                    elif sk == "note":
+                        header = f"[Note: {h['document']}]"
+                    else:
+                        ocr_tag = " (OCR)" if h.get("ocr_used") else ""
+                        header = f"[Document: {h['document']}, Page: {h.get('page', 1)}{ocr_tag}]"
+                    hit_blocks.append(f"{header}\n{h['content']}")
+                formatted_hits = "\n\n".join(hit_blocks)
                 prefetched_passages_block = (
                     "\n<PreRetrievedKnowledgeBasePassages>\n"
                     f"{formatted_hits}\n"
                     "</PreRetrievedKnowledgeBasePassages>\n"
                 )
             else:
-                prefetched_passages_block = (
-                    "\n<PreRetrievedKnowledgeBasePassages>\n"
-                    "No matching passages were found for this query in the Space/session files.\n"
-                    "</PreRetrievedKnowledgeBasePassages>\n"
-                )
+                pending_sources = scope_ctx.get("pending_sources") or []
+                total_ready = int(scope_ctx.get("total_ready_chunks") or 0)
+                if pending_sources and total_ready == 0:
+                    pending_names = ", ".join(title for title, _ in pending_sources)
+                    prefetched_passages_block = (
+                        "\n<PreRetrievedKnowledgeBasePassages>\n"
+                        f"Attached Space sources ({pending_names}) are still indexing (queued/syncing), "
+                        "so no searchable chunks are ready yet. Inform the user that indexing is still in progress.\n"
+                        "</PreRetrievedKnowledgeBasePassages>\n"
+                    )
+                else:
+                    prefetched_passages_block = (
+                        "\n<PreRetrievedKnowledgeBasePassages>\n"
+                        f"Automatic pre-retrieval for {plan['queries'] or [user_prompt]} returned no direct hits, "
+                        "but this Space has indexed sources listed in <SpaceContext>. Call 'search_knowledge_base' "
+                        "with different keywords or 'read_space_source' to inspect the relevant source before "
+                        "concluding information is missing.\n"
+                        "</PreRetrievedKnowledgeBasePassages>\n"
+                    )
 
         space_block = ""
         if scope_ctx["space_name"]:
+            sources_list = space_sources
             files_list = ", ".join(scope_ctx["space_files"]) if scope_ctx["space_files"] else "None yet"
             space_block += f"\n<SpaceContext name=\"{scope_ctx['space_name']}\">\n"
             if scope_ctx["space_instruction"]:
                 space_block += f"Space Custom Instructions:\n{scope_ctx['space_instruction']}\n"
-            space_block += f"Space Knowledge Base Files: {files_list}\n"
-            if scope_ctx["space_files"]:
+            if sources_list:
+                manifest_lines = []
+                for s in sources_list[:20]:
+                    kind = s.get("kind") or "file"
+                    status = s.get("status") or "ready"
+                    chunks = int(s.get("chunks_count") or 0)
+                    pages = int(s.get("total_pages") or 1)
+                    if kind == "github_repo":
+                        branch = (s.get("config") or {}).get("branch") or "default"
+                        meta_str = f"github_repo, branch={branch}, {status}, {chunks} chunks"
+                    elif kind == "file":
+                        meta_str = f"file, {status}, {pages}p, {chunks} chunks"
+                    else:
+                        meta_str = f"{kind}, {status}, {chunks} chunks"
+                    preview = f" | Preview: {s['preview']}" if s.get("preview") else ""
+                    err = f" | Error: {s['error_message']}" if status == "error" and s.get("error_message") else ""
+                    manifest_lines.append(f"- {s['title']} ({meta_str}){preview}{err}")
+                space_block += "Space Sources:\n" + "\n".join(manifest_lines) + "\n"
+                if len(sources_list) > 20:
+                    space_block += f"... and {len(sources_list) - 20} more sources.\n"
+                if has_github_repos:
+                    space_block += (
+                        "GitHub tools ('github_list_tree', 'github_read_file', 'github_list_commits', "
+                        "'github_get_pr_or_issue') are available for live inspection of attached repositories.\n"
+                    )
+            else:
+                space_block += f"Space Knowledge Base Files: {files_list}\n"
+            if scope_ctx["space_files"] or sources_list:
                 if strict_kb_only:
                     space_block += (
-                        "STRICT KB-ONLY MODE: You MUST answer EXCLUSIVELY using the uploaded Space Knowledge Base files "
-                        "(from <PreRetrievedKnowledgeBasePassages> or additional 'search_knowledge_base' calls). "
-                        "Do NOT use outside/pretraining knowledge or web sources. If the uploaded files do not cover the "
-                        "user's question, explicitly state: 'Not covered in the Space's uploaded files.' and cite [Document: <filename>, Page: X] for all claims.\n"
+                        "STRICT KB-ONLY MODE: You MUST answer EXCLUSIVELY using the Space Knowledge Base sources "
+                        "(from <PreRetrievedKnowledgeBasePassages>, 'search_knowledge_base', 'read_space_source', or attached GitHub repo tools). "
+                        "Do NOT use outside/pretraining knowledge or general web sources. If the attached sources do not cover the "
+                        "user's question, explicitly state: 'Not covered in the Space's attached sources.' and cite the source for all claims.\n"
                     )
                 elif always_search_kb:
                     space_block += (
-                        "MANDATORY KNOWLEDGE BASE DIRECTIVE: Ground your answer in the Space Knowledge Base files first "
-                        "(using <PreRetrievedKnowledgeBasePassages> and additional 'search_knowledge_base' calls if you need "
-                        "more detail or different sections) and cite [Document: <filename>, Page: X].\n"
+                        "MANDATORY KNOWLEDGE BASE DIRECTIVE: Ground your answer in the Space Knowledge Base sources first "
+                        "(using <PreRetrievedKnowledgeBasePassages>, additional 'search_knowledge_base' calls, or 'read_space_source' "
+                        "when you need full pages/sections) and cite each source.\n"
                     )
                 else:
-                    space_block += "Use 'search_knowledge_base' when the user asks about or references files in this Space.\n"
+                    space_block += (
+                        "PROACTIVE KNOWLEDGE BASE RULE: This Space has attached sources listed above. Whenever the user's question "
+                        "could plausibly be answered, informed, or constrained by any of these sources — even if the user does not "
+                        "explicitly mention a filename — call 'search_knowledge_base' (with focused keywords) or 'read_space_source' "
+                        "(for overviews, full files, or specific pages) BEFORE answering from general knowledge or 'search_web'. "
+                        "Cite each source used.\n"
+                    )
             else:
-                space_block += "Use 'search_knowledge_base' to search and cite files inside this Space if any are added.\n"
+                space_block += "Use 'search_knowledge_base' or 'read_space_source' to search and cite sources inside this Space if any are added.\n"
             space_block += "</SpaceContext>\n"
         if scope_ctx["session_files"]:
             sess_list = ", ".join(scope_ctx["session_files"])
             space_block += (
                 f"\n<SessionUploadedFiles>\nFiles attached in this chat session: {sess_list}\n"
-                "MANDATORY SESSION FILE DIRECTIVE: You MUST call 'search_knowledge_base' FIRST when answering questions about these files "
-                "or topics they cover, and cite [Document: <filename>, Page: X].\n</SessionUploadedFiles>\n"
+                "MANDATORY SESSION FILE DIRECTIVE: You MUST call 'search_knowledge_base' or 'read_space_source' FIRST "
+                "when answering questions about these files or topics they cover, and cite [Document: <filename>, Page: X].\n</SessionUploadedFiles>\n"
             )
 
         from app.tools.clock import resolve_timezone
@@ -698,7 +1280,22 @@ class AgentOrchestrator:
             turn_context = time_context
         else:
             system_instruction = build_system_instruction(mode, space_block)
-            turn_context = build_turn_context(time_context, memory_block, prefetched_passages_block)
+            if not is_guest:
+                if not mem_ctx.get("memory_enabled"):
+                    system_instruction += "\nMemory is disabled. Do not save or recall facts or other chats."
+                else:
+                    if not mem_ctx.get("allow_learning", True):
+                        system_instruction += "\nOnly save facts on an explicit request to remember."
+                    if self.space_id and not mem_ctx.get("allow_share"):
+                        system_instruction += "\nKeep all facts in this Space. Global sharing is disabled."
+                    if not mem_ctx.get("allow_history", True):
+                        system_instruction += "\nPrevious chat lookup is disabled."
+            turn_context = build_turn_context(
+                time_context,
+                memory_block,
+                prefetched_passages_block,
+                visual_intent_hint(user_prompt),
+            )
 
         # 2. Build domain messages list
         model_spec = self.model_spec or find_model_spec(self.provider.model_id)
@@ -773,7 +1370,7 @@ class AgentOrchestrator:
             if dropped:
                 recall = (
                     " Call 'search_past_conversations' if you need something from them."
-                    if mode == "normal" and mem_ctx.get("memory_enabled", True) else ""
+                    if mode == "normal" and mem_ctx.get("memory_enabled") and mem_ctx.get("allow_history", True) else ""
                 )
                 system_instruction += (
                     f"\n<History>The {dropped} oldest messages of this chat are left out "
@@ -887,7 +1484,7 @@ class AgentOrchestrator:
                 if tool_failed and self.turn_persistence.regenerate_message_id:
                     # Failed regenerations leave the saved answer available.
                     self._live["saved"] = True
-                    yield f"data: {json.dumps({'type': 'error', 'message': text})}\n\n"
+                    yield f"data: {json.dumps({'type': 'error', 'message': text, 'code': 'tool_failed', 'retryable': True, 'request_id': self.request_id})}\n\n"
                     return
                 self._live["text"].append(text)
                 yield f"data: {json.dumps({'type': 'token', 'text': text})}\n\n"
@@ -911,11 +1508,13 @@ class AgentOrchestrator:
                 memory_off = not mem_ctx.get("memory_enabled", True)
                 filtered_decls = [
                     d for d in raw_decls
-                    if (d["name"] != "search_knowledge_base" or has_kb_docs or bool(self.space_id))
+                    if (d["name"] not in {"search_knowledge_base", "read_space_source"} or has_kb_docs or bool(self.space_id))
+                    and (d["name"] not in GITHUB_TOOL_NAMES or has_github_repos)
                     and (not strict_kb_only or d["name"] not in {"search_web", "fetch_web_page"})
                     and (not memory_off or d["name"] not in {"remember_fact", "forget_fact"})
                     and (not memory_off or d["name"] != "search_memories")
-                    and (not memory_off or d["name"] != "search_past_conversations")
+                    and ((not memory_off and bool(self.space_id)) or d["name"] not in {"update_space_progress", "get_space_progress"})
+                    and ((not memory_off and mem_ctx.get("allow_history", True)) or d["name"] != "search_past_conversations")
                     and (tool_index or d["name"] != "get_tool_result")
                 ]
                 tool_declarations = [
@@ -930,13 +1529,17 @@ class AgentOrchestrator:
         # 4. ReAct Execution Loop
         available_tools = tool_declarations
         completed_web_requests = set()
+        loaded_ui_specs = set()
         search_unavailable = False
         tool_recovery_attempted = False
         turn_persisted = False
         try:
             while True:
                 function_calls: List[Dict[str, Any]] = []
+                pre_announced_ids: set[str] = set()
+                last_svg_frames: Dict[str, str] = {}
                 text_accumulator: List[str] = []
+                history_filter = ToolHistoryOutputFilter()
                 round_text_start = len(full_text)
                 stream_failed = False
                 loop_cut: Optional[int] = None
@@ -959,13 +1562,16 @@ class AgentOrchestrator:
                 )
                 async for chunk in llm_stream:
                     if chunk.type == LLMChunkType.TOKEN and chunk.text:
-                        text_accumulator.append(chunk.text)
+                        observed_output_chars += len(chunk.text)
+                        text = history_filter.feed(chunk.text)
+                        if not text:
+                            continue
+                        text_accumulator.append(text)
                         if self._live.get("reasoning_started") is not None and self._live.get("reasoning_ended") is None:
                             self._live["reasoning_ended"] = time.perf_counter()
-                        full_text.append(chunk.text)
-                        observed_output_chars += len(chunk.text)
-                        yield f"data: {json.dumps({'type': 'token', 'text': chunk.text})}\n\n"
-                        chars_since_loop_check += len(chunk.text)
+                        full_text.append(text)
+                        yield f"data: {json.dumps({'type': 'token', 'text': text})}\n\n"
+                        chars_since_loop_check += len(text)
                         if chars_since_loop_check >= 400:
                             chars_since_loop_check = 0
                             loop_cut = find_loop("".join(text_accumulator))
@@ -978,6 +1584,20 @@ class AgentOrchestrator:
                         self._live["reasoning"].append(chunk.text)
                         observed_output_chars += len(chunk.text)
                         yield f"data: {json.dumps({'type': 'reasoning', 'text': chunk.text})}\n\n"
+                    elif chunk.type == LLMChunkType.TOOL_START and chunk.tool_call:
+                        if self._live.get("reasoning_started") is not None and self._live.get("reasoning_ended") is None:
+                            self._live["reasoning_ended"] = time.perf_counter()
+                        t_id = chunk.tool_call.get("id")
+                        t_name = chunk.tool_call.get("name", "")
+                        if t_id and t_name and t_id not in pre_announced_ids:
+                            pre_announced_ids.add(t_id)
+                            yield f"data: {json.dumps({'type': 'tool_start', 'tool': t_name, 'args': {}})}\n\n"
+                    elif chunk.type == LLMChunkType.TOOL_DELTA and chunk.tool_call:
+                        t_id = chunk.tool_call.get("id") or "svg-stream"
+                        svg_frame = extract_streamable_svg(chunk.tool_call.get("partial_args", ""))
+                        if svg_frame and last_svg_frames.get(t_id) != svg_frame["code"]:
+                            last_svg_frames[t_id] = svg_frame["code"]
+                            yield f"data: {json.dumps({'type': 'ui_stream', 'id': t_id, 'tier': 'svg', 'title': svg_frame['title'], 'code': svg_frame['code']})}\n\n"
                     elif chunk.type == LLMChunkType.TOOL_CALL and chunk.tool_call:
                         if self._live.get("reasoning_started") is not None and self._live.get("reasoning_ended") is None:
                             self._live["reasoning_ended"] = time.perf_counter()
@@ -986,20 +1606,35 @@ class AgentOrchestrator:
                             "id": call.get("id") or str(uuid.uuid4()),
                             "name": call.get("name", ""),
                             "args": call.get("args", {}),
+                            **{key: call[key] for key in ("gemini_thought_signature", "gemini_call_id") if call.get(key)},
                         })
                     elif chunk.type == LLMChunkType.USAGE and chunk.usage:
                         reported_usage = chunk.usage
                     elif chunk.type == LLMChunkType.DONE:
                         finish_reason = chunk.finish_reason
                     elif chunk.type == LLMChunkType.ERROR:
-                        yield f"data: {json.dumps({'type': 'error', 'message': f'LLM Generation Error: {chunk.error}'})}\n\n"
+                        err_payload = {
+                            "type": "error",
+                            "message": chunk.error if chunk.error_code else f"LLM Generation Error: {chunk.error}",
+                            "code": chunk.error_code or "stream_error",
+                            "retryable": True if chunk.retryable is None else chunk.retryable,
+                            "request_id": self.request_id,
+                        }
+                        yield f"data: {json.dumps(err_payload)}\n\n"
                         stream_failed = True
                         break
+
+                if not stream_failed and loop_cut is None:
+                    tail = history_filter.finish()
+                    if tail:
+                        text_accumulator.append(tail)
+                        full_text.append(tail)
+                        yield f"data: {json.dumps({'type': 'token', 'text': tail})}\n\n"
 
                 if reported_usage is not None or not stream_failed:
                     if reported_usage is None:
                         estimated_input = len(system_instruction) // 4 + sum(
-                            estimate_tokens({"content": message.content, "attachments": message.attachments})
+                            estimate_tokens({"content": message.content, "meta": {"attachments": message.attachments}})
                             for message in messages
                         )
                         observed_output_chars += sum(len(json.dumps(call["args"])) for call in function_calls)
@@ -1022,10 +1657,25 @@ class AgentOrchestrator:
 
                 recovery_note = ""
                 if not stream_failed and loop_cut is None and function_calls:
-                    action_call_count = len(function_calls)
+                    action_call_count = sum(
+                        1
+                        for call in function_calls
+                        if not (
+                            call["name"] == "get_ui_spec"
+                            and str(call.get("args", {}).get("tier") or "") not in loaded_ui_specs
+                        )
+                    )
                     if action_call_count > tools_left:
+                        logger.warning(
+                            "Tool limit reached: action_call_count=%d tools_left=%d current=%d max=%d tools=%s",
+                            action_call_count,
+                            tools_left,
+                            self.loop_limiter.current_turn,
+                            self.loop_limiter.max_turns,
+                            [call.get("name") for call in function_calls],
+                        )
                         message = "This reply reached the tool limit and could not finish."
-                        yield f"data: {json.dumps({'type': 'error', 'message': message})}\n\n"
+                        yield f"data: {json.dumps({'type': 'error', 'message': message, 'code': 'tool_limit', 'retryable': False, 'request_id': self.request_id})}\n\n"
                         stream_failed = True
                     else:
                         offered_names = {tool.name for tool in (round_tools or [])}
@@ -1042,11 +1692,14 @@ class AgentOrchestrator:
                                            self.provider.model_id, name_length,
                                            isinstance(name, str) and name in offered_names)
                             rejections.append("A tool request used an invalid or unavailable tool or arguments.")
-                        function_calls = accepted_calls
+                        # Gemini may sign only the first call in a parallel batch.
+                        # Replay the intact batch or ask for a fresh one.
+                        signed_batch = any(call.get("gemini_thought_signature") for call in function_calls)
+                        function_calls = [] if rejections and signed_batch else accepted_calls
                         if rejections:
                             if tool_recovery_attempted:
                                 message = "The model requested an invalid or unavailable tool again."
-                                yield f"data: {json.dumps({'type': 'error', 'message': message})}\n\n"
+                                yield f"data: {json.dumps({'type': 'error', 'message': message, 'code': 'invalid_tool', 'retryable': False, 'request_id': self.request_id})}\n\n"
                                 stream_failed = True
                             else:
                                 tool_recovery_attempted = True
@@ -1091,9 +1744,15 @@ class AgentOrchestrator:
                     tool_args = call["args"]
                     call_id = call["id"]
 
-                    self.loop_limiter.increment()
+                    # First UI spec lookup per tier is free; duplicate lookups count against the loop budget.
+                    spec_tier = str(tool_args.get("tier") or "") if tool_name == "get_ui_spec" else ""
+                    if tool_name == "get_ui_spec" and spec_tier and spec_tier not in loaded_ui_specs:
+                        loaded_ui_specs.add(spec_tier)
+                    else:
+                        self.loop_limiter.increment()
                     tool_start_t = time.perf_counter()
                     status = "SUCCESS"
+                    request_key = None
                     try:
                         tool_func = tool_registry.get_tool(tool_name)
                         request_key = web_request_key(tool_name, tool_args)
@@ -1114,8 +1773,9 @@ class AgentOrchestrator:
                             ))
                             continue
 
-                        # 3. Yield tool_start event to UI
-                        yield f"data: {json.dumps({'type': 'tool_start', 'tool': tool_name, 'args': tool_args})}\n\n"
+                        # 3. Yield tool_start event to UI (skip if already pre-announced during argument streaming)
+                        if call_id not in pre_announced_ids:
+                            yield f"data: {json.dumps({'type': 'tool_start', 'tool': tool_name, 'args': tool_args})}\n\n"
 
                         # 4. Parameter Sanitizer check (enforces tool gating & syntax security)
                         ParameterSanitizer.sanitize(tool_name, tool_args, is_guest=is_guest)
@@ -1127,7 +1787,17 @@ class AgentOrchestrator:
 
                         # Inject contextual DB session or user_id if tool accepts them
                         kwargs = tool_args.copy()
-                        if tool_name in ["search_knowledge_base", "remember_fact", "forget_fact", "search_memories", "search_past_conversations"]:
+                        if tool_name in {"remember_fact", "forget_fact", "search_memories", "search_past_conversations"}:
+                            if not mem_ctx.get("memory_enabled") or (
+                                tool_name == "search_past_conversations" and not mem_ctx.get("allow_history", True)
+                            ):
+                                raise ValueError("Memory unavailable for this chat")
+                            kwargs.update(space_id=self.space_id, prompt_id=self.prompt_id,
+                                          space_only=mem_ctx.get("space_only", False),
+                                          allow_learning=mem_ctx.get("allow_learning", True),
+                                          allow_share=mem_ctx.get("allow_share", False),
+                                          source_message=user_prompt)
+                        if tool_name in {"search_knowledge_base", "read_space_source", "remember_fact", "forget_fact", "search_memories", "search_past_conversations", "update_space_progress", "get_space_progress"} | GITHUB_TOOL_NAMES:
                             async with AsyncSessionLocal() as tool_db:
                                 sig = inspect.signature(tool_func)
                                 has_var_keyword = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
@@ -1147,9 +1817,16 @@ class AgentOrchestrator:
                                     **kwargs
                                 )
                                 await tool_db.commit()
+                                if tool_name == "remember_fact" and observation.get("status") == "PENDING":
+                                    # Redis only accelerates delivery. Maintenance retries committed rows.
+                                    await enqueue_memory_task("reconcile_memory", {
+                                        "memory_id": observation["memory_id"], "user_id": str(self.user_id),
+                                    })
                         else:
                             if tool_name == "get_tool_result":
                                 kwargs["tool_index"] = tool_index
+                            elif tool_name in ("get_ui_spec", "render_inline_ui", "manage_artifact") and self.session_id:
+                                kwargs["session_id"] = self.session_id
                             observation = await TimeoutSentinel.execute_with_timeout(
                                 tool_func,
                                 timeout_seconds=timeout_val,
@@ -1195,11 +1872,15 @@ class AgentOrchestrator:
                     yield f"data: {json.dumps({'type': 'tool_end', 'tool': tool_name, 'engine': engine, 'result': observation, 'duration_ms': duration_ms, 'error': tool_has_error})}\n\n"
                     if tool_name in ["remember_fact", "forget_fact"] and not tool_has_error:
                         yield f"data: {json.dumps({'type': 'memory_updated', 'tool': tool_name, 'result': observation})}\n\n"
+                    elif tool_name == "update_space_progress" and not tool_has_error:
+                        yield f"data: {json.dumps({'type': 'space_progress_updated', 'space_id': str(self.space_id), 'result': observation})}\n\n"
 
                     # Append tool observation to conversation for next model step
                     model_result = observation
                     if tool_name == "search_web" and isinstance(observation, list):
                         model_result = search_results_for_model(observation)
+                    elif tool_name in ("render_inline_ui", "manage_artifact"):
+                        model_result = ui_tool_result_for_model(tool_name, observation)
                     obs_content = json.dumps(model_result, ensure_ascii=False) if not isinstance(model_result, str) else model_result
                     messages.append(LLMMessage(
                         role=Role.TOOL,

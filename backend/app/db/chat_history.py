@@ -6,7 +6,7 @@ from app.db.models import Document, Message, Session
 
 def session_scope(user_id, *, space_id=None, quick_only=False):
     """Ownership and optional Space / Quick Chat filter for session queries."""
-    clauses = [Session.user_id == user_id]
+    clauses = [Session.user_id == user_id, Session.temporary_until.is_(None)]
     if space_id is not None:
         clauses.append(Session.space_id == space_id)
     elif quick_only:

@@ -100,11 +100,14 @@ async def invalidate_summaries(db: AsyncSession, session: DbSession, changed) ->
         session.context_summary = ""
         session.context_summary_until = None
 
+    from app.services.memory_service import refresh_branch_evidence
+    await refresh_branch_evidence(db, session.id)
     # What memory knows about this chat (the worker summarizes turns after the cursor).
     first = min(r.turn_seq or 0 for r in changed)
     cursor = session.last_summarized_turn_seq or 0
     if cursor and first > cursor:
         return
+    session.learning_progress = []
     await db.execute(
         delete(EpisodeSummary).where(
             (EpisodeSummary.session_id == session.id) & (EpisodeSummary.end_turn_seq >= first)

@@ -58,14 +58,6 @@ class LLMProviderRegistry:
                 api_key=settings.GROQ_API_KEY,
                 base_url=settings.GROQ_BASE_URL
             )
-        elif spec.provider == "aicredits":
-            return OpenAICompatibleProvider(
-                model_id=spec.id,
-                model_name=spec.model_name,
-                api_key=settings.AICREDITS_API_KEY,
-                base_url=settings.AICREDITS_BASE_URL,
-                enable_prompt_cache=spec.model_name.startswith("anthropic/claude-"),
-            )
         else:
             # Fallback to default Gemini
             return GeminiProvider(
