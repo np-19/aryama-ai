@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { toast } from 'sonner';
@@ -17,6 +18,15 @@ vi.mock('../../hooks/useComposerModel', () => ({
     thinkingMode: 'balanced',
     selectModel: vi.fn(),
     selectThinking: vi.fn(),
+  }),
+}));
+
+vi.mock('../../hooks/useFiles', () => ({
+  useUserFiles: () => ({
+    data: { items: [], total: 0, has_more: false },
+    isPending: false,
+    isError: false,
+    refetch: vi.fn(),
   }),
 }));
 
@@ -81,6 +91,27 @@ describe('ChatComposer attachments', () => {
       expect(toast.error).toHaveBeenCalledWith('huge.png is over the 20 MB limit.');
       expect(toast.error).toHaveBeenCalledWith('huge.pdf is over the 50 MB limit.');
       expect(screen.getByText('ok.pdf')).toBeInTheDocument();
+    });
+  });
+
+  it('opens an attach menu from the single paperclip button with device upload and My Files options', async () => {
+    const user = userEvent.setup();
+    useAuthStore.setState({ status: 'authenticated', token: 'tok', user: { id: 'u1', email: 'u1@aryama.ai' } });
+    renderComposer();
+
+    const attachBtn = screen.getByRole('button', { name: 'Attach files' });
+    expect(screen.queryByRole('button', { name: 'Attach from My Files' })).not.toBeInTheDocument();
+
+    await user.click(attachBtn);
+    expect(await screen.findByRole('menu', { name: 'Attach options' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Upload from device' })).toBeInTheDocument();
+    const myFilesItem = screen.getByRole('menuitem', { name: 'Choose from My Files' });
+    expect(myFilesItem).toBeInTheDocument();
+
+    await user.click(myFilesItem);
+    expect(await screen.findByRole('dialog', { name: 'Attach from My Files' })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.queryByRole('menu', { name: 'Attach options' })).not.toBeInTheDocument();
     });
   });
 });

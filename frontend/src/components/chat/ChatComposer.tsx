@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -10,17 +11,20 @@ import {
   type SyntheticEvent
 } from 'react';
 import { useNavigate } from 'react-router';
-import { CircleStop, FileText, FolderOpen, Paperclip, Send, X } from 'lucide-react';
+import { CircleStop, FileText, FolderOpen, Paperclip, Send, Upload, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { useChatStore } from '../../store/useChatStore';
 import { useUIStore } from '../../store/useUIStore';
 import { useAuthStore } from '../../store/useAuthStore';
 import { useComposerModel } from '../../hooks/useComposerModel';
+import { useFloatingDismiss } from '../../hooks/useFloating';
 import { ChatColumn } from '../layout/ChatColumn';
 import { FilePickerDialog } from '../files/FilePickerDialog';
 import { Button } from '../ui/Button';
 import { Textarea } from '../ui/Field';
+import { FloatingPanel } from '../ui/Floating';
 import { IconButton } from '../ui/IconButton';
+import { ListRow } from '../ui/ListRow';
 import { ModelSelector } from './ModelSelector';
 import { ContextUsage } from './ContextUsage';
 import { useContextUsage } from '../../hooks/useContextUsage';
@@ -87,10 +91,15 @@ export const ChatComposer = ({
   const navigate = useNavigate();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const attachBtnRef = useRef<HTMLButtonElement>(null);
+  const attachMenuRef = useRef<HTMLDivElement>(null);
   const dragDepthRef = useRef(0);
   const [temporaryMemory, setTemporaryMemory] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
+  const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   const [filePickerOpen, setFilePickerOpen] = useState(false);
+  const closeAttachMenu = useCallback(() => setAttachMenuOpen(false), []);
+  useFloatingDismiss([attachBtnRef, attachMenuRef], attachMenuOpen, closeAttachMenu);
 
   const prompt = useChatStore((state) => state.prompt);
   const setPrompt = useChatStore((state) => state.setPrompt);
@@ -438,30 +447,20 @@ export const ChatComposer = ({
           />
 
           {authenticated && (
-            <>
-              <Button
-                variant="ghost"
-                size="sm"
-                aria-label="Attach files"
-                title={`Attach up to ${MAX_UPLOAD_FILES} images (20 MB) or documents (50 MB)`}
-                onClick={() => fileInputRef.current?.click()}
-                disabled={isStreaming}
-                className="composer-attach"
-              >
-                <Paperclip aria-hidden="true" />
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                aria-label="Attach from My Files"
-                title="Attach from My Files"
-                onClick={() => setFilePickerOpen(true)}
-                disabled={isStreaming || attachments.length >= MAX_UPLOAD_FILES}
-                className="composer-attach"
-              >
-                <FolderOpen aria-hidden="true" />
-              </Button>
-            </>
+            <Button
+              ref={attachBtnRef}
+              variant="ghost"
+              size="sm"
+              aria-label="Attach files"
+              aria-haspopup="menu"
+              aria-expanded={attachMenuOpen}
+              title={`Attach up to ${MAX_UPLOAD_FILES} images (20 MB) or documents (50 MB)`}
+              onClick={() => setAttachMenuOpen((open) => !open)}
+              disabled={isStreaming}
+              className="composer-attach"
+            >
+              <Paperclip aria-hidden="true" />
+            </Button>
           )}
 
           <ModelSelector spaceId={spaceId} spaceModelId={spaceModelId} />
@@ -541,13 +540,55 @@ export const ChatComposer = ({
         </ChatColumn>
       )}
       {authenticated && (
-        <FilePickerDialog
-          open={filePickerOpen}
-          onClose={() => setFilePickerOpen(false)}
-          onSelect={attachExistingFiles}
-          supportsVision={supportsVision}
-          maxSelect={Math.max(0, MAX_UPLOAD_FILES - attachments.length)}
-        />
+        <>
+          <FloatingPanel
+            open={attachMenuOpen && !isStreaming}
+            anchorRef={attachBtnRef}
+            panelRef={attachMenuRef}
+            width={224}
+            height={92}
+            className="p-1"
+          >
+            <div role="menu" aria-label="Attach options">
+              <ListRow
+                role="menuitem"
+                density="default"
+                className="cursor-pointer"
+                onClick={() => {
+                  setAttachMenuOpen(false);
+                  fileInputRef.current?.click();
+                }}
+              >
+                <Upload className="size-4 shrink-0 text-muted" aria-hidden="true" />
+                <span className="min-w-0 flex-1 truncate text-small font-medium text-ink">
+                  Upload from device
+                </span>
+              </ListRow>
+              <ListRow
+                role="menuitem"
+                density="default"
+                className="cursor-pointer disabled:cursor-not-allowed disabled:opacity-45"
+                disabled={attachments.length >= MAX_UPLOAD_FILES}
+                onClick={() => {
+                  setAttachMenuOpen(false);
+                  setFilePickerOpen(true);
+                }}
+              >
+                <FolderOpen className="size-4 shrink-0 text-muted" aria-hidden="true" />
+                <span className="min-w-0 flex-1 truncate text-small font-medium text-ink">
+                  Choose from My Files
+                </span>
+              </ListRow>
+            </div>
+          </FloatingPanel>
+          <FilePickerDialog
+            open={filePickerOpen}
+            onClose={() => setFilePickerOpen(false)}
+            onSelect={attachExistingFiles}
+            supportsVision={supportsVision}
+            maxSelect={Math.max(0, MAX_UPLOAD_FILES - attachments.length)}
+          />
+        </>
       )}
     </div>
   );
