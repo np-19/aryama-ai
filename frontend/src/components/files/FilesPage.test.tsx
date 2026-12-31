@@ -90,4 +90,59 @@ describe('FilesPage', () => {
       expect(apiRequest).toHaveBeenCalledWith('/api/files/f1', { method: 'DELETE' });
     });
   });
+
+  it('uses custom Select for sorting and SearchField for filtering', async () => {
+    const user = userEvent.setup();
+    vi.mocked(apiRequest).mockImplementation((async (url: string) => {
+      if (url.startsWith('/api/files')) {
+        return {
+          items: [],
+          total: 0,
+          has_more: false,
+          summary: {
+            used_bytes: 0,
+            pending_bytes: 0,
+            quota_bytes: 500 * 1024 * 1024,
+            file_count: 0,
+            pending_count: 0,
+            max_files: 500,
+            by_origin: {
+              space_file: { bytes: 0, count: 0 },
+              chat_document: { bytes: 0, count: 0 },
+              chat_image: { bytes: 0, count: 0 },
+              generated_output: { bytes: 0, count: 0 },
+            },
+          },
+        };
+      }
+      return [];
+    }) as typeof apiRequest);
+
+    renderFiles();
+
+    const sortTrigger = screen.getByRole('combobox', { name: 'Sort files' });
+    expect(sortTrigger).toHaveTextContent('Largest first');
+
+    await user.click(sortTrigger);
+    const listbox = await screen.findByRole('listbox', { name: 'Sort files' });
+    expect(listbox).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Largest first' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Newest first' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Oldest first' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Name (A–Z)' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('option', { name: 'Newest first' }));
+    expect(sortTrigger).toHaveTextContent('Newest first');
+
+    await waitFor(() => {
+      expect(vi.mocked(apiRequest).mock.calls.some(([url]) => String(url).includes('sort=newest'))).toBe(true);
+    });
+
+    const searchInput = screen.getByRole('textbox', { name: 'Search files' });
+    await user.type(searchInput, 'notes');
+
+    await waitFor(() => {
+      expect(vi.mocked(apiRequest).mock.calls.some(([url]) => String(url).includes('q=notes'))).toBe(true);
+    });
+  });
 });

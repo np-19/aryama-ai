@@ -5,7 +5,6 @@ import {
   FileText,
   FolderPlus,
   Image as ImageIcon,
-  Search,
   Sparkles,
   Trash2,
 } from 'lucide-react';
@@ -20,7 +19,7 @@ import { formatBytes, formatRelative } from '../../lib/format';
 import type { StorageOrigin, UserFileItem } from '../../types/api';
 import { Button } from '../ui/Button';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
-import { Input } from '../ui/Field';
+import { SearchField, Select } from '../ui/Field';
 import { IconButton } from '../ui/IconButton';
 import { Skeleton } from '../ui/Skeleton';
 import { Tag } from '../ui/Tag';
@@ -40,6 +39,13 @@ const ORIGIN_BADGE: Record<StorageOrigin, string> = {
   chat_image: 'Image',
   generated_output: 'Generated',
 };
+
+const SORT_OPTIONS: ReadonlyArray<{ value: 'largest' | 'newest' | 'oldest' | 'name'; label: string }> = [
+  { value: 'largest', label: 'Largest first' },
+  { value: 'newest', label: 'Newest first' },
+  { value: 'oldest', label: 'Oldest first' },
+  { value: 'name', label: 'Name (A–Z)' },
+];
 
 function fileIcon(item: UserFileItem) {
   if (item.origin === 'generated_output') return <Sparkles className="size-4 text-muted" aria-hidden="true" />;
@@ -162,27 +168,23 @@ export const FilesPage = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted" />
-            <Input
+          <div className="w-48 sm:w-56">
+            <SearchField
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search files…"
               aria-label="Search files"
-              className="w-48 pl-9 sm:w-56"
             />
           </div>
-          <select
-            aria-label="Sort files"
-            value={sort}
-            onChange={(e) => setSort(e.target.value as typeof sort)}
-            className="ui-input-field"
-          >
-            <option value="largest">Largest first</option>
-            <option value="newest">Newest first</option>
-            <option value="oldest">Oldest first</option>
-            <option value="name">Name (A–Z)</option>
-          </select>
+          <div className="w-44 shrink-0">
+            <Select
+              aria-label="Sort files"
+              size="md"
+              value={sort}
+              onChange={(val) => setSort(String(val) as typeof sort)}
+              options={SORT_OPTIONS}
+            />
+          </div>
         </div>
       </div>
 

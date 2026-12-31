@@ -6,6 +6,7 @@ import { useSpaces } from '../../hooks/useSpaces';
 import type { UserFileItem } from '../../types/api';
 import { Button } from '../ui/Button';
 import { DialogHeader } from '../ui/DialogHeader';
+import { FieldLabel, Select } from '../ui/Field';
 import { Modal } from '../ui/Modal';
 
 export interface SaveToSpaceDialogProps {
@@ -52,20 +53,16 @@ export const SaveToSpaceDialog = ({ file, onClose }: SaveToSpaceDialogProps) => 
         ) : spaces.length === 0 ? (
           <p className="text-small text-muted">Create a Space first to save files to it.</p>
         ) : (
-          <label className="block space-y-1.5 text-small">
-            <span className="font-medium text-ink">Destination Space</span>
-            <select
+          <div className="space-y-1.5">
+            <FieldLabel htmlFor="save-to-space-select">Destination Space</FieldLabel>
+            <Select
+              id="save-to-space-select"
+              aria-label="Destination Space"
               value={targetSpaceId}
-              onChange={(e) => setSelectedSpaceId(e.target.value)}
-              className="ui-input-field w-full"
-            >
-              {spaces.map((space) => (
-                <option key={space.id} value={space.id}>
-                  {space.name}
-                </option>
-              ))}
-            </select>
-          </label>
+              onChange={(val) => setSelectedSpaceId(String(val))}
+              options={spaces.map((space) => ({ value: space.id, label: space.name }))}
+            />
+          </div>
         )}
       </div>
       <div className="workspace-dialog-footer justify-end!">
