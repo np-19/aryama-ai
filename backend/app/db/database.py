@@ -6,10 +6,12 @@ from app.core.config import settings
 # Create async engine with connection pooling
 engine = create_async_engine(
     settings.ASYNC_DATABASE_URL,
+    connect_args=settings.ASYNC_DATABASE_CONNECT_ARGS,
     hide_parameters=True,
-    pool_size=10,
-    max_overflow=20,
-    pool_recycle=3600
+    pool_pre_ping=True,
+    pool_size=settings.DB_POOL_SIZE,
+    max_overflow=settings.DB_MAX_OVERFLOW,
+    pool_recycle=settings.DB_POOL_RECYCLE,
 )
 
 # Async session factory

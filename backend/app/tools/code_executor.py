@@ -167,6 +167,22 @@ def _collect_images(work: Path, prefix: str, private=None) -> list[str]:
 )
 def execute_python_code(code: str, *, staged=(), responses=(), exports=None) -> dict:
     prefix = f"plot_{uuid.uuid4().hex}"
+    if settings.CODE_EXEC_BACKEND == "e2b":
+        from app.tools.e2b_sandbox import execute_in_e2b
+
+        return execute_in_e2b(
+            code,
+            staged=staged,
+            responses=responses,
+            exports=exports,
+            prefix=prefix,
+            runner_path=RUNNER,
+            timeout_seconds=TIMEOUT_SECONDS,
+            output_limit=OUTPUT_LIMIT,
+            image_limit=IMAGE_LIMIT,
+            image_bytes_limit=IMAGE_BYTES_LIMIT,
+            image_signatures=IMAGE_SIGNATURES,
+        )
     result = {"stdout": "", "stderr": "", "exit_code": -1, "images": []}
     try:
         settings.PLOTS_DIR.mkdir(parents=True, exist_ok=True)
@@ -210,8 +226,9 @@ def execute_python_code(code: str, *, staged=(), responses=(), exports=None) -> 
                     if remaining < 0 or len(exports) >= 8:
                         raise ValueError("Output limit exceeded (8 files, 25 MiB)")
                     exports[file.name] = file.read_bytes()
-            if not (staged or responses) or (exports is not None and process.returncode == 0):
-                result["images"] = _collect_images(work, prefix, exports if staged or responses else None)
+            private_plots = exports if (exports is not None and (staged or responses or settings.STORAGE_DRIVER == "s3")) else None
+            if (not (staged or responses) and private_plots is None) or (exports is not None and process.returncode == 0):
+                result["images"] = _collect_images(work, prefix, private_plots)
             if process.returncode != 0:
                 result["error"] = {
                     -signal.SIGXCPU: "Execution timed out: CPU time limit exceeded (10s cap).",

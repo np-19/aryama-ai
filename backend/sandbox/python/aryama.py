@@ -1,10 +1,14 @@
 """Local helpers for staged data. No credentials or live sockets."""
 import json
+import os
 from pathlib import Path
+
+_INPUT = Path(os.environ.get("ARYAMA_INPUT_DIR", "/input"))
+_OUTPUT = Path(os.environ.get("ARYAMA_OUTPUT_DIR", "/output"))
 
 
 def files():
-    return json.loads(Path("/input/index.json").read_text())
+    return json.loads((_INPUT / "index.json").read_text())
 
 
 def path(name):
@@ -22,7 +26,7 @@ def read(name, limit=10000):
 def output(name):
     if not name or name.startswith(".") or Path(name).name != name:
         raise ValueError("Expected a filename")
-    return str(Path("/output") / name)
+    return str(_OUTPUT / name)
 
 
 def write(name, data):
@@ -31,8 +35,8 @@ def write(name, data):
 
 
 def display_image(image):
-    image.save("/output/inspect.png")
+    image.save(str(_OUTPUT / "inspect.png"))
 
 
 def result(index=0):
-    return json.loads(Path("/input/results.json").read_text())[index]
+    return json.loads((_INPUT / "results.json").read_text())[index]

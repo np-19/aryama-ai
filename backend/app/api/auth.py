@@ -30,8 +30,8 @@ def set_refresh_cookie(response: Response, refresh_token: str) -> None:
         key="refreshToken",
         value=refresh_token,
         httponly=True,
-        samesite="lax",
-        secure=(settings.ENV == "production"),
+        samesite=settings.RESOLVED_COOKIE_SAMESITE,
+        secure=settings.RESOLVED_COOKIE_SECURE,
         max_age=COOKIE_MAX_AGE,
         path="/"
     )
@@ -39,6 +39,9 @@ def set_refresh_cookie(response: Response, refresh_token: str) -> None:
 def clear_refresh_cookie(response: Response) -> None:
     response.delete_cookie(
         key="refreshToken",
+        httponly=True,
+        samesite=settings.RESOLVED_COOKIE_SAMESITE,
+        secure=settings.RESOLVED_COOKIE_SECURE,
         path="/"
     )
 

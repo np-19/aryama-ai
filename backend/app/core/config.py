@@ -1,29 +1,90 @@
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from typing import List, Literal, Optional
+from typing import Any, List, Literal, Optional
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent  # Backend root
+_PG_SSL_MODES = {"disable", "allow", "prefer", "require", "verify-ca", "verify-full"}
+
+
+def _parse_async_database_url(raw_url: str) -> tuple[str, dict[str, Any]]:
+    url = raw_url
+    if url.startswith("postgres://"):
+        url = url.replace("postgres://", "postgresql+asyncpg://", 1)
+    elif url.startswith("postgresql://") and not url.startswith("postgresql+asyncpg://"):
+        url = url.replace("postgresql://", "postgresql+asyncpg://", 1)
+
+    parts = urlsplit(url)
+    if not parts.query:
+        return url, {}
+
+    connect_args: dict[str, Any] = {}
+    kept_params: list[tuple[str, str]] = []
+    for key, value in parse_qsl(parts.query, keep_blank_values=True):
+        lower = key.lower()
+        if lower == "channel_binding":
+            continue
+        if lower == "sslmode":
+            mode = value.strip().lower()
+            if mode in _PG_SSL_MODES:
+                connect_args["ssl"] = False if mode == "disable" else mode
+            continue
+        kept_params.append((key, value))
+
+    cleaned = urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(kept_params), parts.fragment))
+    return cleaned, connect_args
+
 
 class Settings(BaseSettings):
     ENV: str = "development"
     PORT: int = 8000
     FRONTEND_URL: str = "http://localhost:5173"
-    
+    CORS_ALLOWED_ORIGINS: str = ""
+    COOKIE_SAMESITE: Literal["lax", "strict", "none"] | None = None
+    COOKIE_SECURE: bool | None = None
+
     SQL_LOGGING: bool = False
 
     # Database
     DATABASE_URL: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/gemini_agent"
+    DB_POOL_SIZE: int = Field(default=5, ge=1, le=50)
+    DB_MAX_OVERFLOW: int = Field(default=10, ge=0, le=50)
+    DB_POOL_RECYCLE: int = Field(default=1800, ge=60)
 
     @property
     def ASYNC_DATABASE_URL(self) -> str:
-        url = self.DATABASE_URL
-        if url.startswith("postgres://"):
-            return url.replace("postgres://", "postgresql+asyncpg://", 1)
-        if url.startswith("postgresql://") and not url.startswith("postgresql+asyncpg://"):
-            return url.replace("postgresql://", "postgresql+asyncpg://", 1)
-        return url
+        cleaned, _ = _parse_async_database_url(self.DATABASE_URL)
+        return cleaned
+
+    @property
+    def ASYNC_DATABASE_CONNECT_ARGS(self) -> dict[str, Any]:
+        _, connect_args = _parse_async_database_url(self.DATABASE_URL)
+        return connect_args
+
+    @property
+    def RESOLVED_COOKIE_SAMESITE(self) -> Literal["lax", "strict", "none"]:
+        return self.COOKIE_SAMESITE or "lax"
+
+    @property
+    def RESOLVED_COOKIE_SECURE(self) -> bool:
+        if self.COOKIE_SECURE is not None:
+            return self.COOKIE_SECURE
+        return self.ENV == "production" or self.RESOLVED_COOKIE_SAMESITE == "none"
+
+    @property
+    def CORS_ORIGINS(self) -> list[str]:
+        candidates = [self.FRONTEND_URL, *self.CORS_ALLOWED_ORIGINS.split(",")]
+        if self.ENV != "production":
+            candidates.extend(("http://localhost:5173", "http://localhost:5174", "http://localhost:3000"))
+        seen: set[str] = set()
+        origins: list[str] = []
+        for raw in candidates:
+            origin = raw.strip().rstrip("/")
+            if origin and origin not in seen:
+                seen.add(origin)
+                origins.append(origin)
+        return origins
     
     # Redis Task Queue
     REDIS_URL: str = "redis://localhost:6379"
@@ -107,6 +168,8 @@ class Settings(BaseSettings):
             }
         ):
             raise ValueError("JWT_SECRET must be set to a strong secret when ENV=production.")
+        if self.COOKIE_SAMESITE == "none" and self.COOKIE_SECURE is False:
+            raise ValueError("COOKIE_SAMESITE=none requires COOKIE_SECURE=true.")
         return self
 
     @model_validator(mode="after")
@@ -162,6 +225,32 @@ class Settings(BaseSettings):
     TOOL_TIMEOUT_SECONDS: float = 15.0
     CODE_EXEC_MEMORY_LIMIT_MB: int = 4096
     PYTHON_SANDBOX_BIN: str | None = None
+    CODE_EXEC_BACKEND: Literal["bwrap", "e2b"] = "bwrap"
+    E2B_API_KEY: SecretStr = SecretStr("")
+    E2B_TEMPLATE: str = "code-interpreter"
+    E2B_TIMEOUT_SECONDS: int = Field(default=60, ge=15, le=300)
+
+    # Office Preview & Remote LibreOffice (Gotenberg)
+    OFFICE_PREVIEW_MODE: Literal["sandbox", "direct"] = "sandbox"
+    GOTENBERG_URL: str = ""
+    GOTENBERG_USERNAME: str = ""
+    GOTENBERG_PASSWORD: SecretStr = SecretStr("")
+    GOTENBERG_TIMEOUT_SECONDS: float = Field(default=30.0, gt=0, le=120)
+
+    @model_validator(mode="after")
+    def validate_cloud_backends(self):
+        if self.GOTENBERG_URL:
+            url = urlsplit(self.GOTENBERG_URL)
+            if (url.scheme not in {"http", "https"} or not url.hostname or url.port == 0
+                    or url.username is not None or url.query or url.fragment
+                    or any(c.isspace() for c in self.GOTENBERG_URL)):
+                raise ValueError("GOTENBERG_URL must be an HTTP(S) URL without credentials, query or fragment.")
+            self.GOTENBERG_URL = self.GOTENBERG_URL.rstrip("/")
+        if bool(self.GOTENBERG_USERNAME) != bool(self.GOTENBERG_PASSWORD.get_secret_value()):
+            raise ValueError("Set GOTENBERG_USERNAME and GOTENBERG_PASSWORD together, or leave both empty.")
+        if self.CODE_EXEC_BACKEND == "e2b" and not self.E2B_API_KEY.get_secret_value().strip():
+            raise ValueError("CODE_EXEC_BACKEND=e2b requires E2B_API_KEY.")
+        return self
 
     # GitHub App Integration (Optional)
     GITHUB_APP_ID: str = ""
