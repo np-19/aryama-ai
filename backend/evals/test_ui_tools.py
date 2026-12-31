@@ -270,11 +270,11 @@ def test_visual_intent_hint_routes_svg_mermaid_widget_and_skips_plain_chat():
     assert visual_intent_hint("ok") == ""
 
 
-def test_system_prompt_has_high_recall_genui_guidance():
+def test_system_prompt_prioritizes_requested_format():
     from app.orchestrator.prompts import build_system_instruction
 
     prompt = build_system_instruction("normal")
-    assert "False positives are acceptable; false negatives are not" in prompt
+    assert "Follow the user's requested format first" in prompt
     assert "If the user asks to present the answer as a table" in prompt
     assert "Keep the table outside code fences." in prompt
     assert "visual and interactive AI assistant" in prompt
@@ -313,3 +313,28 @@ def test_render_inline_ui_not_registered_in_tool_registry():
     assert tool_registry.get_tool("render_inline_ui") is None
     assert tool_registry.get_tool("get_ui_spec") is not None
     assert tool_registry.get_tool("manage_artifact") is not None
+
+@pytest.mark.parametrize("message, expected", [
+    ("Explain the upload pipeline", "ArchitectureFlow"),
+    ("Draw a branching end-to-end pipeline", "```svg"),
+    ("Draw the interactive pipeline as SVG", "```svg"),
+    ("Let me tweak inputs to an interactive data pipeline", "```widget"),
+])
+def test_pipeline_routing(message, expected):
+    from app.presentation.ui_specs import visual_intent_hint
+
+    assert expected in visual_intent_hint(message)
+
+
+@pytest.mark.parametrize("available", [True, False])
+def test_artifact_guidance_matches_capabilities(available):
+    from app.orchestrator.prompts import build_prompts
+
+    system, context = build_prompts(
+        mode="guest", space_block="", memory_block="", mem_ctx={}, in_space=False,
+        client_timezone=None, user_prompt="Build a timer app",
+        prefetched_passages_block="", lookup_query=None, artifacts_available=available,
+    )
+    for prompt in (system, context):
+        assert ("manage_artifact" in prompt) == available
+        assert ("get_ui_spec" in prompt) == available

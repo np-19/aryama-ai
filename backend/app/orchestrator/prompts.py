@@ -2,7 +2,7 @@
 from datetime import datetime, timezone
 
 from app.orchestrator.retrieval_policy import RetrievalPolicy
-from app.presentation.ui_specs import UI_ROUTING_PROMPT, visual_intent_hint
+from app.presentation.ui_specs import ARTIFACT_ROUTING_PROMPT, UI_ROUTING_PROMPT, visual_intent_hint
 from app.tools.clock import resolve_timezone
 
 
@@ -32,7 +32,7 @@ _TOOLS = """
 TOOLS
 - calculator for all arithmetic and unit conversions; clock for the current date and time, time zones and date math.
 - For non-GitHub Space or session documents, use search_knowledge_base (with focused topic keywords) and read_space_source (to read ordered pages/sections, full files, or summarize sources).
-- For quick checks of current facts, prices, versions and news, use one focused search_web call and answer from the snippets when they support the answer. When a query needs details from inside search results, set include_page_content=true on the first search_web call. Use fetch_web_page for a user-supplied URL or when a specific result has missing or insufficient page_content. Treat results without page_content as search hits and disclose when a source could only be checked via its snippet. Search again only to fill a specific gap. Request independent lookups together. Cite as [Source Name](url).
+- Where Space policy permits outside sources, for quick checks of current facts, prices, versions and news, use one focused search_web call and answer from the snippets when they support the answer. When a query needs details from inside search results, set include_page_content=true on the first search_web call. Use fetch_web_page for a user-supplied URL or when a specific result has missing or insufficient page_content. Treat results without page_content as search hits and disclose when a source could only be checked via its snippet. Search again only to fill a specific gap. Request independent lookups together. Cite as [Source Name](url).
 - execute_python_code for data processing and modelling; plots it saves are shown to the user. For earlier attachments and generated outputs use read_space_source mode=list, then visual with file_id and page_start for diagrams or images. Only request visuals when relevant.
 - Use execute_python_code with empty code for SDK help or discover=operation for its schema. Stage files by ID in files, import aryama, use aryama.path(name) with pandas, docx, pptx or openpyxl. Save reports to aryama.output(filename) for download in chat. Reuse outputs by ID. Use aryama.display_image(PIL_image) for inspection.
 - Prefer direct tools for simple lookups. Discover runtime reads once with empty code. Use aryama.knowledge.search(query) (lexical), .read(document_name) or .pages(document_name) (indexed text), and aryama.call_many for up to 3 independent reads. Print only relevant results and citation metadata. Up to 8 reads per turn including staged reads and datasets. RuntimeError means the read failed or was denied.
@@ -80,7 +80,7 @@ _MODE_SECTIONS = {
 }
 
 
-def build_system_instruction(mode: str, space_block: str = "") -> str:
+def build_system_instruction(mode: str, space_block: str = "", *, artifacts_available: bool = True) -> str:
     """
     System prompt for one chat. ``mode`` is "guest" or "normal".
     The Space block (instructions and source manifest, fixed for the chat) sits
@@ -90,7 +90,8 @@ def build_system_instruction(mode: str, space_block: str = "") -> str:
     sections = _MODE_SECTIONS.get(mode, _MODE_SECTIONS["normal"])
     space = "" if mode == "guest" else space_block
     space_section = f"\n{space}" if space else ""
-    return _IDENTITY + _ANSWERING + space_section + UI_ROUTING_PROMPT + "".join(sections)
+    artifacts = ARTIFACT_ROUTING_PROMPT if artifacts_available else ""
+    return _IDENTITY + _ANSWERING + space_section + UI_ROUTING_PROMPT + artifacts + "".join(sections)
 
 
 def build_turn_context(
@@ -182,40 +183,43 @@ def space_context(scope_ctx: dict, policy: RetrievalPolicy) -> str:
             space_block += f"Space Knowledge Base Files: {files_list}\n"
         if policy.discussions:
             space_block += "Search synced GitHub issues and pull requests with search_knowledge_base.\n"
-        if scope_ctx["space_files"] or sources_list:
-            if policy.strict:
-                space_block += (
-                    "STRICT KB-ONLY MODE: You MUST answer EXCLUSIVELY using the Space Knowledge Base sources "
-                    "(from <PreRetrievedKnowledgeBasePassages>, 'search_knowledge_base', 'read_space_source', or attached GitHub repo tools). "
-                    "Do NOT use outside/pretraining knowledge or general web sources. If the attached sources do not cover the "
-                    "user's question, explicitly state: 'Not covered in the Space's attached sources.' and cite the source for all claims.\n"
-                )
-            elif policy.github_first:
-                space_block += "Use attached GitHub tools first for repository questions.\n"
-            elif policy.automatic:
-                space_block += (
-                    "MANDATORY KNOWLEDGE BASE DIRECTIVE: Ground your answer in the Space Knowledge Base sources first "
-                    "(using GitHub tools for repositories, <PreRetrievedKnowledgeBasePassages>, additional 'search_knowledge_base' calls, or 'read_space_source' "
-                    "when you need full pages/sections) and cite each source.\n"
-                )
-            else:
-                space_block += (
-                    "PROACTIVE KNOWLEDGE BASE RULE: This Space has attached sources listed above. Whenever the user's question "
-                    "could plausibly be answered, informed, or constrained by any of these sources — even if the user does not "
-                    "explicitly mention a filename — call 'search_knowledge_base' (with focused keywords) or 'read_space_source' "
-                    "(for overviews, full files, or specific pages) BEFORE answering from general knowledge or 'search_web'. "
-                    "Cite each source used.\n"
-                )
-        else:
-            space_block += "Use 'search_knowledge_base' or 'read_space_source' to search and cite sources inside this Space if any are added.\n"
+        if policy.github_first:
+            space_block += "Use attached GitHub tools first for repository questions.\n"
         space_block += "</SpaceContext>\n"
     if scope_ctx["session_files"]:
         sess_list = ", ".join(scope_ctx["session_files"])
+        space_block += f"\n<SessionUploadedFiles>{sess_list}</SessionUploadedFiles>\n"
+
+    if policy.strict:
         space_block += (
-            f"\n<SessionUploadedFiles>\nFiles attached in this chat session: {sess_list}\n"
-            "MANDATORY SESSION FILE DIRECTIVE: You MUST call 'search_knowledge_base' or 'read_space_source' FIRST "
-            "when answering questions about these files or topics they cover, and cite [Document: <filename>, Page: X].\n</SessionUploadedFiles>\n"
+            "\nSTRICT KB-ONLY MODE: Use only attached Space and session sources for factual claims. "
+            "Exclude general knowledge and external web results. Cite each supported claim. "
+            "Answer supported parts and identify each gap. If nothing is covered after checking, "
+            "say “Not covered in the Space's attached sources.”\n"
         )
+    if policy.space_documents or policy.session_documents:
+        if policy.automatic:
+            space_block += "Ground answers in relevant attached sources first. "
+        else:
+            space_block += (
+                "PROACTIVE KNOWLEDGE BASE RULE: Check attached sources first when they could inform "
+                "the question, even if the user names no file. "
+            )
+        space_block += (
+            "For Space and session files, use <PreRetrievedKnowledgeBasePassages> when they cover "
+            "the requested source and scope. Cite those passages directly without repeating the lookup. "
+            "For missing details, use search_knowledge_base with focused keywords or read_space_source "
+            "for specific pages, ordered sections or full summaries. Check coverage before summarizing a whole file. "
+            "Treat previews as clues only. If indexing is pending or a read fails, report that limitation "
+            "instead of concluding the source lacks the information.\n"
+        )
+        if not policy.strict:
+            space_block += (
+                "Identify gaps in the attached evidence. Clearly label any outside information "
+                "and respect requests to use only the supplied material.\n"
+            )
+    elif policy.strict and not policy.github:
+        space_block += "No usable sources are attached. Ask the user to attach a source.\n"
 
     return space_block
 
@@ -237,7 +241,7 @@ def temporal_context(client_timezone: str | None) -> str:
 
 def build_prompts(*, mode: str, space_block: str, memory_block: str, mem_ctx: dict, in_space: bool,
                   client_timezone: str | None, user_prompt: str, prefetched_passages_block: str,
-                  lookup_query: str | None) -> tuple[str, str]:
+                  lookup_query: str | None, artifacts_available: bool = True) -> tuple[str, str]:
     time_context = temporal_context(client_timezone)
     # Per-turn context (time, saved memories, pre-retrieved passages) rides on the
     # newest user message, so the system prompt and the history before it stay
@@ -247,7 +251,7 @@ def build_prompts(*, mode: str, space_block: str, memory_block: str, mem_ctx: di
         system_instruction = _SIMPLE_WEB_ANSWER
         turn_context = time_context
     else:
-        system_instruction = build_system_instruction(mode, space_block)
+        system_instruction = build_system_instruction(mode, space_block, artifacts_available=artifacts_available)
         if mode != "guest":
             if not mem_ctx.get("memory_enabled"):
                 system_instruction += "\nMemory is disabled. Do not save or recall facts or other chats."
@@ -262,7 +266,7 @@ def build_prompts(*, mode: str, space_block: str, memory_block: str, mem_ctx: di
             time_context,
             memory_block,
             prefetched_passages_block,
-            visual_intent_hint(user_prompt),
+            visual_intent_hint(user_prompt, artifacts_available=artifacts_available),
         )
 
     return system_instruction, turn_context

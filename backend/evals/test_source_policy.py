@@ -64,3 +64,23 @@ def test_space_policy_matrix(connected, chunks, files, strict, auto):
     assert ("github_search_code" in prompt) == connected
     assert ("synced GitHub issues" in prompt) == bool(chunks)
     assert ("STRICT KB-ONLY" in prompt) == strict
+
+
+@pytest.mark.parametrize("strict", [True, False])
+def test_session_evidence_can_satisfy_retrieval(strict):
+    scope = dict(space_name="Demo", space_instruction="", session_files=["guide.pdf"],
+                 space_files=[], strict_kb_only=strict)
+    prompt = space_context(scope, RetrievalPolicy.from_scope(scope, in_space=True))
+    assert "guide.pdf" in prompt
+    assert "without repeating the lookup" in prompt
+    assert "indexing is pending" in prompt
+    assert ("Answer supported parts" in prompt) == strict
+    assert ("label any outside information" in prompt) != strict
+
+
+def test_strict_empty_space_keeps_source_restriction():
+    scope = dict(space_name="Demo", space_instruction="", session_files=[],
+                 space_files=[], strict_kb_only=True)
+    prompt = space_context(scope, RetrievalPolicy.from_scope(scope, in_space=True))
+    assert "STRICT KB-ONLY" in prompt
+    assert "attach a source" in prompt

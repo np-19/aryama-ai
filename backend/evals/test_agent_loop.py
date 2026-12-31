@@ -435,11 +435,13 @@ async def test_venice_dolphin_plain_chat_does_not_send_tool_fields():
     dispatch = AsyncMock()
     with patch("app.providers.openai_provider.httpx.AsyncClient", _make_mock_stream_client(stream, requests)):
         events = await _run_signed_in_web(
-            provider, dispatch, AsyncMock(return_value="reply-id"), AsyncMock(), prompt="hi",
+            provider, dispatch, AsyncMock(return_value="reply-id"), AsyncMock(), prompt="Build a timer app",
         )
 
     payload, = requests
     assert payload["model"] == model
     assert "tools" not in payload and "tool_choice" not in payload
+    assert "manage_artifact" not in json.dumps(payload["messages"])
+    assert "self-contained source code" in json.dumps(payload["messages"])
     dispatch.assert_not_awaited()
     assert events[-1]["type"] == "done"

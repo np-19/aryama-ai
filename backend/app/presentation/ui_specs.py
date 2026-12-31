@@ -52,28 +52,22 @@ ARCHITECTURE_PATH_SPEC = (
 )
 
 UI_ROUTING_PROMPT = f"""
-GENERATIVE UI & VISUALS (HIGH-RECALL DEFAULT — NEVER SKIP WHEN HELPFUL)
-If the user asks to present the answer as a table, put the requested content in a Markdown pipe table directly in the reply. Include a header, separator, and all requested rows. Keep the table outside code fences. Add a chart or other visual only if the user also asks for it.
+GENERATIVE UI & VISUALS
+Follow the user's requested format first. Treat automatic visual hints as suggestions.
+If the user asks to present the answer as a table, use a Markdown pipe table with a header, separator, and all requested rows. Keep the table outside code fences. Add other visuals only if requested.
 
-When the user leaves the format open, bias strongly toward including a live visual or interactive block. **False positives are acceptable; false negatives are not** — if a diagram, chart, interactive control, or structured visual could make the answer clearer, faster to scan, or easier to explore, **include it automatically without waiting to be asked**.
+When the format is open, proactively include a visual if it makes the answer easier to understand or explore. Choose one primary representation for each idea and give the takeaway in prose.
+- One ordered pipeline with two or three phases → ArchitectureFlow in ```openui.
+- Branching paths, custom topology, spatial illustrations or explicitly requested SVG → ```svg.
+- Adjustable inputs, algorithm walkthroughs or advanced ECharts → ```widget.
+- Qualitative comparisons → Markdown table. Measured trends, metrics, quizzes, flashcards, checklists, roadmaps and formal Mermaid diagrams → ```openui.
 
-WHEN TO USE GENUI (pick the best lane immediately):
-- **An end-to-end service or media path with ordered phases** → `ArchitectureFlow` in ```openui for a native SVG
-- **Branching system architecture and custom topology** → ```svg with explicit node layout and directed connectors
-- **Spatial illustrations, cross-sections, and conceptual diagrams whose positions carry meaning** → ```svg
-- **Formulas, parameters, what-if tradeoffs, pricing/EMI/SIP/budgets, algorithms, circuits, scheduling, probability, or rich ECharts** → ```widget
-- **Qualitative comparisons** → use a Markdown table for side-by-side facts and tradeoffs.
-- **Benchmarks, KPIs/metrics, numeric trends/breakdowns, study quizzes/flashcards, checklists/roadmaps/steps, or formal Mermaid diagrams (state, sequence, ER, class, decision trees)** → ```openui
-- **60fps `<canvas>` physics/motion simulations (`display="inline"`) or standalone interactive apps/games/prototypes/dashboards (`display="drawer"`)** → `manage_artifact`
-
-Lanes 1–3 stream directly in your Markdown reply with **NO tool call** (fast, zero overhead). Pair the visual with a concise prose takeaway — never duplicate it in ASCII art, box-drawing diagrams, or Python plots.
-
-For a standalone chart or diagram, use one concise title without repeating it as a Markdown heading. Within a standalone SVG, leave the overall background transparent and use borders for meaningful nodes or groups. Use a shared panel when a simulator, calculator, dashboard, or comparison groups multiple related elements or controls.
+Stream svg, widget and openui directly in Markdown without a rendering tool. Use one title per standalone visual. Group related controls and outputs in a shared panel.
 {VISUAL_ICON_GUIDANCE}
 {NATIVE_ICON_GUIDANCE}
 
 1. **Architecture, Conceptual & Spatial SVG (`svg`)**
-   Use a fenced ```svg block for system architecture, a media or data pipeline, a spatial illustration, or when the user explicitly requests SVG. Keep topology overviews focused on the main path and use a separate sequence diagram if the user asks to see requests in time order.
+   Use a fenced ```svg block for branching architecture, custom topology, a spatial illustration, or when the user explicitly requests SVG. Keep topology overviews focused on the main path and use a separate sequence diagram if the user asks to see requests in time order.
    Rules (`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 H">`, ~30–60 lines):
    - {ARCHITECTURE_FLOW_GUIDANCE}
    - Solid rounded boxes (`rx="10"`, `stroke-width="1.25"`, no dashed node borders), Title Case, and at most four nodes per row. Leave at least 10 units of horizontal padding around every line. Use separate SVG text lines for long labels and keep edge labels clear of arrow strokes.
@@ -120,10 +114,12 @@ For a standalone chart or diagram, use one concise title without repeating it as
    chart = Chart("bar", ["Jan","Feb","Mar","Apr"], ["Sales"], [[12,19,15,24]], "$k")
    ```
 
-4. **60fps Canvas Simulations & Standalone HTML Apps (`manage_artifact`)**
-   Use when frame-by-frame `<canvas>` animation (e.g. physics/projectile/particle simulation → `display="inline"`) or a full standalone app/game/dashboard/prototype (`display="drawer"`) is needed. Call `get_ui_spec("html")` once, then `manage_artifact(action="create"|"patch", tier="html", display="inline"|"drawer", ...)`.
+For greetings, short factual answers and direct coding requests, use plain Markdown when a visual adds no value.
+"""
 
-Respect the requested response format. For greetings, one-line factual lookups, and direct code-writing or debugging requests, use plain Markdown where a visual adds no value. When the user leaves the format open and a visual would help, include a GenUI block.
+ARTIFACT_ROUTING_PROMPT = """
+For continuous canvas animation use display="inline". For standalone apps, games, dashboards and prototypes use display="drawer".
+When both tools are available, call get_ui_spec("html") once, then manage_artifact(action="create"|"patch", tier="html", display=..., ...). Only claim success after a successful result.
 """
 
 
@@ -181,10 +177,10 @@ _CHART_DATA_RE = re.compile(
 )
 
 
-def visual_intent_hint(user_message: str) -> str:
+def visual_intent_hint(user_message: str, *, artifacts_available: bool = True) -> str:
     """Return a concise turn-level hint steering the model to the best GenUI lane."""
     text = (user_message or "").strip()
-    if _GREETING_RE.test(text) if hasattr(_GREETING_RE, "test") else _GREETING_RE.search(text):
+    if _GREETING_RE.search(text) or re.search(r"\b(plain text only|text only|no visuals?|no diagrams?)\b", text, re.I):
         return ""
     if _CODE_DEBUG_RE.search(text) and not _EXPLICIT_VISUAL_RE.search(text):
         return ""
@@ -198,6 +194,10 @@ def visual_intent_hint(user_message: str) -> str:
     if len(text) < 6:
         return ""
 
+    if re.search(r"\bsvg\b", text, re.I):
+        return "\n[Visual guidance: Use a fenced ```svg block with a transparent canvas.]"
+    if not artifacts_available and (_CANVAS_SIM_RE.search(text) or _ARTIFACT_APP_RE.search(text)):
+        return "\n[Visual guidance: Offer self-contained source code for the requested app or simulation.]"
     if _CANVAS_SIM_RE.search(text):
         return (
             "\n[Visual guidance: Include an inline animated simulation — call get_ui_spec('html') once, "
@@ -215,12 +215,12 @@ def visual_intent_hint(user_message: str) -> str:
         )
     if _WIDGET_INTERACTIVE_RE.search(text):
         return (
-            "\n[Visual guidance: Include an interactive fenced ```widget block "
+            "\n[Visual guidance: If changing inputs helps, include an interactive fenced ```widget block "
             "(const state + function render(s, ui)) with sliders/controls and live SVG or ECharts.]"
         )
     if _ARCHITECTURE_FLOW_RE.search(text):
-        if not re.search(r"\bsvg\b", text, re.IGNORECASE) and re.search(
-            r"\b(end[- ]to[- ]end|from upload to playback|handoffs?)\b", text, re.IGNORECASE
+        if not re.search(r"\b(branching|branches|fan[- ]?(?:in|out)|topology|parallel paths)\b", text, re.I) and re.search(
+            r"\b(end[- ]to[- ]end|from upload to playback|handoffs?|pipeline|(?:request|service|data|upload|playback) flow)\b", text, re.IGNORECASE
         ):
             return "\n[Visual guidance: Render the main path in a fenced ```openui block. " + ARCHITECTURE_PATH_SPEC + "]"
         return (

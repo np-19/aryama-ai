@@ -19,6 +19,7 @@ from app.presentation.compact import estimate_tokens, fit_history
 from app.orchestrator.context_compactor import KEEP_RECENT_SHARE, split_for_compaction, summarize, summary_block
 
 from app.providers import LLMProviderRegistry, Role, LLMMessage, find_model_spec
+from app.providers.catalog import model_supports_tool_calls
 
 
 # Ensure tool modules are imported so tools are registered
@@ -78,7 +79,7 @@ class AgentOrchestrator:
         self.model_id = model_id
         self.client_timezone = client_timezone
         self.provider = provider if provider is not None else LLMProviderRegistry.get_provider(model_id, thinking=thinking)
-        self.model_spec = model_spec
+        self.model_spec = model_spec or find_model_spec(self.provider.model_id)
         # Set by the stream endpoint; .deleted turns True when the chat is deleted mid-reply.
         self.active_stream = None
         self.turn_persistence = ChatTurnPersistence(
@@ -143,9 +144,9 @@ class AgentOrchestrator:
         mem_ctx = self.turn.mem_ctx
         turn_executed_tools = self.turn.tools
         # 2. Build domain messages list
-        model_spec = self.model_spec or find_model_spec(self.provider.model_id)
+        model_spec = self.model_spec
         supports_vision = model_spec.supports_vision if model_spec else False
-        supports_tools = model_spec.supports_tools if model_spec else True
+        supports_tools = self.turn.model.supports_tools
         model_context_window = model_spec.context_window if model_spec else 131072
 
         messages: List[LLMMessage] = []
@@ -255,7 +256,6 @@ class AgentOrchestrator:
         self.turn.model.system_instruction = system_instruction
         self.turn.model.messages = messages
         self.turn.model.tool_index = tool_index
-        self.turn.model.supports_tools = supports_tools
         self.turn.model.vision = supports_vision
         self.turn.usage.context_window = model_context_window
 
@@ -350,7 +350,12 @@ class AgentOrchestrator:
                 yield event
             passages = retrieval.passages
         mode = "guest" if is_guest else "normal"
+        self.turn.model.supports_tools = (
+            (self.model_spec is None or self.model_spec.supports_tools)
+            and model_supports_tool_calls(getattr(self.provider, "model_name", "") or "")
+        )
         system_instruction, turn_context = build_prompts(
+            artifacts_available=self.loop_limiter.remaining > 0 and self.turn.model.supports_tools,
             mode=mode, space_block=space_context(scope_ctx, policy), memory_block=memory_block,
             mem_ctx=mem_ctx, in_space=bool(self.space_id), client_timezone=self.client_timezone,
             user_prompt=user_prompt, prefetched_passages_block=passages, lookup_query=lookup_query,

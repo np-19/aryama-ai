@@ -383,8 +383,8 @@ def _format_passages(valid_hits: list[dict], scope_ctx: dict, queries: list[str]
         else:
             return (
                 "\n<PreRetrievedKnowledgeBasePassages>\n"
-                f"Automatic pre-retrieval for {queries} returned no direct hits, "
-                "but this Space has indexed sources listed in <SpaceContext>. Call 'search_knowledge_base' "
+                f"Automatic pre-retrieval for {queries} returned no direct hits. "
+                "If relevant and available, use 'search_knowledge_base' "
                 "with different keywords or 'read_space_source' to inspect the relevant source before "
                 "concluding information is missing.\n"
                 "</PreRetrievedKnowledgeBasePassages>\n"
