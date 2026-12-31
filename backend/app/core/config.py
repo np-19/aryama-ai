@@ -199,7 +199,12 @@ class Settings(BaseSettings):
     TAVILY_API_KEY: Optional[str] = None
     
     # Tool Execution Limits
-    MAX_TOOL_CALLS_PER_TURN: int = 12
+    MAX_TOOL_ROUNDS_PER_TURN: int = 12
+    MAX_TOOL_CALLS_PER_ROUND: int = 12
+    TURN_TOOL_DEADLINE_SECONDS: float = 120.0
+    TURN_CONTEXT_WRAP_RATIO: float = 0.8
+    MAX_PYTHON_CALLS_PER_TURN: int = 6
+    MAX_WEB_SEARCH_CALLS_PER_TURN: int = 6
     TOOL_TIMEOUT_SECONDS: float = 15.0
     CODE_EXEC_MEMORY_LIMIT_MB: int = Field(default=4096, ge=128, le=16384)
     PYTHON_SANDBOX_BIN: str | None = None

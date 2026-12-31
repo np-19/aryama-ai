@@ -270,7 +270,6 @@ class GitHubListCommitsInput(BaseModel):
 @tool_registry.register(
     name="github_list_commits",
     workspace="staged",
-    direct=False,
     scope="github",
     description="List recent commits in a GitHub repository attached to this Space.",
     parameters_model=GitHubListCommitsInput,
@@ -316,7 +315,6 @@ class GitHubGetPrOrIssueInput(BaseModel):
 @tool_registry.register(
     name="github_get_pr_or_issue",
     workspace="staged",
-    direct=False,
     scope="github",
     description="List recent issues/PRs or inspect a specific issue or pull request (including changed files and diff) in an attached GitHub repo.",
     parameters_model=GitHubGetPrOrIssueInput,

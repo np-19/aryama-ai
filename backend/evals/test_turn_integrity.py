@@ -181,11 +181,16 @@ def test_ui_spec_budget_is_consistent_within_a_batch():
     executor = ToolExecutor(TurnState(), LoopLimiter(), None, "session", None, None, RetrievalPolicy())
     offered = executor.declarations()
     spec = {"name": "get_ui_spec", "args": {"tier": "svg"}}
+    # Solely free lookups cost 0 rounds
+    free_batch = executor.validate_batch([spec], offered, 1, "model")
+    assert [call.original for call in free_batch.calls] == [spec]
+    assert executor.loop_limiter.current_turn == 0
+    # A mixed batch with non-free work costs 1 round regardless of batch size
     calls = [spec, spec, {"name": "calculator", "args": {"expression": "1"}}]
-    assert executor.validate_batch(calls, offered, 1, "model").error == "tool_limit"
-    batch = executor.validate_batch(calls, offered, 2, "model")
+    assert executor.validate_batch(calls, offered, 0, "model").error == "tool_limit"
+    batch = executor.validate_batch(calls, offered, 1, "model")
     assert [call.original for call in batch.calls] == calls
-    assert executor.loop_limiter.current_turn == 2
+    assert executor.loop_limiter.current_turn == 1
     malformed = {"name": "get_ui_spec", "args": "svg"}
     assert executor.validate_batch([malformed], offered, 1, "model").recovery
 

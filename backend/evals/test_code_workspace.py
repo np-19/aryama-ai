@@ -25,7 +25,7 @@ async def test_sdk_permissions_and_schemas():
     ctx = context()
     names = {d.name: d for d in ctx.declarations()}
     assert "github_list_tree" in names
-    assert not {"github_list_commits", "github_get_pr_or_issue"}.intersection(names)
+    assert {"github_list_tree", "github_list_commits", "github_get_pr_or_issue"} <= set(names)
     python = names["execute_python_code"]
     assert python.to_openai_schema()["function"]["parameters"]["properties"]["files"]["items"]["type"] == "string"
     assert python.to_gemini_schema()["parameters"]["properties"]["files"]["items"]["type"] == "STRING"

@@ -155,16 +155,15 @@ async def test_tool_budget_allows_one_final_answer_without_tools(ignores_tool_bu
 
     provider = PersistentToolCaller()
     saved = []
-    with patch("app.orchestrator.agent.settings.MAX_TOOL_CALLS_PER_TURN", 1):
+    with patch("app.orchestrator.agent.settings.MAX_TOOL_ROUNDS_PER_TURN", 1):
         events = await _run(provider, saved)
 
     assert provider.calls == [True, False]
     assert sum(event["type"] == "tool_start" for event in events) == 1
-    if ignores_tool_budget:
-        assert events[-1]["type"] == "error"
-        assert "tool limit" in events[-1]["message"]
-    else:
-        assert events[-1]["type"] == "done"
+    assert not any(event.get("code") == "tool_limit" for event in events)
+    assert events[-1]["type"] == "done"
+    assert saved[0]["model_message"]["content"]
+    if not ignores_tool_budget:
         assert saved[0]["model_message"]["content"] == "It is 42."
 
 
@@ -444,4 +443,116 @@ async def test_venice_dolphin_plain_chat_does_not_send_tool_fields():
     assert "manage_artifact" not in json.dumps(payload["messages"])
     assert "self-contained source code" in json.dumps(payload["messages"])
     dispatch.assert_not_awaited()
+    assert events[-1]["type"] == "done"
+
+
+@pytest.mark.asyncio
+async def test_parallel_tool_batch_costs_one_round_and_caps_batch_and_expensive_tools():
+    class ParallelBatcher(ToolThenAnswer):
+        async def stream_chat(self, messages, system_instruction, tools=None, temperature=0.2):
+            self.calls.append([t.name for t in (tools or [])])
+            if len(self.calls) == 1:
+                for i in range(4):
+                    yield LLMChunk(type=LLMChunkType.TOOL_CALL, tool_call={
+                        "id": f"calc-{i}", "name": "calculator", "args": {"expression": f"{i} + 1"},
+                    })
+            else:
+                yield LLMChunk(type=LLMChunkType.TOKEN, text="Batched.")
+            yield LLMChunk(type=LLMChunkType.DONE)
+
+    provider = ParallelBatcher()
+    saved = []
+    with patch("app.orchestrator.agent.settings.MAX_TOOL_ROUNDS_PER_TURN", 2), \
+         patch("app.orchestrator.agent.settings.MAX_TOOL_CALLS_PER_ROUND", 3), \
+         patch("app.orchestrator.agent.LLMProviderRegistry.get_provider", return_value=provider), \
+         patch("app.db.guest_sessions.append_guest_turn", AsyncMock(side_effect=lambda **kw: saved.append(kw))):
+        orch = AgentOrchestrator(db=None, session_id="batch-cap", user_id=None, model_id="gemini-3.5-flash-lite")
+        events = [raw async for raw in orch.run_stream("batch math")]
+
+    assert orch.loop_limiter.current_turn == 1
+    assert sum(e["type"] == "tool_end" for e in events) == 3
+    assert events[-1]["type"] == "done"
+
+    class WebCapper(ToolThenAnswer):
+        async def stream_chat(self, messages, system_instruction, tools=None, temperature=0.2):
+            self.calls.append([t.name for t in (tools or [])])
+            if len(self.calls) == 1:
+                yield LLMChunk(type=LLMChunkType.TOOL_CALL, tool_call={"id": "w1", "name": "search_web", "args": {"query": "q1"}})
+                yield LLMChunk(type=LLMChunkType.TOOL_CALL, tool_call={"id": "w2", "name": "search_web", "args": {"query": "q2"}})
+            else:
+                yield LLMChunk(type=LLMChunkType.TOKEN, text="Done.")
+            yield LLMChunk(type=LLMChunkType.DONE)
+
+    dispatch = AsyncMock(return_value=[{"title": "Hit", "url": "https://example.com"}])
+    with patch("app.orchestrator.agent.settings.MAX_WEB_SEARCH_CALLS_PER_TURN", 1):
+        web_events = await _run_signed_in_web(WebCapper(), dispatch, AsyncMock(return_value="id"), AsyncMock(), space_id="sp")
+    assert dispatch.await_count == 1
+    assert web_events[-1]["type"] == "done"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reason", ["deadline", "context_window"])
+async def test_graceful_wrap_up_on_deadline_and_context_threshold(reason):
+    from app.orchestrator.generation import WRAP_UP_INSTRUCTION
+
+    orch_ref = {}
+
+    class MultiRound(ToolThenAnswer):
+        async def stream_chat(self, messages, system_instruction, tools=None, temperature=0.2):
+            self.calls.append((list(messages), tools))
+            if len(self.calls) == 1:
+                if reason == "deadline":
+                    orch_ref["orch"].loop_limiter.started_at -= 125.0
+                yield LLMChunk(type=LLMChunkType.USAGE, usage={
+                    "input_tokens": 900 if reason == "context_window" else 10,
+                    "output_tokens": 10,
+                })
+                yield LLMChunk(type=LLMChunkType.TOOL_CALL, tool_call={
+                    "id": "c1", "name": "calculator", "args": {"expression": "6 * 7"},
+                })
+            else:
+                yield LLMChunk(type=LLMChunkType.TOKEN, text="Synthesized.")
+            yield LLMChunk(type=LLMChunkType.DONE)
+
+    provider = MultiRound()
+    saved = []
+    with patch("app.orchestrator.agent.LLMProviderRegistry.get_provider", return_value=provider), \
+         patch("app.db.guest_sessions.append_guest_turn", AsyncMock(side_effect=lambda **kw: saved.append(kw))):
+        orch = AgentOrchestrator(db=None, session_id="wrap-test", user_id=None, model_id="gemini-3.5-flash-lite")
+        orch_ref["orch"] = orch
+        orch.model_spec = type(orch.model_spec)(
+            **{**vars(orch.model_spec), "context_window": 1000}
+        ) if orch.model_spec else None
+        events = [raw async for raw in orch.run_stream("calculate")]
+
+    assert len(provider.calls) == 2
+    assert provider.calls[1][1] is None
+    assert WRAP_UP_INSTRUCTION in provider.calls[1][0][-1].content
+    assert not any(e.get("code") == "tool_limit" for e in events)
+    assert events[-1]["type"] == "done"
+
+
+@pytest.mark.asyncio
+async def test_duplicate_tool_call_returns_hint_without_burning_round():
+    class DuplicateCaller(ToolThenAnswer):
+        async def stream_chat(self, messages, system_instruction, tools=None, temperature=0.2):
+            self.calls.append(list(messages))
+            if len(self.calls) in (1, 2):
+                yield LLMChunk(type=LLMChunkType.TOOL_CALL, tool_call={
+                    "id": f"c{len(self.calls)}", "name": "calculator", "args": {"expression": "6 * 7"},
+                })
+            else:
+                yield LLMChunk(type=LLMChunkType.TOKEN, text="42.")
+            yield LLMChunk(type=LLMChunkType.DONE)
+
+    provider = DuplicateCaller()
+    saved = []
+    with patch("app.orchestrator.agent.LLMProviderRegistry.get_provider", return_value=provider), \
+         patch("app.db.guest_sessions.append_guest_turn", AsyncMock(side_effect=lambda **kw: saved.append(kw))):
+        orch = AgentOrchestrator(db=None, session_id="dup-test", user_id=None, model_id="gemini-3.5-flash-lite")
+        events = [raw async for raw in orch.run_stream("6 * 7")]
+
+    assert orch.loop_limiter.current_turn == 1
+    assert sum(e["type"] == "tool_end" for e in events) == 1
+    assert "Already called with the same arguments" in provider.calls[2][-1].content
     assert events[-1]["type"] == "done"

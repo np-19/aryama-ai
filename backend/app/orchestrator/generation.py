@@ -4,6 +4,7 @@ import json
 import uuid
 from typing import Any, Dict, List, Optional
 
+from app.core.config import settings
 from app.orchestrator.repetition import find_loop
 from app.orchestrator.tool_executor import ToolBatch, ToolExecutor
 from app.orchestrator.turn_lifecycle import TurnLifecycle
@@ -15,6 +16,16 @@ from app.tools.tool_history import ToolHistoryOutputFilter
 from app.tools.ui_tool import extract_streamable_svg
 
 
+WRAP_UP_INSTRUCTION = (
+    "You have reached the tool limit for this turn. Do not request any more tools. "
+    "Synthesize your final answer now from the information already gathered, and note any remaining gaps."
+)
+WRAP_UP_FALLBACK_TEXT = (
+    "I reached the tool limit for this turn before completing additional lookups. "
+    "Please ask a follow-up question if you would like me to continue."
+)
+
+
 async def generate(provider: BaseLLMProvider, executor: ToolExecutor, lifecycle: TurnLifecycle) -> AsyncIterator[StreamEvent]:
     turn = lifecycle.turn
     messages = turn.model.messages
@@ -22,6 +33,8 @@ async def generate(provider: BaseLLMProvider, executor: ToolExecutor, lifecycle:
     full_text = turn.text
     lookup_query = turn.model.lookup_query
     available_tools = executor.declarations()
+    wrap_up_sent = False
+    last_context_tokens: int | None = None
     while True:
         function_calls: List[Dict[str, Any]] = []
         pre_announced_ids: set[str] = set()
@@ -35,8 +48,33 @@ async def generate(provider: BaseLLMProvider, executor: ToolExecutor, lifecycle:
         reported_usage = None
         observed_output_chars = 0
         chars_since_loop_check = 0
-        tools_left = 0 if lookup_query else executor.loop_limiter.remaining
-        round_tools = available_tools if tools_left and available_tools else None
+
+        wrap_up_reason: Optional[str] = None
+        if not lookup_query and available_tools:
+            if executor.loop_limiter.remaining <= 0:
+                wrap_up_reason = "round_budget"
+            elif executor.loop_limiter.deadline_exceeded:
+                wrap_up_reason = "deadline"
+            elif (
+                turn.usage.context_window > 0
+                and last_context_tokens is not None
+                and last_context_tokens >= int(turn.usage.context_window * settings.TURN_CONTEXT_WRAP_RATIO)
+            ):
+                wrap_up_reason = "context_window"
+
+        has_prior_tool_work = wrap_up_sent or (
+            not lookup_query and (executor.loop_limiter.current_turn > 0 or executor.executed_tool_calls > 0)
+        )
+        if wrap_up_reason is not None:
+            tools_left = 0
+            round_tools = None
+            if not wrap_up_sent and (has_prior_tool_work or wrap_up_reason in {"deadline", "context_window"}):
+                messages.append(LLMMessage(role=Role.USER, content=WRAP_UP_INSTRUCTION))
+                wrap_up_sent = True
+        else:
+            tools_left = 0 if lookup_query else executor.loop_limiter.remaining
+            round_tools = available_tools if tools_left and available_tools else None
+
         turn.usage.context_tokens = None
         turn.usage.context_estimated = False
 
@@ -122,13 +160,24 @@ async def generate(provider: BaseLLMProvider, executor: ToolExecutor, lifecycle:
                     "estimated": True,
                 }
             turn.usage.record_round(reported_usage)
+            last_context_tokens = turn.usage.context_tokens
             if failure is None:
                 yield {'type': 'usage', 'usage': turn.usage.snapshot()}
 
         batch = ToolBatch()
+        graceful_wrap_up = False
         if failure is None and loop_cut is None and function_calls:
             batch = executor.validate_batch(function_calls, round_tools, tools_left, provider.model_id)
-            if batch.error:
+            if batch.error == "tool_limit":
+                prior_work = wrap_up_sent or (
+                    not lookup_query and (executor.loop_limiter.current_turn > 0 or executor.executed_tool_calls > 0)
+                )
+                if prior_work:
+                    graceful_wrap_up = True
+                else:
+                    failure = {"type": "error", "message": batch.message, "code": batch.error,
+                               "retryable": False, "request_id": lifecycle.request_id}
+            elif batch.error:
                 failure = {"type": "error", "message": batch.message, "code": batch.error,
                            "retryable": False, "request_id": lifecycle.request_id}
 
@@ -137,6 +186,21 @@ async def generate(provider: BaseLLMProvider, executor: ToolExecutor, lifecycle:
             await llm_stream.aclose()
             yield failure
             return
+
+        if graceful_wrap_up:
+            await llm_stream.aclose()
+            assistant_text = "".join(text_accumulator)
+            if not wrap_up_sent:
+                if assistant_text:
+                    messages.append(LLMMessage(role=Role.ASSISTANT, content=assistant_text))
+                messages.append(LLMMessage(role=Role.USER, content=WRAP_UP_INSTRUCTION))
+                wrap_up_sent = True
+                continue
+            if not "".join(full_text).strip():
+                full_text.append(WRAP_UP_FALLBACK_TEXT)
+                yield {'type': 'token', 'text': WRAP_UP_FALLBACK_TEXT}
+            yield await lifecycle.finish()
+            break
 
         if loop_cut is not None:
             # The model is repeating itself: stop it, keep the text up to where
@@ -163,10 +227,19 @@ async def generate(provider: BaseLLMProvider, executor: ToolExecutor, lifecycle:
             yield await lifecycle.finish("length" if finish_reason == "length" else None)
             break
 
+        before_exec = len(messages)
         async for event in executor.execute(batch.calls, pre_announced_ids):
             yield event
+        if last_context_tokens is not None and len(messages) > before_exec:
+            last_context_tokens += sum(
+                estimate_tokens({"content": msg.content, "meta": {"attachments": msg.attachments}})
+                for msg in messages[before_exec:]
+            )
         if executor.search_unavailable:
             available_tools = [tool for tool in available_tools if tool.name != "search_web"]
+        exhausted = executor.loop_limiter.exhausted_tools()
+        if exhausted:
+            available_tools = [tool for tool in available_tools if tool.name not in exhausted]
 
         if batch.recovery:
             # Keep rejected names out of provider history. A tool response would require replaying them.

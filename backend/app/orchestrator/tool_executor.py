@@ -54,11 +54,16 @@ def _persist_python_result(observation: Any) -> Any:
     return persisted
 
 
+def _tool_call_key(tool_name: str, tool_args: dict) -> tuple[str, str]:
+    return (tool_name, json.dumps(tool_args, sort_keys=True, separators=(",", ":"), default=str))
+
+
 @dataclass(frozen=True)
 class ValidatedCall:
     definition: ToolDefinition
     original: dict
     arguments: dict
+    skip_reason: str | None = None
 
 
 @dataclass
@@ -79,18 +84,32 @@ class ToolExecutor:
     prompt_id: str | None
     policy: RetrievalPolicy
     completed_web_requests: set = field(default_factory=set)
+    completed_tool_calls: set[tuple[str, str]] = field(default_factory=set)
     free_lookups: set[tuple[str, str]] = field(default_factory=set)
     search_unavailable: bool = False
     recovery_attempted: bool = False
     sdk_reads: int = 0
     visual_count: int = 0
+    duplicate_only_rounds: int = 0
+    executed_tool_calls: int = 0
+
+    def _is_prior_duplicate(self, tool_name: str, tool_args: dict) -> bool:
+        request_key = web_request_key(tool_name, tool_args)
+        if request_key is not None and request_key in self.completed_web_requests:
+            return True
+        return _tool_call_key(tool_name, tool_args) in self.completed_tool_calls
 
     def validate_batch(self, calls: list[dict], offered, tools_left: int, model: str) -> ToolBatch:
-        """Validate and reserve the whole batch before any side effects."""
+        """Validate and reserve the whole round before any side effects."""
         names = {tool.name for tool in offered or []}
-        accepted = []
-        free = set()
-        problems = []
+        accepted: list[ValidatedCall] = []
+        free: set[tuple[str, str]] = set()
+        problems: list[str] = []
+        batch_tool_counts: dict[str, int] = {}
+        executable_in_batch = 0
+        has_non_free_work = False
+        has_prior_duplicate = False
+
         for call in calls:
             name, args = call.get("name"), call.get("args")
             definition = tool_registry.get_definition(name) if isinstance(name, str) and name in names else None
@@ -105,24 +124,71 @@ class ToolExecutor:
             except ValidationError as exc:
                 fields = definition.parameters_model.model_fields
                 for error in exc.errors(include_input=False, include_url=False)[:3]:
-                    field = next(iter(error["loc"]), None)
-                    label = field if field in fields else "arguments"
+                    field_name = next(iter(error["loc"]), None)
+                    label = field_name if field_name in fields else "arguments"
                     problems.append(f"{name}.{label} ({error['type']})")
                 continue
             values = inputs.model_dump(exclude_unset=True)
-            accepted.append(ValidatedCall(definition, call, values))
+
+            is_free = False
             if definition.free_once_by:
                 key = (name, values[definition.free_once_by])
-                if key not in self.free_lookups:
+                if key not in self.free_lookups and key not in free:
                     free.add(key)
+                    is_free = True
 
-        # Invalid requests cost one. Only the first validated lookup per key is free.
-        cost = len(calls) - len(free)
-        if cost > tools_left or not self.loop_limiter.reserve(cost):
+            is_dup = self._is_prior_duplicate(name, values)
+            skip_reason: str | None = None
+            if is_dup:
+                has_prior_duplicate = True
+            elif executable_in_batch >= self.loop_limiter.max_calls_per_round:
+                skip_reason = (
+                    f"Skipped: maximum {self.loop_limiter.max_calls_per_round} parallel tool calls per round reached. "
+                    "Request remaining calls in the next round if needed."
+                )
+            else:
+                cap = self.loop_limiter.tool_caps.get(name)
+                if cap is not None and (
+                    self.loop_limiter.tool_counts.get(name, 0) + batch_tool_counts.get(name, 0) >= cap
+                ):
+                    skip_reason = json.dumps({
+                        "error": f"Per-turn limit ({cap}) reached for {name}. Use the results already gathered."
+                    })
+                else:
+                    executable_in_batch += 1
+                    if cap is not None:
+                        batch_tool_counts[name] = batch_tool_counts.get(name, 0) + 1
+                    if not is_free:
+                        has_non_free_work = True
+
+            accepted.append(ValidatedCall(definition, call, values, skip_reason=skip_reason))
+
+        # Per-round cost: 1 per round with any non-free work or invalid request;
+        # 0 if solely free lookups or up to 2 duplicate-only hint rounds.
+        if len(accepted) < len(calls):
+            cost = 1
+        elif has_non_free_work:
+            cost = 1
+        elif not has_prior_duplicate and all(c.skip_reason is None for c in accepted):
+            cost = 0
+        elif has_prior_duplicate and self.duplicate_only_rounds < 2:
+            cost = 0
+        else:
+            cost = 1
+
+        if cost > tools_left or not self.loop_limiter.reserve_round(cost):
             return ToolBatch(error="tool_limit", message="This reply reached the tool limit and could not finish.")
+
         if len(accepted) == len(calls):
             self.free_lookups.update(free)
+            for tool_name, count in batch_tool_counts.items():
+                self.loop_limiter.tool_counts[tool_name] = self.loop_limiter.tool_counts.get(tool_name, 0) + count
+            if has_non_free_work:
+                self.duplicate_only_rounds = 0
+            elif has_prior_duplicate:
+                self.duplicate_only_rounds += 1
             return ToolBatch(calls=accepted)
+
         detail = ", ".join(problems[:4])
         logger.warning("Rejected tool request from %s: %s", model, detail)
         if self.recovery_attempted:
@@ -133,6 +199,8 @@ class ToolExecutor:
             accepted = []
         else:
             self.free_lookups.update(free)
+            for tool_name, count in batch_tool_counts.items():
+                self.loop_limiter.tool_counts[tool_name] = self.loop_limiter.tool_counts.get(tool_name, 0) + count
         return ToolBatch(calls=accepted, recovery=(
             f"Rejected tool request: {detail}. "
             f"Available tools: {', '.join(sorted(names)) or 'none'}. "
@@ -245,7 +313,16 @@ class ToolExecutor:
             tool_start_t = time.perf_counter()
             status = "SUCCESS"
             request_key = None
+            call_key = _tool_call_key(tool_name, tool_args)
             try:
+                if call.skip_reason is not None:
+                    messages.append(LLMMessage(
+                        role=Role.TOOL,
+                        name=tool_name,
+                        tool_call_id=call_id,
+                        content=call.skip_reason,
+                    ))
+                    continue
                 request_key = web_request_key(tool_name, tool_args)
                 if tool_name == "search_web" and self.search_unavailable:
                     messages.append(LLMMessage(
@@ -263,11 +340,20 @@ class ToolExecutor:
                         content="Already retrieved in this turn. Use the earlier result.",
                     ))
                     continue
+                if call_key in self.completed_tool_calls:
+                    messages.append(LLMMessage(
+                        role=Role.TOOL,
+                        name=tool_name,
+                        tool_call_id=call_id,
+                        content="Already called with the same arguments in this turn. Reuse the earlier result or try different arguments.",
+                    ))
+                    continue
 
                 # 3. Yield tool_start event to UI (skip if already pre-announced during argument streaming)
                 if call_id not in pre_announced_ids:
                     yield {'type': 'tool_start', 'tool': tool_name, 'args': tool_args}
 
+                self.executed_tool_calls += 1
                 observation = await self.invoke(definition, tool_args)
                 if tool_name in {"execute_python_code", "read_space_source"} and isinstance(observation, dict):
                     image = observation.pop("_visual", None)
@@ -294,8 +380,10 @@ class ToolExecutor:
             if status == "SUCCESS" and isinstance(result_head, dict) and "error" in result_head:
                 status = "FAILED"
             tool_has_error = status != "SUCCESS"
-            if request_key is not None and not tool_has_error:
-                self.completed_web_requests.add(request_key)
+            if not tool_has_error:
+                self.completed_tool_calls.add(call_key)
+                if request_key is not None:
+                    self.completed_web_requests.add(request_key)
 
             await self.record_tool_audit(tool_name, tool_args, observation, status, tool_start_t)
 

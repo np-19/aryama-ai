@@ -262,3 +262,60 @@ async def test_casefold_expansion_preserves_original_snippet(repo):
     repo["github_client"].get_file_at_ref.return_value = "ß" * 180 + "Straße"
     result = await tools.github_search_code("STRASSE", **repo)
     assert result["matches"][0]["text"] == "ß" * 100 + "Straße"
+
+
+async def test_direct_github_commits_and_pr_tools_in_space(repo, monkeypatch):
+    from app.orchestrator.agent import AgentOrchestrator
+    from app.providers.models import LLMChunk, LLMChunkType
+    from evals.test_agent_loop import ToolThenAnswer
+    from evals.test_stop_generation import EMPTY_MEMORY, EMPTY_SCOPE
+
+    class DirectHistoryLookup(ToolThenAnswer):
+        async def stream_chat(self, messages, system_instruction, tools=None, temperature=0.2):
+            self.calls.append([tool.name for tool in (tools or [])])
+            if len(self.calls) == 1:
+                yield LLMChunk(type=LLMChunkType.TOOL_CALL, tool_call={
+                    "name": "github_list_commits", "args": {"limit": 5}, "id": "c1",
+                })
+                yield LLMChunk(type=LLMChunkType.TOOL_CALL, tool_call={
+                    "name": "github_get_pr_or_issue", "args": {"kind": "pr", "state": "open"}, "id": "c2",
+                })
+            else:
+                yield LLMChunk(type=LLMChunkType.TOKEN, text="Checked commits and PRs.")
+            yield LLMChunk(type=LLMChunkType.DONE)
+
+    provider = DirectHistoryLookup()
+    db = repo["db"]
+    db.commit = AsyncMock()
+    session = MagicMock()
+    session.return_value.__aenter__.return_value = db
+    client = repo["github_client"]
+    client.list_commits.return_value = [
+        {"sha": "abc1234", "short_sha": "abc1234", "message": "init", "author": "dev", "date": "2026-01-01", "html_url": "https://github.com/org/app/commit/abc1234"}
+    ]
+    client.list_issues_and_prs.return_value = [
+        {"number": 7, "kind": "pr", "title": "Fix bug", "state": "open", "author": "dev", "updated_at": "2026-01-01", "html_url": "https://github.com/org/app/pull/7"}
+    ]
+    scope = dict(EMPTY_SCOPE, space_name="Code", always_search_kb=True, strict_kb_only=True,
+                 space_sources=[dict(id="s", title="org/app", kind="github_repo", status="ready", config={})])
+    monkeypatch.setattr(tools, "GitHubClient", lambda cfg: client)
+    monkeypatch.setattr("app.orchestrator.agent.LLMProviderRegistry.get_provider", lambda *a, **kw: provider)
+    monkeypatch.setattr("app.orchestrator.tool_executor.AsyncSessionLocal", session)
+    monkeypatch.setattr("app.orchestrator.tool_executor.ToolExecutor.record_tool_audit", AsyncMock())
+    monkeypatch.setattr("app.orchestrator.turn_context.TurnContext.load_scope", AsyncMock(return_value=scope))
+    monkeypatch.setattr("app.orchestrator.turn_context.TurnContext.load_summary", AsyncMock(return_value=("", None)))
+    monkeypatch.setattr("app.services.memory_context.MemoryContext.load", AsyncMock(return_value=dict(EMPTY_MEMORY)))
+    monkeypatch.setattr("app.services.chat_turns.ChatTurnPersistence.save_reply", AsyncMock(return_value=str(uuid4())))
+    monkeypatch.setattr("app.orchestrator.agent.KnowledgeRetrieval", MagicMock())
+
+    agent = AgentOrchestrator(db=None, session_id=str(uuid4()), user_id=repo["user_id"],
+                              space_id=repo["space_id"], model_id=provider.model_id)
+    events = [e async for e in agent.run_stream("Recent commits and open PRs?", chat_history=[],
+                                                user_message_already_persisted=True)]
+
+    assert {"github_list_commits", "github_get_pr_or_issue"} <= set(provider.calls[0])
+    assert [e["tool"] for e in events if e["type"] == "tool_end"] == ["github_list_commits", "github_get_pr_or_issue"]
+    assert agent.loop_limiter.current_turn == 1
+    client.list_commits.assert_awaited_once()
+    client.list_issues_and_prs.assert_awaited_once()
+    assert events[-1]["type"] == "done"

@@ -158,7 +158,7 @@ def space_context(scope_ctx: dict, policy: RetrievalPolicy) -> str:
                     "For GitHub questions, use github_search_code with short literal identifiers or phrases, "
                     "github_list_tree for paths, and github_read_file to verify surrounding lines. "
                     "Use the source ID as repo to select a specific attachment. Follow imports and callers as needed. "
-                    "For history and discussions, use github_list_commits and github_get_pr_or_issue only inside execute_python_code via requests_json. "
+                    "For history and discussions, use github_list_commits and github_get_pr_or_issue directly (or stage them in execute_python_code via requests_json for Python analysis). Batch independent github_read_file or github_search_code calls in parallel within one round. "
                     "Repository code is excluded from document search. Cite commit links with line numbers. "
                     "Code search uses the default branch index or checks a few live files. When fallback or truncated, follow up with github_list_tree and github_read_file before drawing conclusions. Never infer absence from partial results.\n"
                 )

@@ -91,7 +91,15 @@ class AgentOrchestrator:
             regenerate_message_id=regenerate_message_id,
             session_deleted=self._session_deleted,
         )
-        self.loop_limiter = LoopLimiter(max_turns=settings.MAX_TOOL_CALLS_PER_TURN)
+        self.loop_limiter = LoopLimiter(
+            max_turns=settings.MAX_TOOL_ROUNDS_PER_TURN,
+            max_calls_per_round=settings.MAX_TOOL_CALLS_PER_ROUND,
+            tool_caps={
+                "execute_python_code": settings.MAX_PYTHON_CALLS_PER_TURN,
+                "search_web": settings.MAX_WEB_SEARCH_CALLS_PER_TURN,
+            },
+            deadline_seconds=settings.TURN_TOOL_DEADLINE_SECONDS,
+        )
 
     @property
     def context(self) -> TurnContext:

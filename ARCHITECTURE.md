@@ -135,7 +135,7 @@ Use the existing search and webpage readers through the read plan. For fixed pub
 
 ### 5. GitHub
 
-Code search and file reading remain native for direct questions. Tree listing, commit history and issue or PR lookup use only SDK discovery in the chat loop. All five operations reuse existing GitHub services, permission checks and repository scope. For example, stage `[{"tool":"github_list_tree","args":{}}]` as requests_json and inspect the first result with `aryama.result(0)`. Only explicitly printed results enter the Python observation. Nested operations have their own audit records.
+All five GitHub read tools (github_search_code, github_list_tree, github_read_file, github_list_commits, and github_get_pr_or_issue) are available directly in GitHub Spaces and can also be staged via requests_json inside execute_python_code for Python batch analysis. All five operations reuse existing GitHub services, permission checks and repository scope. For example, stage `[{"tool":"github_list_tree","args":{}}]` as requests_json and inspect the first result with `aryama.result(0)`. Only explicitly printed results enter the Python observation. Nested operations have their own audit records.
 
 ### 6. Productivity and UI
 
