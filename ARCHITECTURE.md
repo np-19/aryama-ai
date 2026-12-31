@@ -84,28 +84,32 @@ model → native tool dispatcher → validated read plan → existing services
 
 ### 1. Sandbox filesystem
 
-[Workspace resolution](backend/app/services/file_workspace.py) checks the account, chat, expiration, active user messages and current Space. Staging accepts up to eight file IDs with a combined 160 MiB local input budget. IDs distinguish duplicate names. The [executor](backend/app/tools/code_executor.py) mounts selected originals read-only under /input and runs each script in a fresh /work. The process has no application credentials or direct network connection.
+[Workspace resolution](backend/app/services/file_workspace.py) checks the account, chat, expiration, active user messages and current Space. Staging accepts up to eight file IDs with a combined 160 MiB local input budget. IDs distinguish duplicate names. The [executor](backend/app/tools/code_executor.py) mounts inputs read-only under /input for Bubblewrap. E2B receives temporary copies inside the remote VM. Both run each script in a new workspace. The process has no application credentials or direct network connection.
 
 The persistent unit is a file. Save it under /output or its /workspace alias. Successful runs publish up to eight flat files totaling 25 MiB as private attachments on the initiating prompt. Reopen them by staging their IDs on another run. Directory trees, Python variables and scratch files do not persist. Output names are versioned by attachment ID. Chat deletion uses the existing attachment cleanup path. Files published before a cancelled or regenerated response may remain available via the file list.
 
+The [output collector](backend/app/tools/sandbox_outputs.py) validates counts, sizes and names before reading each batch, then checks the transfer size. Rejected batches and failed scripts publish nothing. Workspaces keep plots private. Two execution slots are available per backend process, including Office jobs. The script deadline is 14 seconds and the complete workspace deadline is 60 seconds. Cancellation signals the child or remote VM. VM startup and shutdown can still take time.
+
+Local Compose shares the Bubblewrap-capable image and [syscall profile](backend/seccomp.local.json) between API and worker. Each container has a 4 GiB memory ceiling, two CPUs, 192 tasks and 768 MiB of temporary space. The Python runner limits CPU, address space, open descriptors and process creation. Only the fixed Office renderer is allowed to spawn its converter. The local driver scans scratch files every 200 ms for 128 MiB, 2,048 entries and 32 levels. Outside Compose use a quota-backed temp directory and service limits as well. Sampling cannot prevent transient spikes. The existing SELinux label exception remains for the read-only host key mount. Local ports bind to loopback.
+
 ### 2. SDK discovery and execution
 
-Calling `execute_python_code` with empty code lists authorized operations, configured datasets and available attachments. Use `discover` with an operation name for its parameter schema. The [workspace broker](backend/app/orchestrator/code_workspace.py) validates the optional `requests_json` array before execution. Each entry contains a tool name and arguments. The backend stages the results in order. Python reads them with `aryama.result(index)`. A dependent network request needs another execution. The limit is four staged requests per execution and eight brokered reads per turn including datasets and runtime attempts.
+Calling `execute_python_code` with empty code lists authorized operations, configured datasets and available attachments. Use `discover` with a name or scope such as `documents` or `github` to load only permitted schemas. The [workspace broker](backend/app/orchestrator/code_workspace.py) validates the optional `requests_json` array before execution. Each entry contains a tool name and arguments. The backend stages the results in order. Python reads them with `aryama.result(index)`. A dependent network request needs another execution. The limit is four staged requests per execution and eight brokered reads per turn including datasets and runtime attempts.
 
 Bubblewrap and E2B scripts can use synchronous `aryama.call` for operations listed under `runtime`. For example, when both document tools are available, one script can choose the next read from a search hit.
 
 ```python
 import aryama
 
-hits = aryama.call("search_knowledge_base", query="retry policy")
+hits = aryama.knowledge.search("retry policy")
 for hit in hits:
     if hit.get("document"):
-        source = aryama.call("read_space_source", document_name=hit["document"], max_chunks=2)
+        source = aryama.knowledge.read(hit["document"], max_chunks=2)
         print(source)
         break
 ```
 
-The [runtime broker](backend/app/orchestrator/workspace_reads.py) checks the registry, scope, schema and budget for every call over a private socket pair. Only indexed text, local lexical search, Space progress and previous chat tool results can be enabled. Runtime reads are sequential and share the script deadline. The broker records status and timing without copying private arguments or results into nested audit records. Script output remains visible to the model. For E2B the host relays framed command stderr to the broker and sends replies over command stdin. E2B receives the requested data inside the remote VM. Internet access and public ingress are disabled. No callback server or host credentials are exposed to sandbox code. Network operations including embedding requests cannot be initiated through the runtime channel.
+The [runtime broker](backend/app/orchestrator/workspace_reads.py) checks the registry, scope, schema and budget for every call over a private socket pair. Only indexed text, local lexical search, Space progress and previous chat tool results can be enabled. Use `aryama.knowledge.pages(name)` for indexed text pagination. For independent reads, `aryama.call_many([{"tool": name, "args": params}, ...])` runs up to three in parallel, returning results in input order. The entire batch is authorized and budgeted before dispatch. The broker validates protocol version and sequence on both transports. Catch `aryama.ReadError` and inspect `.code` for failures. The broker records status and timing without copying private arguments or results into nested audit records. Script output remains visible to the current model and activity stream. New saved Python tool records keep status, activity and attachment references, omitting raw code, stdout and stderr. This does not remove older records or redact final chat replies. For E2B the host relays framed command stderr to the broker and sends replies over command stdin. E2B receives the requested data inside the remote VM. Internet access and public ingress are disabled. No callback server or host credentials are exposed to sandbox code. Network operations including embedding requests cannot be initiated through the runtime channel.
 
 The [sandbox helpers](backend/sandbox/python/aryama.py) expose file metadata, paths, bounded text reads, generated files and images. For example, after staging a spreadsheet ID in the files argument, the model can run
 
@@ -139,7 +143,7 @@ The file picker accepts XLSX and PPTX. [Office previews](backend/app/services/of
 
 ### 7. Measuring overhead
 
-From backend, run `PYTHONPATH=. .venv/bin/python scripts/benchmark_workspace.py`. For a fully enabled signed-in Space the harness compared 21 registered schemas with 18 native declarations. The approximate cost fell from 3,214 to 2,777 tokens using serialized characters divided by four. This comparison excludes prompt guidance, discovery calls, generated code, provider caching and execution time. It does not predict end-to-end savings. Smaller scopes can see less benefit.
+From backend, run `PYTHONPATH=. .venv/bin/python scripts/benchmark_workspace.py`. For a fully enabled signed-in Space the harness compared 21 registered schemas with 18 native declarations. The approximate cost fell from 3,207 to 2,770 tokens using serialized characters divided by four. This comparison excludes prompt guidance, discovery calls, generated code, provider caching and execution time. It does not predict end-to-end savings. Smaller scopes can see less benefit. Add `--exercise` to run synthetic dependent and parallel history reads through the configured sandbox. This uses no LLM or database. E2B runs can incur provider charges.
 
 ## Verification
 

@@ -1,11 +1,13 @@
 """Pluggable Python sandbox drivers (local Bubblewrap, E2B microVMs, and custom SDKs)."""
 from dataclasses import dataclass, field
+from functools import partial
+from itertools import chain
+import logging
 import os
 from pathlib import Path
 import selectors
 import site
 import socket
-import stat
 import subprocess
 import sys
 import tempfile
@@ -13,10 +15,12 @@ import time
 from typing import Protocol
 
 from app.core.config import BASE_DIR, settings
-from app.tools.e2b_reads import run_interactive
+from app.tools import sandbox_outputs as outputs_policy
+from app.tools.e2b_reads import run_command
+from app.tools.sandbox_control import ExecutionControl
 
+logger = logging.getLogger(__name__)
 _ARYAMA_HELPER = BASE_DIR / "sandbox/python/aryama.py"
-_MAX_IMAGE_FILE_BYTES = 50 * 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -28,9 +32,9 @@ class SandboxRequest:
     output_limit: int
     collect_exports: bool
     collect_images: bool
-    collect_images_on_error: bool
     image_extensions: frozenset[str]
     channel: socket.socket | None = None
+    control: ExecutionControl | None = None
 
 
 @dataclass
@@ -50,20 +54,6 @@ class SandboxDriver(Protocol):
     def run(self, request: SandboxRequest) -> SandboxExecution: ...
 
 
-def _entry_name(entry) -> str:
-    return getattr(entry, "name", None) or Path(getattr(entry, "path", "")).name
-
-
-def _entry_path(entry, fallback_dir: str) -> str:
-    path = getattr(entry, "path", None)
-    return path if path else f"{fallback_dir}/{_entry_name(entry)}"
-
-
-def _entry_is_dir(entry) -> bool:
-    entry_type = str(getattr(entry, "type", "")).lower()
-    return bool(getattr(entry, "is_dir", False) or "dir" in entry_type)
-
-
 class BwrapSandboxDriver:
     """Local Linux Bubblewrap sandbox driver."""
 
@@ -71,7 +61,7 @@ class BwrapSandboxDriver:
     output_dir = "/output"
 
     def _command(self, work: Path, prefix: str) -> list[str]:
-        command = ["/usr/bin/bwrap", "--unshare-all", "--die-with-parent", "--new-session"]
+        command = ["/usr/bin/bwrap", "--unshare-all", "--unshare-user", "--die-with-parent", "--new-session"]
         for path in ("/usr", "/lib", "/lib64", "/bin", "/etc/fonts", "/etc/ld.so.cache"):
             if Path(path).exists():
                 command.extend(("--ro-bind", path, path))
@@ -95,7 +85,10 @@ class BwrapSandboxDriver:
                 library_paths.append(target)
 
         command.extend((
-            "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp",
+            "--size", "1048576", "--tmpfs", "/dev", "--dir", "/dev/shm", "--dir", "/proc",
+            "--dev-bind", "/dev/null", "/dev/null", "--dev-bind", "/dev/zero", "/dev/zero",
+            "--dev-bind", "/dev/urandom", "/dev/urandom",
+            "--size", "67108864", "--tmpfs", "/tmp",
             "--bind", str(work), "/work", "--chdir", "/work", "--clearenv",
         ))
         if (work.parent / "input").is_dir():
@@ -105,6 +98,16 @@ class BwrapSandboxDriver:
                 "--symlink", "/output", "/workspace",
                 "--ro-bind", str(_ARYAMA_HELPER), "/work/aryama.py",
             ))
+        if (work.parent / "input" / "office-render").exists():
+            if Path("/etc/libreoffice").is_dir():
+                command.extend(("--ro-bind", "/etc/libreoffice", "/etc/libreoffice"))
+            # LibreOffice locates its runtime via /proc/self/exe. Expose only
+            # the fixed executable path, never a host procfs mount.
+            for lib in ("lib", "lib64"):
+                binary = Path("/usr") / lib / "libreoffice/program/soffice.bin"
+                if binary.is_file():
+                    command.extend(("--dir", "/proc/self", "--symlink", str(binary), "/proc/self/exe"))
+                    break
         for key, value in {
             "PATH": "/usr/bin:/bin",
             "LANG": "C.UTF-8",
@@ -118,17 +121,22 @@ class BwrapSandboxDriver:
             command.extend(("--setenv", key, value))
         return [*command, str(interpreter), "/work/_runner.py"]
 
-    def _bounded_output(self, process, timeout_seconds: int, output_limit: int) -> tuple[bytes, bytes]:
+    def _bounded_output(self, process, timeout_seconds: int, output_limit: int, root) -> tuple[bytes, bytes]:
         deadline = time.monotonic() + timeout_seconds
         buffers = {"stdout": bytearray(), "stderr": bytearray()}
         with selectors.DefaultSelector() as selector:
             selector.register(process.stdout, selectors.EVENT_READ, "stdout")
             selector.register(process.stderr, selectors.EVENT_READ, "stderr")
-            while selector.get_map():
+            next_scan = time.monotonic() + 0.2
+            while selector.get_map() or process.poll() is None:
+                if time.monotonic() >= next_scan:
+                    for _ in outputs_policy.local_files(root):
+                        pass
+                    next_scan = time.monotonic() + 0.2
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     raise subprocess.TimeoutExpired(process.args, timeout_seconds)
-                for key, _ in selector.select(remaining):
+                for key, _ in selector.select(min(remaining, 0.2)):
                     chunk = os.read(key.fd, 65536)
                     if not chunk:
                         selector.unregister(key.fileobj)
@@ -163,8 +171,10 @@ class BwrapSandboxDriver:
                     env={},
                 ) as process:
                     try:
+                        if request.control:
+                            request.control.attach(process.kill)
                         stdout, stderr = self._bounded_output(
-                            process, request.timeout_seconds, request.output_limit
+                            process, request.timeout_seconds, request.output_limit, root
                         )
                     finally:
                         if process.poll() is None:
@@ -172,24 +182,17 @@ class BwrapSandboxDriver:
                             process.wait()
                     exit_code = process.returncode
 
-                raw_exports: list[tuple[str, bytes]] = []
+                files = list(outputs_policy.local_files(root))
+                raw_exports, raw_images = [], []
                 if request.collect_exports and exit_code == 0:
-                    for file in sorted(outputs.iterdir(), key=lambda p: p.name):
-                        if not stat.S_ISREG(file.lstat().st_mode):
-                            raise ValueError("Invalid output file")
-                        raw_exports.append((file.name, file.read_bytes()))
-
-                raw_images: list[tuple[str, bytes]] = []
-                if request.collect_images and (exit_code == 0 or request.collect_images_on_error):
-                    for walk_root, directories, files in os.walk(work):
-                        directories[:] = sorted(d for d in directories if not d.startswith("."))
-                        for filename in sorted(files):
-                            source = Path(walk_root) / filename
-                            if filename.startswith(".") or source.suffix.lower() not in request.image_extensions:
-                                continue
-                            info = source.lstat()
-                            if stat.S_ISREG(info.st_mode) and 0 < info.st_size <= _MAX_IMAGE_FILE_BYTES:
-                                raw_images.append((filename, source.read_bytes()))
+                    raw_exports = outputs_policy.collect(
+                        (f for f in files if f[1].parent == outputs), outputs_policy.local_read)
+                if request.collect_images and exit_code == 0:
+                    raw_images = outputs_policy.collect(
+                        (f for f in files if f[1].is_relative_to(work)
+                         and not any(part.startswith(".") for part in f[1].relative_to(work).parts)
+                         and f[1].suffix.lower() in request.image_extensions),
+                        outputs_policy.local_read, images=True)
 
                 return SandboxExecution(
                     stdout=stdout,
@@ -219,6 +222,7 @@ class E2BSandboxDriver:
             return SandboxExecution(error="E2B Python sandbox requires the 'e2b' package.")
 
         sandbox = None
+        control = request.control or ExecutionControl()
         try:
             sandbox = Sandbox.create(
                 template=settings.E2B_TEMPLATE,
@@ -227,8 +231,9 @@ class E2BSandboxDriver:
                 allow_internet_access=False,
                 network={"allow_public_traffic": False},
             )
+            control.attach(sandbox.kill)
             sandbox.commands.run(
-                f"mkdir -p {self._work} {self.input_dir} {self.output_dir} "
+                f"mkdir -p {self._work}/_auto_plots {self.input_dir} {self.output_dir} "
                 f"&& ln -sfn {self.output_dir} {self._root}/workspace"
             )
             for name, data in request.input_files.items():
@@ -248,49 +253,22 @@ class E2BSandboxDriver:
             try:
                 command = f"python3 {self._work}/_runner.py"
                 options = dict(cwd=self._work, envs=envs, timeout=request.timeout_seconds)
-                if request.channel is not None:
-                    cmd = run_interactive(sandbox.commands, command, request, **options)
-                else:
-                    cmd = sandbox.commands.run(command, **options)
-                exit_code = int(getattr(cmd, "exit_code", 0))
-                stdout = getattr(cmd, "stdout", "")
-                stderr = getattr(cmd, "stderr", "")
+                cmd = run_command(sandbox.commands, command, request, **options)
+                exit_code, stdout, stderr = cmd.exit_code, cmd.stdout, cmd.stderr
             except Exception as exc:
-                if hasattr(exc, "exit_code"):
-                    exit_code = int(exc.exit_code)
-                    stdout = getattr(exc, "stdout", "")
-                    stderr = getattr(exc, "stderr", "")
-                elif "timeout" in type(exc).__name__.lower() or "timed out" in str(exc).lower():
-                    return SandboxExecution(
-                        error=f"Execution timed out (exceeded {request.timeout_seconds} seconds cap)."
-                    )
-                else:
-                    raise
+                if "timeout" in type(exc).__name__.lower() or "timed out" in str(exc).lower():
+                    return SandboxExecution(error=f"Execution timed out (exceeded {request.timeout_seconds} seconds cap).")
+                raise
 
-            raw_exports: list[tuple[str, bytes]] = []
+            raw_exports, raw_images = [], []
+            read = partial(outputs_policy.remote_read, sandbox.files)
             if request.collect_exports and exit_code == 0:
-                for entry in sorted(sandbox.files.list(self.output_dir), key=_entry_name):
-                    if _entry_is_dir(entry):
-                        continue
-                    name = _entry_name(entry)
-                    raw_exports.append((name, bytes(sandbox.files.read(_entry_path(entry, self.output_dir), format="bytes"))))
-
-            raw_images: list[tuple[str, bytes]] = []
-            if request.collect_images and (exit_code == 0 or request.collect_images_on_error):
-                for directory in (self._work, f"{self._work}/_auto_plots"):
-                    try:
-                        entries = sorted(sandbox.files.list(directory), key=_entry_name)
-                    except Exception:
-                        continue
-                    for entry in entries:
-                        if _entry_is_dir(entry):
-                            continue
-                        filename = _entry_name(entry)
-                        if filename.startswith(".") or Path(filename).suffix.lower() not in request.image_extensions:
-                            continue
-                        data = bytes(sandbox.files.read(_entry_path(entry, directory), format="bytes"))
-                        if 0 < len(data) <= _MAX_IMAGE_FILE_BYTES:
-                            raw_images.append((filename, data))
+                raw_exports = outputs_policy.collect(outputs_policy.remote_files(sandbox.files, self.output_dir), read)
+            if request.collect_images and exit_code == 0:
+                images = chain.from_iterable(
+                    outputs_policy.remote_files(sandbox.files, directory, request.image_extensions)
+                    for directory in (self._work, f"{self._work}/_auto_plots"))
+                raw_images = outputs_policy.collect(images, read, images=True)
 
             return SandboxExecution(
                 stdout=stdout,
@@ -299,14 +277,16 @@ class E2BSandboxDriver:
                 raw_exports=raw_exports,
                 raw_images=raw_images,
             )
+        except ValueError:
+            return SandboxExecution(error="Invalid sandbox output or output limit exceeded.")
         except Exception:
             return SandboxExecution(error="E2B Python sandbox execution failed.")
         finally:
             if sandbox is not None:
                 try:
-                    sandbox.kill()
+                    control.cancel()
                 except Exception:
-                    pass
+                    logger.warning("E2B shutdown failed. VM expiry remains active.")
 
 
 SANDBOX_DRIVERS: dict[str, SandboxDriver] = {}

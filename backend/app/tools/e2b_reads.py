@@ -5,13 +5,13 @@ from types import SimpleNamespace
 from app.tools.workspace_protocol import MAX_REQUEST, MAX_REPLY
 
 
-def run_interactive(commands, command, request, *, envs, **kwargs):
+def run_command(commands, command, request, *, envs, **kwargs):
     """Only the host talks to E2B. The remote command receives no address or token."""
     deadline = time.monotonic() + request.timeout_seconds
     channel = request.channel
     stdout = bytearray()
     stderr = bytearray()
-    pending = None
+    pending = ""
 
     def remaining():
         seconds = deadline - time.monotonic()
@@ -39,32 +39,47 @@ def run_interactive(commands, command, request, *, envs, **kwargs):
 
     def on_stderr(text):
         nonlocal pending
-        while text:
-            if pending is None:
-                log, marker, text = text.partition("\x1e")
-                append(stderr, log)
-                if marker:
-                    pending = bytearray()
-            else:
-                part, newline, text = text.partition("\n")
-                pending.extend(part.encode())
-                if len(pending) >= MAX_REQUEST:
-                    raise ValueError("Workspace request too large")
-                if newline:
-                    forward(pending + b"\n")
-                    pending = None
+        marker = "\x1eARYAMA1:"
+        pending += text
+        while pending:
+            start = pending.find(marker)
+            if start < 0:
+                # A split marker can span multiple stream callbacks.
+                tail = pending.rfind("\x1e")
+                keep = tail if tail >= 0 and marker.startswith(pending[tail:]) else len(pending)
+                append(stderr, pending[:keep])
+                pending = pending[keep:]
+                return
+            append(stderr, pending[:start])
+            pending = pending[start:]
+            frame, end, rest = pending[len(marker):].partition("\n")
+            if len(frame) >= MAX_REQUEST:
+                raise ValueError("Workspace request too large")
+            if not end:
+                return
+            forward(frame.encode() + b"\n")
+            pending = rest
 
-    handle = commands.run(
-        command, **kwargs, background=True, stdin=True, retain_output=False,
-        envs={**envs, "ARYAMA_STREAM_READS": "1"},
-    )
+    def on_stdout(text):
+        append(stdout, text)
+
+    if channel is not None:
+        handle = commands.run(
+            command, **kwargs, background=True, stdin=True, retain_output=False,
+            envs={**envs, "ARYAMA_STREAM_READS": "1"},
+        )
     try:
-        result = handle.wait(on_stdout=lambda text: append(stdout, text), on_stderr=on_stderr)
+        if channel is not None:
+            result = handle.wait(on_stdout=on_stdout, on_stderr=on_stderr)
+        else:
+            result = commands.run(command, **kwargs, envs=envs, retain_output=False,
+                                  on_stdout=on_stdout, on_stderr=lambda text: append(stderr, text))
         code = result.exit_code
     except Exception as exc:
         if not hasattr(exc, "exit_code"):
             raise
         code = exc.exit_code
-    if pending is not None:
+    if pending.startswith("\x1eARYAMA1:"):
         raise ValueError("Incomplete workspace request")
+    append(stderr, pending)
     return SimpleNamespace(exit_code=code, stdout=bytes(stdout), stderr=bytes(stderr))

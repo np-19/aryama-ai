@@ -10,22 +10,41 @@ from app.services.file_workspace import catalog, manifest, publish, stage, visua
 from app.tools.code_executor import execute_python_code
 
 
+def discover(ctx, query):
+    schemas = {}
+    for op in capabilities(ctx).values():
+        if query not in (op.name, op.scope):
+            continue
+        schema = op.parameters_schema
+        if op.name == "read_space_source":
+            fields = {k: v for k, v in schema["properties"].items() if k not in {"file_id", "mode"}}
+            schema = {**schema, "properties": fields}
+        schemas[op.name] = schema
+    return schemas
+
+
 async def run_workspace(ctx, args):
-    options = capabilities(ctx)
     if not ctx.user_id:
         raise ValueError("Sign in to use the workspace")
     if args.get("discover"):
-        return {name: d.parameters_schema for name, d in options.items() if name == args["discover"]}
+        return discover(ctx, args["discover"])
     if not args.get("code"):
-        return {"datasets": ["dataset:" + key for key in settings.SANDBOX_DATASETS] if ctx.allowed("web") else [],
-                "operations": sorted(options),
-                "runtime": sorted(capabilities(ctx, runtime=True)),
-                "reads_left": MAX_READS - ctx.sdk_reads, **manifest(await catalog(ctx)),
-                "usage": "Use aryama.call(name, **args) only for runtime names (local lexical search, text only). "
-                         "Stage reads with requests_json e.g. [{\"tool\":\"github_list_tree\",\"args\":{}}]. "
-                         "import aryama; aryama.result(0), aryama.files(), aryama.path(name), aryama.read(name), "
-                         "aryama.output(name), aryama.write(name,data), aryama.display_image(PIL_image). "
-                         "Use pandas, openpyxl, docx, pptx. /workspace and /output persist flat files as chat attachments. Restage by ID. No raw network."}
+        options = capabilities(ctx)
+        return {
+            "datasets": ["dataset:" + key for key in settings.SANDBOX_DATASETS] if ctx.allowed("web") else [],
+            "operations": sorted(options),
+            "runtime": sorted(capabilities(ctx, runtime=True)),
+            "reads_left": MAX_READS - ctx.sdk_reads,
+            **manifest(await catalog(ctx)),
+            "usage": (
+                "import aryama. Discover schemas by operation or scope (documents, github, web). "
+                "Use aryama.call(name, **args) only for runtime names. Search is lexical, reads text-only. "
+                "Batch up to 3 independent reads with aryama.call_many([{'tool': name, 'args': {}}]). "
+                "Use requests_json for staged reads and aryama.result(index) for results. "
+                "Use aryama.files(), path(name), read(name), output(name), write(name,data), display_image(image). "
+                "Save flat files under /output and restage by ID. No direct network."
+            ),
+        }
     keys = args.get("files", [])
     datasets = [key for key in keys if key.startswith("dataset:")]
     if datasets and (not ctx.allowed("web") or len(datasets) > 2):
@@ -35,7 +54,7 @@ async def run_workspace(ctx, args):
     requests = json.loads(args.get("requests_json") or "[]")
     if not isinstance(requests, list) or len(requests) > 4:
         raise ValueError("At most four SDK reads")
-    plan = [validate(options, request) for request in requests]
+    plan = [validate(ctx, request) for request in requests]
     reserve(ctx, len(plan) + len(datasets))
     activity = []
     for key in datasets:
@@ -48,6 +67,8 @@ async def run_workspace(ctx, args):
     execute = partial(execute_python_code, args["code"], staged=inputs, responses=results, exports=outputs)
     result = await run_with_reads(ctx, activity, execute)
     result["activity"] = activity
+    if result.get("error") or result.get("exit_code") != 0:
+        return result
     if "inspect.png" in outputs:
         result["_visual"] = visual(outputs.pop("inspect.png"))
     if outputs:

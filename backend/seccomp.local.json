@@ -1,0 +1,32 @@
+{
+  "defaultAction": "SCMP_ACT_ERRNO",
+  "defaultErrnoRet": 38,
+  "syscalls": [
+    {
+      "action": "SCMP_ACT_ALLOW",
+      "names": [
+        "access","faccessat","faccessat2","chdir","fchdir","getcwd","chroot","pivot_root","mount","umount2","unshare","setns",
+        "arch_prctl","prctl","seccomp","capget","capset","sethostname","setdomainname","personality",
+        "brk","mmap","mmap2","mprotect","mremap","munmap","madvise","mincore","msync","mlock","munlock","memfd_create",
+        "clock_gettime","clock_getres","clock_nanosleep","gettimeofday","time","times","getitimer","setitimer","nanosleep","alarm",
+        "open","openat","openat2","creat","close","close_range","read","readv","write","writev","pread64","pwrite64","preadv","pwritev",
+        "stat","lstat","fstat","newfstatat","statx","statfs","fstatfs","getdents","getdents64","readlink","readlinkat","lseek",
+        "link","linkat","unlink","unlinkat","symlink","symlinkat","mkdir","mkdirat","rmdir","rename","renameat","renameat2",
+        "chmod","fchmod","fchmodat","chown","fchown","fchownat","lchown","umask","truncate","ftruncate","fallocate","getrandom",
+        "fsync","fdatasync","sync_file_range","sendfile","copy_file_range","splice","tee","fcntl","flock","ioctl","dup","dup2","dup3",
+        "getxattr","fgetxattr","lgetxattr","listxattr","llistxattr","flistxattr","setxattr","fsetxattr","utime","utimes","utimensat",
+        "execve","execveat","fork","vfork","clone","exit","exit_group","wait4","waitid","kill","tkill","tgkill","pidfd_open","pidfd_send_signal",
+        "getpid","getppid","gettid","getpgid","setpgid","getpgrp","getsid","setsid","getuid","geteuid","getgid","getegid","getgroups",
+        "getresuid","getresgid","setuid","setgid","setresuid","setresgid","setreuid","setregid","setgroups","setfsuid","setfsgid",
+        "getrlimit","setrlimit","prlimit64","getrusage","uname","sysinfo","getcpu","getpriority","setpriority","sched_yield","sched_getaffinity",
+        "sched_setaffinity","sched_getparam","sched_getscheduler","sched_get_priority_max","sched_get_priority_min","sched_setscheduler",
+        "rt_sigaction","rt_sigprocmask","rt_sigreturn","sigaltstack","rt_sigtimedwait","rt_sigsuspend","rt_sigpending","restart_syscall",
+        "rseq","set_tid_address","set_robust_list","get_robust_list","futex","futex_waitv","membarrier","pipe","pipe2","eventfd","eventfd2",
+        "poll","ppoll","select","pselect6","epoll_create","epoll_create1","epoll_ctl","epoll_wait","epoll_pwait","epoll_pwait2",
+        "inotify_init","inotify_init1","inotify_add_watch","inotify_rm_watch","signalfd4","timerfd_create","timerfd_settime","timerfd_gettime",
+        "socket","socketpair","bind","connect","accept","accept4","listen","shutdown","getsockname","getpeername","getsockopt","setsockopt",
+        "sendmsg","recvmsg","sendto","recvfrom","sendmmsg","recvmmsg","socketcall","stat64","fstat64","lstat64","fstatat64"
+      ]
+    }
+  ]
+}

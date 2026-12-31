@@ -201,7 +201,7 @@ class Settings(BaseSettings):
     # Tool Execution Limits
     MAX_TOOL_CALLS_PER_TURN: int = 12
     TOOL_TIMEOUT_SECONDS: float = 15.0
-    CODE_EXEC_MEMORY_LIMIT_MB: int = 4096
+    CODE_EXEC_MEMORY_LIMIT_MB: int = Field(default=4096, ge=128, le=16384)
     PYTHON_SANDBOX_BIN: str | None = None
     CODE_EXEC_BACKEND: Literal["bwrap", "e2b"] = "bwrap"
     E2B_API_KEY: SecretStr = SecretStr("")

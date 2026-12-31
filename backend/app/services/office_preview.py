@@ -41,9 +41,16 @@ _RENDER = """
 import aryama, os, shutil, subprocess
 office_bin = shutil.which("libreoffice") or shutil.which("soffice") or "/usr/bin/libreoffice"
 out_dir = os.environ.get("ARYAMA_OUTPUT_DIR", "/output")
-subprocess.run([office_bin, "-env:UserInstallation=file:///tmp/office",
+if not os.path.exists("/proc/version"):
+    office_bin = next((p for p in ("/usr/lib/libreoffice/program/soffice.bin",
+                                    "/usr/lib64/libreoffice/program/soffice.bin") if os.path.isfile(p)), office_bin)
+cmd = [office_bin, "-env:UserInstallation=file:///tmp/office",
                 "--headless", "--convert-to", "pdf", "--outdir", out_dir,
-                aryama.files()[0]["path"]], check=True, timeout=12)
+                aryama.files()[0]["path"]]
+result = subprocess.run(cmd, timeout=12)
+if result.returncode == 81:
+    result = subprocess.run(cmd, timeout=12)
+result.check_returncode()
 """
 
 
@@ -95,7 +102,7 @@ def office_data(data, extension, *, render=False):
 
     outputs = {}
     result = execute_python_code(_RENDER if render else _PREVIEW,
-                                 staged=[("file", "input." + extension, data)], exports=outputs)
+                                 staged=[("file", "input." + extension, data)], exports=outputs, office_render=render)
     expected = "0.pdf" if render else "pages.json"
     if result.get("error") or expected not in outputs:
         raise ValueError("Office processing failed. Check the file and sandbox dependencies.")

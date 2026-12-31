@@ -15,7 +15,13 @@ if os.environ.get("ARYAMA_STREAM_READS") == "1" or (
     with open(os.devnull, "rb") as empty:
         os.dup2(empty.fileno(), 0)
 
-max_as_mb = max(4096, int(os.environ.get("CODE_EXEC_MEMORY_LIMIT_MB", "4096")))
+max_as_mb = int(os.environ.get("CODE_EXEC_MEMORY_LIMIT_MB", "4096"))
+resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+resource.setrlimit(resource.RLIMIT_NOFILE, (128, 128))
+# Runs as an unprivileged user. Keep work within the current process.
+# Only the host's fixed Office converter needs to launch a helper process.
+if not os.path.isfile(os.path.join(os.environ.get("ARYAMA_INPUT_DIR", "/input"), "office-render")):
+    resource.setrlimit(resource.RLIMIT_NPROC, (0, 0))
 resource.setrlimit(resource.RLIMIT_CPU, (10, 12))
 max_fsize = 50 * 1024 * 1024
 resource.setrlimit(resource.RLIMIT_FSIZE, (max_fsize, max_fsize))

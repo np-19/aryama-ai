@@ -119,7 +119,7 @@ async def test_e2b_rejects_oversized_raw_frame(remote):
     ctx.invoke = AsyncMock()
     result = await run_workspace(ctx, {"code": r"""
 import sys
-print("\x1e" + "x"*9000, file=sys.stderr)
+print("\x1eARYAMA1:" + "x"*9000, file=sys.stderr)
 """})
     assert result["error"] and vm.killed
     ctx.invoke.assert_not_called()
@@ -140,3 +140,50 @@ except RuntimeError as exc:
     assert result["stdout"] == "ok\nTurn read budget exceeded", result
     assert vm.killed and ctx.sdk_reads == 8
     ctx.invoke.assert_awaited_once()
+
+
+async def test_e2b_parallel_batch_and_diagnostics(remote):
+    import asyncio
+    ctx, vm = remote
+    ready = asyncio.Event()
+
+    async def read(op, params, **kwargs):
+        if params["document_name"] == "a":
+            await asyncio.wait_for(ready.wait(), 2)
+        else:
+            ready.set()
+        return params["document_name"]
+
+    ctx.invoke = read
+    result = await run_workspace(ctx, {"code": r"""
+import aryama, sys
+print("log\x1eother", file=sys.stderr)
+print(aryama.call_many([{"tool":"read_space_source","args":{"document_name":n}} for n in "ab"]))
+"""})
+    assert result["stdout"] == "['a', 'b']", result
+    assert result["stderr"] == "log\x1eother"
+    assert ctx.sdk_reads == 2 and vm.killed
+
+
+async def test_e2b_cancellation_kills_vm(remote, monkeypatch):
+    import asyncio
+    import threading
+
+    ctx, vm = remote
+    running, killed = threading.Event(), threading.Event()
+
+    def run(command, **kwargs):
+        if "mkdir" not in command:
+            running.set()
+            if not killed.wait(5):
+                raise TimeoutError()
+            raise RuntimeError("VM stopped")
+
+    monkeypatch.setattr(vm, "run", run)
+    monkeypatch.setattr(vm, "kill", killed.set)
+    task = asyncio.create_task(run_workspace(ctx, {"code": "pass"}))
+    assert await asyncio.to_thread(running.wait, 3)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert killed.is_set()

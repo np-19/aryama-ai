@@ -10,6 +10,7 @@ from pydantic import ValidationError
 
 from app.orchestrator.retrieval_policy import RetrievalPolicy
 from app.orchestrator.code_workspace import run_workspace
+from app.orchestrator.workspace_reads import permitted
 from app.services.file_workspace import inspect_file
 from app.core.jobs import enqueue_memory_task
 from app.db.database import AsyncSessionLocal
@@ -132,8 +133,7 @@ class ToolExecutor:
     async def invoke(self, definition: ToolDefinition, args: dict, *, runtime=False):
         name = definition.name
         scope = definition.scope
-        if runtime and (not self.user_id or not definition.is_safe or definition.workspace != "runtime"
-                        or (name == "read_space_source" and args.get("mode", "text") != "text")):
+        if runtime and not permitted(self, definition, runtime=True, args=args):
             raise ValueError("Runtime read unavailable")
         if name == "read_space_source" and args.get("mode") in ("list", "visual") and self.user_id:
             if args["mode"] == "visual" and (not self.turn.model.vision or self.visual_count >= 4):
@@ -143,7 +143,7 @@ class ToolExecutor:
             raise ValueError("Tool unavailable for this chat")
         ParameterSanitizer.sanitize(name, args, is_guest=self.user_id is None)
         if name == "execute_python_code":
-            return await asyncio.wait_for(run_workspace(self, args), 60)
+            return await asyncio.wait_for(run_workspace(self, args), definition.timeout_seconds)
         kwargs = args.copy()
         if runtime and name == "search_knowledge_base":
             # Sandbox-derived queries must never reach an embedding provider.
@@ -181,6 +181,9 @@ class ToolExecutor:
     ) -> None:
         if not self.user_id:
             return
+        if name == "execute_python_code":
+            args = {"files": len(args.get("files", []))}
+            result = {"exit_code": result.get("exit_code"), "outputs": len(result.get("outputs", []))}
         try:
             async with AsyncSessionLocal() as db:
                 await AuditLogger.log_call(
@@ -261,12 +264,23 @@ class ToolExecutor:
                     self.turn.images.append(img_url)
                     yield {'type': 'artifact', 'artifact_type': 'image', 'url': img_url}
 
+            # The current model needs the observation. Persist only artifact references
+            # and activity, so old scripts and printed data aren't replayed on later turns.
+            history_args, history_result = tool_args, observation
+            if tool_name == "execute_python_code":
+                history_args = {}
+                history_result = {key: observation[key] for key in (
+                    "exit_code", "activity", "images", "outputs", "visual"
+                ) if key in observation}
+                if tool_has_error:
+                    history_result["error"] = "Python workspace failed"
+
             self.turn.tools.append({
                 "name": tool_name,
                 "tool": tool_name,
                 "engine": engine,
-                "args": tool_args,
-                "result": observation,
+                "args": history_args,
+                "result": history_result,
                 "duration_ms": duration_ms,
                 "status": "error" if tool_has_error else "success"
             })

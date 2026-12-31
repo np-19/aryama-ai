@@ -1,24 +1,34 @@
 name: aryama-ai
 
+x-local-backend: &local-backend
+  build:
+    context: ./backend
+    dockerfile: Dockerfile.local
+  env_file:
+    - ./backend/.env
+  pids_limit: 192
+  mem_limit: 4g
+  cpus: 2
+  tmpfs:
+    - /tmp:size=768m,mode=1777,nosuid,nodev
+  security_opt:
+    # Fedora blocks the read-only config_home_t key mount under container_t.
+    # Preserve the existing exception without relabeling host credentials.
+    - label=disable
+    - no-new-privileges:true
+    - seccomp=./backend/seccomp.local.json
+  volumes:
+    - aryama_media:/app/media
+    - ${HOME}/.config/aryama-ai:${HOME}/.config/aryama-ai:ro
+
 services:
   api:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile.local
-    env_file:
-      - ./backend/.env
+    <<: *local-backend
     environment:
-      CODE_EXEC_BACKEND: bwrap
+      CODE_EXEC_BACKEND: ${ARYAMA_SANDBOX_BACKEND:-bwrap}
       WORKER_WAKE_URL: ""
-    security_opt:
-      - seccomp=unconfined
-      - label=disable
-      - systempaths=unconfined
-    volumes:
-      - aryama_media:/app/media
-      - ${HOME}/.config/aryama-ai:${HOME}/.config/aryama-ai:ro
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
       interval: 5s
@@ -28,19 +38,12 @@ services:
     restart: unless-stopped
 
   worker:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile.worker
-    env_file:
-      - ./backend/.env
+    <<: *local-backend
+    command: ["python", "-m", "app.workers.memory_worker"]
     environment:
+      CODE_EXEC_BACKEND: ${ARYAMA_SANDBOX_BACKEND:-bwrap}
       WORKER_HEALTH_SERVER: "true"
       WORKER_WAKE_URL: ""
-    security_opt:
-      - label=disable
-    volumes:
-      - aryama_media:/app/media
-      - ${HOME}/.config/aryama-ai:${HOME}/.config/aryama-ai:ro
     depends_on:
       api:
         condition: service_healthy
@@ -57,7 +60,7 @@ services:
       context: ./frontend
       dockerfile: Dockerfile
     ports:
-      - "5173:80"
+      - "127.0.0.1:5173:80"
     depends_on:
       api:
         condition: service_healthy

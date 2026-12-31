@@ -162,12 +162,14 @@ def test_office_preview_direct_and_sandbox_render(monkeypatch):
 
         def list(self, directory):
             if directory == "/tmp/aryama/output":
-                return [SimpleNamespace(name="0.pdf", path="/tmp/aryama/output/0.pdf", is_dir=False)]
+                return [SimpleNamespace(name="0.pdf", path="/tmp/aryama/output/0.pdf", type="file", size=len(b"%PDF-1.7\n%e2b-libreoffice"))]
             return []
 
-        def read(self, path, format="text"):
+        def read(self, path, format="text", request_timeout=None):
+            from contextlib import nullcontext
+            assert format == "stream"
             if path == "/tmp/aryama/output/0.pdf":
-                return b"%PDF-1.7\n%e2b-libreoffice"
+                return nullcontext([b"%PDF-1.7\n%e2b-libreoffice"])
             raise FileNotFoundError(path)
 
     class FakeCommands:
@@ -231,16 +233,18 @@ def test_e2b_settings_and_mocked_execution(monkeypatch):
 
         def list(self, directory):
             if directory == "/tmp/aryama/output":
-                return [SimpleNamespace(name="report.txt", path="/tmp/aryama/output/report.txt", is_dir=False)]
+                return [SimpleNamespace(name="report.txt", path="/tmp/aryama/output/report.txt", type="file", size=4)]
             if directory == "/tmp/aryama/work/_auto_plots":
-                return [SimpleNamespace(name="chart.png", path="/tmp/aryama/work/_auto_plots/chart.png", is_dir=False)]
+                return [SimpleNamespace(name="chart.png", path="/tmp/aryama/work/_auto_plots/chart.png", type="file", size=len(png_bytes))]
             return []
 
-        def read(self, path, format="text"):
+        def read(self, path, format="text", request_timeout=None):
+            from contextlib import nullcontext
+            assert format == "stream"
             if path == "/tmp/aryama/output/report.txt":
-                return b"done"
+                return nullcontext([b"done"])
             if path == "/tmp/aryama/work/_auto_plots/chart.png":
-                return png_bytes
+                return nullcontext([png_bytes])
             raise FileNotFoundError(path)
 
     class FakeCommands:
@@ -250,7 +254,8 @@ def test_e2b_settings_and_mocked_execution(monkeypatch):
             assert kwargs["cwd"] == "/tmp/aryama/work"
             assert kwargs["envs"]["ARYAMA_INPUT_DIR"] == "/tmp/aryama/input"
             assert kwargs["envs"]["ARYAMA_OUTPUT_DIR"] == "/tmp/aryama/output"
-            return SimpleNamespace(exit_code=0, stdout="hello e2b\n", stderr="")
+            kwargs["on_stdout"]("hello e2b\n")
+            return SimpleNamespace(exit_code=0)
 
     class FakeSandbox:
         files = FakeFiles()
