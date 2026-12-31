@@ -44,6 +44,9 @@ export interface AttachmentMeta {
   preview_url?: string;
   storage_key?: string;
   document_id?: string;
+  file_id?: string;
+  linked_file?: boolean;
+  deleted?: boolean;
   ocr_used?: boolean;
   ocr_warnings?: string[];
 }
@@ -107,12 +110,55 @@ export interface SpaceDocument {
   mime_type?: string;
   file_type?: string;
   file_size?: number;
+  size_bytes?: number | null;
   chunk_count?: number;
   chunks_count?: number;
   total_pages?: number;
   ocr_used?: boolean;
   ocr_warnings?: string[];
   created_at?: string;
+}
+
+export type StorageOrigin = 'space_file' | 'chat_document' | 'chat_image' | 'generated_output';
+
+export interface StorageOriginBreakdown {
+  bytes: number;
+  count: number;
+}
+
+export interface StorageSummary {
+  used_bytes: number;
+  pending_bytes: number;
+  quota_bytes: number;
+  file_count: number;
+  pending_count: number;
+  max_files: number;
+  by_origin: Record<StorageOrigin, StorageOriginBreakdown>;
+}
+
+export interface UserFileItem {
+  id: string;
+  filename: string;
+  mime_type: string;
+  size_bytes: number;
+  origin: StorageOrigin;
+  is_image: boolean;
+  space_id?: string | null;
+  space_name?: string | null;
+  session_id?: string | null;
+  session_title?: string | null;
+  document_id?: string | null;
+  message_id?: string | null;
+  created_at: string;
+  download_path: string;
+  can_save_to_space: boolean;
+}
+
+export interface UserFilesResponse {
+  items: UserFileItem[];
+  total: number;
+  has_more: boolean;
+  summary: StorageSummary;
 }
 
 export type SpaceSourceKind = 'file' | 'url' | 'note' | 'github_repo';

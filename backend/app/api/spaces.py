@@ -8,7 +8,7 @@ from sqlalchemy import select, desc, func
 
 from app.db.database import get_db
 from app.db.chat_history import visible_chat_session
-from app.db.models import Space, Session as DbSession, Document, DocumentChunk, Message, User, SpaceSource
+from app.db.models import Space, Session as DbSession, Document, DocumentChunk, User, SpaceSource, StoredFile
 from app.api.auth import get_current_user
 from app.services.attachment_cleanup import clean_queued_attachments, queue_attachment_cleanup
 from app.services.attachment_storage import attachments_from, delete_stored_attachments
@@ -189,8 +189,9 @@ async def get_space_detail(
     space = await _get_owned_space(space_id, current_user.id, db)
 
     files_res = await db.execute(
-        select(Document, func.count(DocumentChunk.id))
+        select(Document, func.count(DocumentChunk.id), func.max(StoredFile.size_bytes))
         .outerjoin(DocumentChunk, DocumentChunk.document_id == Document.id)
+        .outerjoin(StoredFile, StoredFile.document_id == Document.id)
         .where(
             (Document.space_id == space.id)
             & (Document.user_id == current_user.id)
@@ -206,7 +207,7 @@ async def get_space_detail(
         .where(SpaceSource.space_id == space.id, SpaceSource.user_id == current_user.id)
         .order_by(desc(SpaceSource.created_at))
     )).all())
-    doc_id_by_source_id = {str(doc.source_id): str(doc.id) for doc, _ in docs if doc.source_id}
+    doc_id_by_source_id = {str(doc.source_id): str(doc.id) for doc, _, _ in docs if doc.source_id}
 
     sessions_res = await db.execute(
         select(DbSession)
@@ -219,7 +220,7 @@ async def get_space_detail(
     sessions = all_preview_rows[:SPACE_PREVIEW_LIMIT]
 
     doc_items = []
-    for doc, chunk_count in docs:
+    for doc, chunk_count, size_bytes in docs:
         meta = doc.meta or {}
         item = {
             "id": str(doc.id),
@@ -228,6 +229,7 @@ async def get_space_detail(
             "file_type": doc.file_type,
             "total_pages": doc.total_pages,
             "chunks_count": chunk_count,
+            "size_bytes": int(size_bytes) if size_bytes is not None else None,
             "created_at": doc.created_at.isoformat(),
         }
         if meta.get("ocr_used"):
@@ -330,11 +332,12 @@ async def delete_space(
         active_streams.cancel_for_deleted_session(str(sid))
         await cleanup_session_memories(session_id=sid, user_id=current_user.id, db=db, space_id=space.id)
     sessions = select(DbSession.id).where(DbSession.space_id == space.id)
-    storage_keys = list(await db.scalars(select(Document.storage_key).where(
-        (Document.space_id == space.id) | Document.session_id.in_(sessions)
+    storage_keys = list(await db.scalars(select(StoredFile.storage_key).where(
+        (StoredFile.space_id == space.id) | StoredFile.session_id.in_(sessions)
     )))
-    message_metas = await db.scalars(select(Message.meta).where(Message.session_id.in_(sessions)))
-    storage_keys.extend(item.get("storage_key") for meta in message_metas for item in attachments_from(meta))
+    storage_keys.extend(await db.scalars(select(Document.storage_key).where(
+        ((Document.space_id == space.id) | Document.session_id.in_(sessions)) & Document.storage_key.isnot(None)
+    )))
     await db.delete(space)
     queued = await queue_attachment_cleanup(db, storage_keys)
     await db.commit()

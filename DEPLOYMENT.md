@@ -50,6 +50,8 @@ Set Root Directory to `backend` and Dockerfile Path to `Dockerfile.api`.
 - `S3_ACCESS_KEY_ID=<railway-bucket-access-key>`
 - `S3_SECRET_ACCESS_KEY=<railway-bucket-secret-key>`
 - `S3_ADDRESSING_STYLE=virtual`
+- `DEFAULT_USER_STORAGE_QUOTA_MB=500`
+- `DEFAULT_USER_MAX_FILES=500`
 - `OFFICE_PREVIEW_MODE=direct`
 - `CODE_EXEC_BACKEND=e2b`
 - `E2B_API_KEY=<e2b-api-key>`

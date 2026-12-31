@@ -113,6 +113,8 @@ export function useSpaceUploads(space: Space, sources?: SpaceSource[]) {
     if (succeeded > 0 || failed > 0) {
       void queryClient.invalidateQueries({ queryKey: ['space', spaceId] });
       void queryClient.invalidateQueries({ queryKey: ['spaces'] });
+      void queryClient.invalidateQueries({ queryKey: ['files'] });
+      void queryClient.invalidateQueries({ queryKey: ['files-summary'] });
     }
 
     if (succeeded > 0 && failed === 0) {

@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime, timezone
 from sqlalchemy import (
-    Column, JSON, String, Text, Integer, Float, Boolean, DateTime,
+    BigInteger, Column, JSON, String, Text, Integer, Float, Boolean, DateTime,
     ForeignKey, Computed, UniqueConstraint, text, func
 )
 from sqlalchemy.dialects.postgresql import UUID, JSONB, TSVECTOR
@@ -26,11 +26,13 @@ class User(Base):
     compiled_memory_profile = Column(Text, default="", nullable=False)
     profile_dirty = Column(Boolean, default=False, nullable=False)
     profile_compiled_at = Column(DateTime(timezone=True), nullable=True)
+    storage_quota_bytes = Column(BigInteger, nullable=True)
 
     sessions = relationship("Session", back_populates="user", cascade="all, delete-orphan")
     spaces = relationship("Space", back_populates="user", cascade="all, delete-orphan")
     memories = relationship("UserMemory", back_populates="user", cascade="all, delete-orphan")
     documents = relationship("Document", back_populates="user", cascade="all, delete-orphan")
+    stored_files = relationship("StoredFile", back_populates="user", cascade="all, delete-orphan", passive_deletes=True)
 
 
 class Space(Base):
@@ -303,6 +305,40 @@ class SpaceSource(Base):
 
     space = relationship("Space", back_populates="sources")
     documents = relationship("Document", back_populates="source", cascade="all, delete-orphan")
+
+
+class SpaceFileUpload(Base):
+    __tablename__ = "space_file_uploads"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    # Keep the cleanup record if its owner or Space is deleted during an upload.
+    user_id = Column(UUID(as_uuid=True), nullable=False)
+    space_id = Column(UUID(as_uuid=True), nullable=False)
+    filename = Column(String(255), nullable=False)
+    size = Column(Integer, nullable=False)
+    sha256 = Column(String(64), nullable=True)
+    expires_at = Column(DateTime(timezone=True), nullable=False, index=True)
+    completed = Column(Boolean, nullable=False, default=False)
+
+
+class StoredFile(Base):
+    __tablename__ = "stored_files"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    storage_key = Column(Text, nullable=False, unique=True)
+    filename = Column(String(255), nullable=False)
+    mime_type = Column(String(128), nullable=False, default="application/octet-stream", server_default="application/octet-stream")
+    size_bytes = Column(BigInteger, nullable=False)
+    sha256 = Column(String(64), nullable=True)
+    origin = Column(String(24), nullable=False, index=True)
+    space_id = Column(UUID(as_uuid=True), ForeignKey("spaces.id", ondelete="CASCADE"), nullable=True, index=True)
+    session_id = Column(UUID(as_uuid=True), ForeignKey("sessions.id", ondelete="CASCADE"), nullable=True, index=True)
+    message_id = Column(UUID(as_uuid=True), ForeignKey("messages.id", ondelete="SET NULL"), nullable=True)
+    document_id = Column(UUID(as_uuid=True), ForeignKey("documents.id", ondelete="CASCADE"), nullable=True, index=True)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+
+    user = relationship("User", back_populates="stored_files")
 
 
 class Document(Base):

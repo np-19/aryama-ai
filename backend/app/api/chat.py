@@ -18,7 +18,7 @@ from sqlalchemy.orm.attributes import flag_modified
 from app.core import active_streams
 from app.db.database import get_db
 from app.db.chat_history import visible_chat_session
-from app.db.models import Session as DbSession, Message, User, Space, Document, ChatTurnLease, GuestSessionDeletion
+from app.db.models import Session as DbSession, Message, User, Space, Document, ChatTurnLease, GuestSessionDeletion, StoredFile
 from app.services.session_titles import generate_and_save_session_title, track_background_title_task
 from app.services.attachment_cleanup import clean_queued_attachments, queue_attachment_cleanup
 from app.services.attachment_storage import attachments_from, download_url, local_attachment_path, public_attachments, public_message_meta, split_storage_key
@@ -102,7 +102,7 @@ async def get_session_history(
         if guest_doc:
             msgs = guest_doc.get("messages", [])
             valid_messages = [
-                {**m, "metadata": public_message_meta(m.get("metadata"), session_id, m.get("id"))}
+                m
                 for m in msgs
                 if m.get("role") in ["user", "model", "assistant"]
             ]
@@ -144,25 +144,18 @@ async def open_chat_attachment(
     session_id: uuid.UUID,
     message_id: uuid.UUID,
     attachment_id: uuid.UUID,
-    current_user: Optional[User] = Depends(get_current_user_optional),
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    if current_user:
-        meta = await db.scalar(
-            select(Message.meta).join(DbSession)
-            .where(Message.session_id == session_id, Message.id == message_id,
-                   Message.role == "user", DbSession.user_id == current_user.id)
-        )
-    else:
-        if await guest_session_unavailable(db, str(session_id)):
-            raise HTTPException(404, "Attachment not found")
-        guest = await get_guest_session(str(session_id), db=db)
-        meta = next((m.get("metadata") for m in (guest or {}).get("messages", [])
-                     if m.get("id") == str(message_id) and m.get("role") == "user"), None)
+    meta = await db.scalar(
+        select(Message.meta).join(DbSession)
+        .where(Message.session_id == session_id, Message.id == message_id,
+               Message.role == "user", DbSession.user_id == current_user.id)
+    )
 
     attachment = next((item for item in attachments_from(meta)
                        if item.get("id") == str(attachment_id)), None)
-    if not attachment or not attachment.get("storage_key"):
+    if not attachment or attachment.get("deleted") or not attachment.get("storage_key"):
         raise HTTPException(status_code=404, detail="Attachment not found")
     try:
         backend, key = split_storage_key(attachment["storage_key"])
@@ -272,10 +265,11 @@ async def delete_session(
         cleanup_result["deleted_progress"] = progress_cleanup["deleted_progress"]
         cleanup_result["reverted_progress"] = progress_cleanup["reverted_progress"]
 
-        # 2. Delete the session
-        message_metas = await db.scalars(select(Message.meta).where(Message.session_id == session.id))
-        storage_keys = [item.get("storage_key") for meta in message_metas for item in attachments_from(meta)]
-        storage_keys.extend(await db.scalars(select(Document.storage_key).where(Document.session_id == session.id)))
+        # 2. Delete the session and clean up only files owned by this session
+        storage_keys = list(await db.scalars(select(StoredFile.storage_key).where(StoredFile.session_id == session.id)))
+        storage_keys.extend(await db.scalars(select(Document.storage_key).where(
+            Document.session_id == session.id, Document.storage_key.isnot(None),
+        )))
         await db.delete(session)
         queued = await queue_attachment_cleanup(db, storage_keys)
         await db.commit()
@@ -293,28 +287,19 @@ async def delete_session(
             return {"success": True, "session_id": session_id}
         active_streams.cancel_for_deleted_session(session_id)
         guest = await get_guest_session(session_id, db=db, lock=True)
-        storage_keys = [
-            item.get("storage_key") for message in (guest or {}).get("messages", [])
-            for item in attachments_from(message.get("metadata"))
-        ]
         legacy = await db.scalar(select(DbSession).where(
             DbSession.id == sid, DbSession.user_id.is_(None),
         ).with_for_update()) if sid else None
         if legacy:
-            message_metas = await db.scalars(select(Message.meta).where(Message.session_id == sid))
-            storage_keys.extend(item.get("storage_key") for meta in message_metas for item in attachments_from(meta))
-            storage_keys.extend(await db.scalars(select(Document.storage_key).where(Document.session_id == sid)))
             await db.delete(legacy)
         if guest or legacy:
             expiry = datetime.now(dt_timezone.utc) + timedelta(days=2)
             await db.execute(insert(GuestSessionDeletion).values(
                 guest_id=session_id, expires_at=expiry,
             ).on_conflict_do_update(index_elements=["guest_id"], set_={"expires_at": expiry}))
-        queued = await queue_attachment_cleanup(db, storage_keys)
         if guest:
             await delete_guest_session(session_id, db=db)
         await db.commit()
-        await clean_queued_attachments(queued)
         return {"success": True, "session_id": session_id}
 
 GUEST_RPM_LIMIT = 10  # 10 requests per minute
@@ -354,6 +339,7 @@ async def chat_stream(
     images: Optional[List[UploadFile]] = File(None),
     file: Optional[UploadFile] = File(None),
     files: Optional[List[UploadFile]] = File(None),
+    existing_file_ids: Optional[List[str]] = Form(None),
     timezone: Optional[str] = Form(None),
     truncate_from_message_id: Optional[str] = Form(None),
     skip_save_user_message: Optional[bool] = Form(False),
@@ -366,7 +352,10 @@ async def chat_stream(
         raise HTTPException(401, "Sign in again to use your selected model.")
 
     # Guardrails for Unauthenticated / Guest Users
+    has_existing_ids = isinstance(existing_file_ids, list) and any(existing_file_ids)
     if not current_user:
+        if any([image, images, file, files, has_existing_ids]):
+            raise HTTPException(status_code=401, detail="Sign in to upload or attach files.")
         # 1. IP Rate Limiting
         client_ip = request.headers.get("x-forwarded-for") or (request.client.host if request.client else "unknown")
         enforce_guest_rate_limit(client_ip)
@@ -384,6 +373,7 @@ async def chat_stream(
         skip_save_user_message=skip_save_user_message, is_retry=is_retry,
         raw_images=[*(images or []), *([image] if image else [])],
         raw_files=[*(files or []), *([file] if file else [])],
+        existing_file_ids=existing_file_ids if isinstance(existing_file_ids, list) else [],
     )
     image_items_for_llm = chat.image_items if chat.supports_vision else []
     image_bytes = image_items_for_llm[0]["bytes"] if image_items_for_llm else None

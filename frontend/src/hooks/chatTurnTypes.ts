@@ -8,6 +8,7 @@ export interface TurnErrorDetails {
 }
 export interface TurnAttachmentInput {
   file?: File;
+  existingFileId?: string;
   name?: string;
   size?: number | null;
   isImage?: boolean;
@@ -27,6 +28,7 @@ export type ChatTurnAttachment = File | TurnAttachmentInput | StagedAttachment;
 
 export interface TurnAttachment {
   file?: File;
+  existingFileId?: string;
   name: string;
   size?: number;
   isImage: boolean;

@@ -5,6 +5,7 @@ import type { MemoryUsedLike } from '../lib/inspector';
 export interface StagedAttachment {
   id: string;
   file?: File;
+  existingFileId?: string;
   name?: string;
   size?: number;
   type?: string;

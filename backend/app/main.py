@@ -17,16 +17,16 @@ from app.core.jobs import close_job_queues
 from app.core.queue import close_redis
 from app.db.database import engine, Base
 import app.db.models  # Register all models with Base.metadata
-from app.api import auth, chat, github, integrations, memory, preferences, spaces
+from app.api import auth, chat, files, github, integrations, memory, preferences, spaces
 from app.providers.error_logging import format_error
 from app.services.attachment_storage import AttachmentStorageError
+from app.services.storage_quota import StorageQuotaError
 
 logger = logging.getLogger("app.http")
 _REQUEST_ID_RE = re.compile(r"^[a-zA-Z0-9._-]{1,64}$")
 
 MEDIA_DIR = str(settings.MEDIA_DIR)
 settings.PLOTS_DIR.mkdir(parents=True, exist_ok=True)
-settings.UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -77,6 +77,23 @@ async def validation_error(request, error):
 @app.exception_handler(AttachmentStorageError)
 async def attachment_storage_unavailable(_request, _error):
     return JSONResponse(status_code=502, content={"detail": "Attachment storage is unavailable. Try again shortly."})
+
+
+@app.exception_handler(StorageQuotaError)
+async def storage_quota_exceeded(_request, error: StorageQuotaError):
+    return JSONResponse(
+        status_code=413,
+        content={
+            "detail": error.detail,
+            "code": "storage_quota_exceeded",
+            "reason": error.reason,
+            "used_bytes": error.used_bytes,
+            "quota_bytes": error.quota_bytes,
+            "required_bytes": error.required_bytes,
+            "file_count": error.file_count,
+            "max_files": error.max_files,
+        },
+    )
 
 
 @app.exception_handler(Exception)
@@ -135,6 +152,7 @@ app.include_router(github.router, prefix="/api")
 app.include_router(chat.router, prefix="/api")
 app.include_router(preferences.router, prefix="/api")
 app.include_router(spaces.router, prefix="/api")
+app.include_router(files.router, prefix="/api")
 app.include_router(memory.router, prefix="/api")
 
 @app.get("/health")

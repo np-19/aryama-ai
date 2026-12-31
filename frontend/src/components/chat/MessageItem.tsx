@@ -25,6 +25,7 @@ export interface MessageAttachmentItem extends AttachmentLike {
   download_path?: string;
   preview_content_type?: string;
   generated?: boolean;
+  deleted?: boolean;
   previewFile?: File;
   is_image?: boolean;
   url?: string;
@@ -134,6 +135,16 @@ function MessageAttachment({ attachment, onPreview }: MessageAttachmentProps) {
   const previewUrl = previewFile
     ? (preview?.file === previewFile ? preview.url : null)
     : (path ? (preview?.path === path ? preview.url : null) : (legacyUrl && assetUrl(legacyUrl)));
+
+  if (attachment.deleted) {
+    return (
+      <div className="chat-air-att-pill opacity-70" title={`${name} was deleted`}>
+        <FileText className="size-3.5 shrink-0 text-muted" />
+        <span className="max-w-[180px] truncate font-mono text-caption text-muted line-through">{name}</span>
+        <span className="meta text-caption text-faint">Removed</span>
+      </div>
+    );
+  }
 
   if (isImage && previewUrl) {
     const isSigned = preview?.signed;

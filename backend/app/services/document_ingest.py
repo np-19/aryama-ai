@@ -497,8 +497,17 @@ async def ingest_scoped_document(
 
     if on_progress:
         on_progress("storing")
-    stored = await save_attachment(clean_name, file_bytes, namespace="documents")
+    stored = await save_attachment(
+        clean_name,
+        file_bytes,
+        user_id=user_id,
+        namespace="documents",
+        file_id=doc_record.id,
+    )
     doc_record.storage_key = stored["storage_key"]
+    doc_record.content_hash = stored.get("sha256")
+    doc_record._stored_size = stored.get("size", len(file_bytes))
+    doc_record._stored_mime = stored.get("mime_type", "application/octet-stream")
     doc_record.ocr_used = parsed["ocr_used"]
     doc_record.ocr_pages = parsed["ocr_pages"]
     doc_record.ocr_warnings = parsed["ocr_warnings"]

@@ -187,8 +187,25 @@ async def test_ingest_scoped_document_reuses_preparsed_output(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_store_chat_uploads_preserves_guest_ocr_metadata():
-    from app.services.chat_preparation import _store_chat_uploads
+async def test_store_chat_uploads_preserves_ocr_metadata(monkeypatch):
+    import uuid
+    from unittest.mock import AsyncMock, MagicMock
+    from app.services import chat_preparation
+
+    uid = uuid.uuid4()
+    sid = uuid.uuid4()
+    fake_doc = MagicMock(
+        id=uuid.uuid4(),
+        filename="scan.pdf",
+        storage_key=f"local:users/{uid.hex}/documents/00000000000000000000000000000001",
+        content_hash="a" * 64,
+        ocr_used=True,
+        ocr_pages=[1],
+        ocr_warnings=["Page 2 skipped"],
+    )
+    monkeypatch.setattr(chat_preparation, "assert_storage_quota", AsyncMock())
+    monkeypatch.setattr(chat_preparation, "add_stored_file", MagicMock())
+    monkeypatch.setattr(chat_preparation, "ingest_scoped_document", AsyncMock(return_value=fake_doc))
 
     parsed_pdf = {
         "total_pages": 1,
@@ -197,11 +214,11 @@ async def test_store_chat_uploads_preserves_guest_ocr_metadata():
         "ocr_pages": [1],
         "ocr_warnings": ["Page 2 skipped"],
     }
-    stored = await _store_chat_uploads(
+    stored, _ = await chat_preparation._store_chat_uploads(
         stored=[],
-        db=None,
-        user_id=None,
-        session_id="guest-1",
+        db=MagicMock(),
+        user_id=uid,
+        session_id=sid,
         images=[],
         documents=[("scan.pdf", b"%PDF-1.4", parsed_pdf)],
     )

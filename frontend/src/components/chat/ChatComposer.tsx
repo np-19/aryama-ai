@@ -10,31 +10,36 @@ import {
   type SyntheticEvent
 } from 'react';
 import { useNavigate } from 'react-router';
-import { CircleStop, FileText, Paperclip, Send, X } from 'lucide-react';
+import { CircleStop, FileText, FolderOpen, Paperclip, Send, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { useChatStore } from '../../store/useChatStore';
 import { useUIStore } from '../../store/useUIStore';
 import { useAuthStore } from '../../store/useAuthStore';
 import { useComposerModel } from '../../hooks/useComposerModel';
 import { ChatColumn } from '../layout/ChatColumn';
+import { FilePickerDialog } from '../files/FilePickerDialog';
 import { Button } from '../ui/Button';
 import { Textarea } from '../ui/Field';
 import { IconButton } from '../ui/IconButton';
 import { ModelSelector } from './ModelSelector';
 import { ContextUsage } from './ContextUsage';
 import { useContextUsage } from '../../hooks/useContextUsage';
-import { ALL_UPLOAD_ACCEPT, MAX_FILE_BYTES, MAX_UPLOAD_FILES } from '../../lib/constants';
+import {
+  ALL_UPLOAD_ACCEPT, MAX_CHAT_FILE_BYTES, MAX_CHAT_IMAGE_BYTES, MAX_UPLOAD_FILES,
+} from '../../lib/constants';
+import { compressChatImage } from '../../lib/imageCompression';
 import { formatBytes } from '../../lib/format';
 import { cn } from '../../lib/cn';
 import { shortcut } from '../../lib/keys';
+import type { UserFileItem } from '../../types/api';
 import type { ChatMessageItem } from './MessageItem';
 
-const GUEST_MAX_BYTES = 3 * 1024 * 1024; // 3 MB for guests
 const GUEST_MAX_CHARS = 3000;
 
 export interface ComposerAttachment {
   id: string;
-  file: File;
+  file?: File;
+  existingFileId?: string;
   previewUrl: string | null;
   name: string;
   size: number;
@@ -85,6 +90,7 @@ export const ChatComposer = ({
   const dragDepthRef = useRef(0);
   const [temporaryMemory, setTemporaryMemory] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
+  const [filePickerOpen, setFilePickerOpen] = useState(false);
 
   const prompt = useChatStore((state) => state.prompt);
   const setPrompt = useChatStore((state) => state.setPrompt);
@@ -104,6 +110,12 @@ export const ChatComposer = ({
   );
   const focusRequested = useUIStore((state) => state.composerFocusRequested);
   const consumeComposerFocus = useUIStore((state) => state.consumeComposerFocus);
+
+  useEffect(() => {
+    if (!authenticated && attachments.length > 0) {
+      clearAttachments();
+    }
+  }, [authenticated, attachments.length, clearAttachments]);
 
   useLayoutEffect(() => {
     const textarea = textareaRef.current;
@@ -126,10 +138,24 @@ export const ChatComposer = ({
     return () => clearTimeout(timer);
   }, [focusRequested, consumeComposerFocus]);
 
-  const attachFiles = (incoming: File | File[] | null | undefined) => {
+  const promptSignInForUploads = () => {
+    toast.error('Sign in to attach files or images.', {
+      action: {
+        label: 'Sign in',
+        onClick: () => navigate('/login')
+      }
+    });
+  };
+
+  const attachFiles = async (incoming: File | File[] | null | undefined) => {
     const list = Array.isArray(incoming) ? incoming : incoming ? [incoming] : [];
     const validFiles = list.filter(Boolean);
     if (validFiles.length === 0) return;
+
+    if (!authenticated) {
+      promptSignInForUploads();
+      return;
+    }
 
     const remainingSlots = MAX_UPLOAD_FILES - attachments.length;
     if (remainingSlots <= 0) {
@@ -142,28 +168,21 @@ export const ChatComposer = ({
       toast.info(`Added the first ${remainingSlots} files. The limit is ${MAX_UPLOAD_FILES}.`);
     }
 
-    const maxBytes = authenticated ? MAX_FILE_BYTES : GUEST_MAX_BYTES;
     const acceptedItems: ComposerAttachment[] = [];
 
-    for (const file of toProcess) {
-      const isImage = file.type.startsWith('image/');
+    for (const rawFile of toProcess) {
+      const isImage = rawFile.type.startsWith('image/');
       if (isImage && !supportsVision) {
         toast.error(
           `${activeModel?.name || 'This model'} can't read images. Switch to a model marked Vision.`
         );
         continue;
       }
-      if (file.size > maxBytes) {
-        if (!authenticated) {
-          toast.error(`${file.name} is over the 3 MB guest limit. Sign in to upload up to 10 MB.`, {
-            action: {
-              label: 'Sign in',
-              onClick: () => navigate('/login')
-            }
-          });
-        } else {
-          toast.error(`${file.name} is over the 10 MB limit.`);
-        }
+      const file = isImage ? await compressChatImage(rawFile) : rawFile;
+      const limit = isImage ? MAX_CHAT_IMAGE_BYTES : MAX_CHAT_FILE_BYTES;
+      const limitLabel = isImage ? '20 MB' : '50 MB';
+      if (file.size > limit) {
+        toast.error(`${file.name} is over the ${limitLabel} limit.`);
         continue;
       }
       acceptedItems.push({
@@ -179,6 +198,27 @@ export const ChatComposer = ({
     if (acceptedItems.length > 0) {
       addAttachments(acceptedItems);
     }
+  };
+
+  const attachExistingFiles = (chosen: UserFileItem[]) => {
+    const remainingSlots = MAX_UPLOAD_FILES - attachments.length;
+    if (remainingSlots <= 0) {
+      toast.error(`You can attach up to ${MAX_UPLOAD_FILES} files per message.`);
+      return;
+    }
+    const items: ComposerAttachment[] = [];
+    for (const file of chosen.slice(0, remainingSlots)) {
+      if (attachments.some((att) => att.existingFileId === file.id)) continue;
+      items.push({
+        id: makeAttachmentId(),
+        existingFileId: file.id,
+        previewUrl: null,
+        name: file.filename,
+        size: file.size_bytes,
+        isImage: file.is_image,
+      });
+    }
+    if (items.length > 0) addAttachments(items);
   };
 
   const handleSubmit = (event: SyntheticEvent) => {
@@ -241,24 +281,26 @@ export const ChatComposer = ({
     }
   };
 
-  const canSend = Boolean(prompt.trim() || attachments.length > 0);
+  const canSend = Boolean(prompt.trim() || (authenticated && attachments.length > 0));
   const showHint = isEmpty && variant === 'docked';
   const showGuestCount = !authenticated && prompt.length > 2000;
   const centered = variant === 'centered';
 
   const handleDragEnter = (event: DragEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (!authenticated) return;
     dragDepthRef.current += 1;
     if (event.dataTransfer?.types?.includes('Files')) setIsDragging(true);
   };
 
   const handleDragOver = (event: DragEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+    if (event.dataTransfer) event.dataTransfer.dropEffect = authenticated ? 'copy' : 'none';
   };
 
   const handleDragLeave = (event: DragEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (!authenticated) return;
     dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
     if (dragDepthRef.current === 0) setIsDragging(false);
   };
@@ -267,7 +309,13 @@ export const ChatComposer = ({
     event.preventDefault();
     dragDepthRef.current = 0;
     setIsDragging(false);
-    attachFiles(Array.from(event.dataTransfer?.files || []));
+    const files = Array.from(event.dataTransfer?.files || []);
+    if (files.length === 0) return;
+    if (!authenticated) {
+      promptSignInForUploads();
+      return;
+    }
+    void attachFiles(files);
   };
 
   const handlePaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
@@ -282,7 +330,11 @@ export const ChatComposer = ({
     }
     if (pastedFiles.length > 0) {
       event.preventDefault();
-      attachFiles(pastedFiles);
+      if (!authenticated) {
+        promptSignInForUploads();
+        return;
+      }
+      void attachFiles(pastedFiles);
     }
   };
 
@@ -308,7 +360,7 @@ export const ChatComposer = ({
           columnClassName
         )}
       >
-        {isDragging && (
+        {authenticated && isDragging && (
           <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-surface bg-canvas/90">
             <p className="text-small font-semibold text-ink">
               Drop files to attach
@@ -316,7 +368,7 @@ export const ChatComposer = ({
           </div>
         )}
 
-        {attachments.length > 0 && (
+        {authenticated && attachments.length > 0 && (
           <div className="composer-attachments">
             <ul aria-label="Attached files" className="composer-file-list">
               {attachments.map((att) => (
@@ -358,17 +410,19 @@ export const ChatComposer = ({
         )}
 
         <div className="composer-row">
-          <input
-            ref={fileInputRef}
-            type="file"
-            multiple
-            accept={ALL_UPLOAD_ACCEPT}
-            className="hidden"
-            onChange={(event) => {
-              attachFiles(Array.from(event.target.files || []));
-              event.target.value = '';
-            }}
-          />
+          {authenticated && (
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              accept={ALL_UPLOAD_ACCEPT}
+              className="hidden"
+              onChange={(event) => {
+                void attachFiles(Array.from(event.target.files || []));
+                event.target.value = '';
+              }}
+            />
+          )}
 
           <Textarea
             variant="bare"
@@ -383,17 +437,32 @@ export const ChatComposer = ({
             className="composer-input"
           />
 
-          <Button
-            variant="ghost"
-            size="sm"
-            aria-label="Attach files"
-            title={`Attach up to ${MAX_UPLOAD_FILES} images or documents`}
-            onClick={() => fileInputRef.current?.click()}
-            disabled={isStreaming}
-            className="composer-attach"
-          >
-            <Paperclip aria-hidden="true" />
-          </Button>
+          {authenticated && (
+            <>
+              <Button
+                variant="ghost"
+                size="sm"
+                aria-label="Attach files"
+                title={`Attach up to ${MAX_UPLOAD_FILES} images (20 MB) or documents (50 MB)`}
+                onClick={() => fileInputRef.current?.click()}
+                disabled={isStreaming}
+                className="composer-attach"
+              >
+                <Paperclip aria-hidden="true" />
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                aria-label="Attach from My Files"
+                title="Attach from My Files"
+                onClick={() => setFilePickerOpen(true)}
+                disabled={isStreaming || attachments.length >= MAX_UPLOAD_FILES}
+                className="composer-attach"
+              >
+                <FolderOpen aria-hidden="true" />
+              </Button>
+            </>
+          )}
 
           <ModelSelector spaceId={spaceId} spaceModelId={spaceModelId} />
 
@@ -470,6 +539,15 @@ export const ChatComposer = ({
             )
           )}
         </ChatColumn>
+      )}
+      {authenticated && (
+        <FilePickerDialog
+          open={filePickerOpen}
+          onClose={() => setFilePickerOpen(false)}
+          onSelect={attachExistingFiles}
+          supportsVision={supportsVision}
+          maxSelect={Math.max(0, MAX_UPLOAD_FILES - attachments.length)}
+        />
       )}
     </div>
   );

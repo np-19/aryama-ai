@@ -9,18 +9,24 @@ from typing import List
 import anyio
 from fastapi import HTTPException, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import desc, select
+from sqlalchemy import desc, select, update
 
 from app.db.database import AsyncSessionLocal
-from app.db.models import Session as DbSession, Message, User, Space, UserPreference, ChatTurnLease
+from app.db.models import Session as DbSession, Message, StoredFile, User, Space, UserPreference, ChatTurnLease
 from app.services.document_ingest import chunk_code_or_markdown, ingest_scoped_document, ingest_source_document
 from app.services.chat_turns import discard_account_prompt, save_account_prompt
 from app.services.session_titles import fallback_session_title
 from app.services.user_preferences import write_preferences
 from app.providers.models import normalize_thinking
 from app.services.attachment_cleanup import queue_attachment_cleanup
-from app.services.attachment_storage import attachments_from, delete_stored_attachments, load_attached_images, save_attachment
-from app.db.guest_sessions import get_guest_session, create_or_update_guest_session, append_guest_message, discard_trailing_guest_user_message, guest_lease_active, lease_existing_guest_turn, release_guest_turn, truncate_guest_session_messages
+from app.services.attachment_storage import (
+    attachments_from, delete_stored_attachments, load_attached_images, preview_content_type, save_attachment,
+)
+from app.services.storage_quota import add_stored_file, assert_storage_quota
+from app.db.guest_sessions import (
+    get_guest_session, create_or_update_guest_session, append_guest_message,
+    guest_lease_active, lease_existing_guest_turn, release_guest_turn, truncate_guest_session_messages,
+)
 from app.db.branches import link_chain, position_prompt, latest_reply_id
 from app.db.session_claims import guest_session_unavailable, lock_guest_session, session_uuid
 from app.services.provider_connections import available_models, resolve_model
@@ -29,8 +35,7 @@ from app.providers.base import BaseLLMProvider
 from app.providers.catalog import ModelSpec
 
 from app.services.chat_uploads import (
-    extract_document_text,
-    _apply_non_vision_image_ocr, _read_uploads,
+    _apply_non_vision_image_ocr, _read_uploads, resolve_existing_attachments,
 )
 
 
@@ -44,7 +49,7 @@ async def _pending_uploads():
     try:
         yield stored
     except BaseException:
-        keys = {item["storage_key"] for item in stored if item.get("storage_key")}
+        keys = {item["storage_key"] for item in stored if item.get("storage_key") and not item.get("linked_file")}
         if keys:
             with anyio.CancelScope(shield=True):
                 try:
@@ -57,45 +62,85 @@ async def _pending_uploads():
         raise
 
 
-async def _store_chat_uploads(db, user_id, session_id, images, documents, *, stored: list[dict]):
+async def _store_chat_uploads(db, user_id, session_id, images, documents, *, stored: list[dict], linked_docs: list[dict] = ()):
+    new_images = [img for img in images if not img.get("existing_file")]
+    add_bytes = sum(img.get("size", len(img["bytes"])) for img in new_images) + sum(len(entry[1]) for entry in documents)
+    add_files = len(new_images) + len(documents)
+    if add_files > 0:
+        await assert_storage_quota(db, user_id, add_bytes=add_bytes, add_files=add_files)
+
+    created_file_ids: list[uuid.UUID] = []
     for img in images:
+        existing = img.get("existing_file")
+        if existing is not None:
+            stored.append({
+                "id": str(existing.id),
+                "file_id": str(existing.id),
+                "linked_file": True,
+                "filename": existing.filename,
+                "size": existing.size_bytes,
+                "is_image": True,
+                "mime_type": img["mime_type"],
+                "preview_content_type": preview_content_type(img["bytes"]),
+                "storage_key": existing.storage_key,
+            })
+            continue
         meta = await save_attachment(
-            img["filename"], img["bytes"], mime_type=img["mime_type"],
-            is_image=True, allow_s3=user_id is not None,
+            img["filename"], img["bytes"], user_id=user_id, mime_type=img["mime_type"], is_image=True,
         )
         if img.get("ocr_used"):
             meta["ocr_used"] = True
         if img.get("ocr_warnings"):
             meta["ocr_warnings"] = img["ocr_warnings"]
+        fid = uuid.UUID(meta["id"])
+        add_stored_file(
+            db,
+            file_id=fid,
+            user_id=user_id,
+            storage_key=meta["storage_key"],
+            filename=meta["filename"],
+            mime_type=meta["mime_type"],
+            size_bytes=meta["size"],
+            sha256=meta.get("sha256"),
+            origin="chat_image",
+            session_id=session_id,
+        )
+        created_file_ids.append(fid)
         stored.append(meta)
+    for item in linked_docs:
+        stored.append(item)
     for doc_entry in documents:
         if len(doc_entry) == 3:
             filename, data, parsed_doc = doc_entry
         else:
             filename, data = doc_entry
             parsed_doc = None
-        if user_id is None:
-            meta = {"filename": filename, "size": len(data), "is_image": False}
-            if parsed_doc:
-                if parsed_doc.get("ocr_used"):
-                    meta["ocr_used"] = True
-                    meta["ocr_pages"] = parsed_doc.get("ocr_pages", [])
-                if parsed_doc.get("ocr_warnings"):
-                    meta["ocr_warnings"] = parsed_doc["ocr_warnings"]
-            stored.append(meta)
-        else:
-            doc = await ingest_scoped_document(
-                db, user_id, filename, data, session_id=session_id, parsed=parsed_doc
-            )
-            meta = {"id": str(doc.id), "filename": doc.filename, "size": len(data),
-                    "is_image": False, "storage_key": doc.storage_key}
-            if getattr(doc, "ocr_used", False):
-                meta["ocr_used"] = True
-                meta["ocr_pages"] = getattr(doc, "ocr_pages", [])
-            if getattr(doc, "ocr_warnings", None):
-                meta["ocr_warnings"] = doc.ocr_warnings
-            stored.append(meta)
-    return stored
+        doc = await ingest_scoped_document(
+            db, user_id, filename, data, session_id=session_id, parsed=parsed_doc
+        )
+        meta = {"id": str(doc.id), "filename": doc.filename, "size": len(data),
+                "is_image": False, "storage_key": doc.storage_key}
+        if getattr(doc, "ocr_used", False):
+            meta["ocr_used"] = True
+            meta["ocr_pages"] = getattr(doc, "ocr_pages", [])
+        if getattr(doc, "ocr_warnings", None):
+            meta["ocr_warnings"] = doc.ocr_warnings
+        add_stored_file(
+            db,
+            file_id=doc.id,
+            user_id=user_id,
+            storage_key=doc.storage_key,
+            filename=doc.filename,
+            mime_type=getattr(doc, "_stored_mime", "application/octet-stream"),
+            size_bytes=getattr(doc, "_stored_size", len(data)),
+            sha256=doc.content_hash,
+            origin="chat_document",
+            session_id=session_id,
+            document_id=doc.id,
+        )
+        created_file_ids.append(doc.id)
+        stored.append(meta)
+    return stored, created_file_ids
 
 
 def _reuse_edited_prompt(old_content, old_meta, new_prompt):
@@ -120,6 +165,8 @@ class PreparedChat:
     ocr_image_texts: list[tuple[str, str]]
     has_uploads: bool
     explicit_model: bool
+    existing_file_ids: list[str] = field(default_factory=list)
+    linked_doc_metas: list[dict] = field(default_factory=list)
     resolved_session_id: str | None = None
     resolved_space_id: str | None = None
     is_new_session: bool = False
@@ -150,11 +197,20 @@ async def prepare_chat(
     db: AsyncSession, current_user: User | None, *, prompt: str, session_id: str | None,
     space_id: str | None, model: str | None, thinking: str | None, temporary_memory: bool,
     raw_images: list[UploadFile], raw_files: list[UploadFile], truncate_from_message_id: str | None,
-    skip_save_user_message: bool, is_retry: bool,
+    skip_save_user_message: bool, is_retry: bool, existing_file_ids: list[str] | None = None,
 ) -> PreparedChat:
+    existing_ids = list(existing_file_ids or [])
     prompt, raw_display_prompt, image_items, pending_docs, ocr_fn = await _read_uploads(
-        current_user, prompt, raw_images, raw_files, skip_save_user_message
+        current_user, prompt, raw_images, raw_files, skip_save_user_message,
+        existing_count=len(existing_ids),
     )
+    linked_doc_metas: list[dict] = []
+    if current_user and existing_ids:
+        prompt, linked_doc_metas = await resolve_existing_attachments(
+            db, current_user.id, existing_ids, prompt, image_items, ocr_fn,
+        )
+        if not (raw_display_prompt or "").strip() and not skip_save_user_message:
+            raw_display_prompt = "Describe this image." if image_items and not linked_doc_metas else "Analyze this attached document."
     # Apply a Space default before the remembered account choice when the composer
     # did not explicitly pick a model. Verify saved choices still exist.
     explicit_model = model is not None
@@ -194,15 +250,15 @@ async def prepare_chat(
         prompt=prompt, raw_display_prompt=raw_display_prompt, model=model, thinking=thinking,
         provider=provider, model_spec=model_spec, supports_vision=supports_vision,
         image_items=image_items, pending_docs=pending_docs, ocr_fn=ocr_fn, ocr_image_texts=ocr_image_texts,
-        has_uploads=bool(raw_images or raw_files), explicit_model=explicit_model, resolved_session_id=session_id,
+        has_uploads=bool(raw_images or raw_files or existing_ids), explicit_model=explicit_model,
+        resolved_session_id=session_id, existing_file_ids=existing_ids, linked_doc_metas=linked_doc_metas,
     )
     async with _pending_uploads() as stored:
         if current_user:
             await _prepare_account(db, chat, session_id, truncate_from_message_id, skip_save_user_message,
                                    current_user, space_id, temporary_memory, is_retry, stored=stored)
         else:
-            await _prepare_guest(db, chat, session_id, truncate_from_message_id, skip_save_user_message,
-                                 stored=stored)
+            await _prepare_guest(db, chat, session_id, truncate_from_message_id, skip_save_user_message)
         await db.commit()
     return chat
 
@@ -313,10 +369,14 @@ async def _prepare_account(
     else:
         # Persist the prompt and its file references together before streaming.
         reused_attachments = bool(edited_msg and not chat.has_uploads)
+        created_file_ids: list[uuid.UUID] = []
         if reused_attachments:
             await _restore_attachments(chat, edited_msg.meta, edited_content=edited_msg.content)
         else:
-            chat.all_user_att_metas = await _store_chat_uploads(db, current_user.id, session.id, chat.image_items, chat.pending_docs, stored=stored)
+            chat.all_user_att_metas, created_file_ids = await _store_chat_uploads(
+                db, current_user.id, session.id, chat.image_items, chat.pending_docs,
+                stored=stored, linked_docs=chat.linked_doc_metas,
+            )
             for img_name, extracted_text in chat.ocr_image_texts:
                 chunks = [
                     {
@@ -364,6 +424,10 @@ async def _prepare_account(
             db, session, new_user_msg, edited_msg, preserve_branch=not is_retry, commit=False
         )
         await db.refresh(new_user_msg)
+        if created_file_ids:
+            await db.execute(
+                update(StoredFile).where(StoredFile.id.in_(created_file_ids)).values(message_id=new_user_msg.id)
+            )
         chat.saved_user_msg_id = str(new_user_msg.id)
 
     # Fetch prior message history from Postgres (excluding current turn message)
@@ -391,9 +455,8 @@ async def _prepare_account(
 
 async def _prepare_guest(
     db: AsyncSession, chat: PreparedChat, session_id: str | None, truncate_from_message_id: str | None,
-    skip_save_user_message: bool, *, stored: list[dict],
+    skip_save_user_message: bool,
 ):
-    # GUEST USER: Store in PostgreSQL
     guest_doc = None
     edited_guest_message = None
     if session_id:
@@ -406,13 +469,8 @@ async def _prepare_guest(
         if before and before.get("preview_prompt_id"):
             stale_lease = before["preview_prompt_id"]
             if before.get("preview_owns_prompt"):
-                stale_prompt = next((m for m in before.get("messages", []) if m.get("id") == stale_lease), None)
-                if await discard_trailing_guest_user_message(session_id, stale_lease, lease_id=stale_lease, db=db):
-                    keys = {item.get("storage_key") for item in attachments_from((stale_prompt or {}).get("metadata"))}
-                    latest = await get_guest_session(session_id, db=db, lock=True)
-                    for message in (latest or {}).get("messages", []):
-                        keys.difference_update(item.get("storage_key") for item in attachments_from(message.get("metadata")))
-                    await queue_attachment_cleanup(db, keys)
+                from app.db.guest_sessions import discard_trailing_guest_user_message
+                await discard_trailing_guest_user_message(session_id, stale_lease, lease_id=stale_lease, db=db)
             await release_guest_turn(session_id, stale_lease, db=db)
             before = await get_guest_session(session_id, db=db, lock=True)
         if truncate_from_message_id and not skip_save_user_message:
@@ -424,7 +482,6 @@ async def _prepare_guest(
         if not guest_doc:
             if skip_save_user_message and truncate_from_message_id:
                 raise HTTPException(status_code=404, detail="Session not found")
-            # Initialize document if not yet saved
             chat.initial_title = fallback_session_title(chat.raw_display_prompt)
             chat.is_new_session = True
             guest_doc = await create_or_update_guest_session(db=db, session_id=session_id, title=chat.initial_title, model=chat.model)
@@ -453,25 +510,15 @@ async def _prepare_guest(
         await lease_existing_guest_turn(chat.resolved_session_id, str(chat.lease_id), db=db)
         chat.saved_user_msg_id = existing_guest_user.get("id")
         chat.prompt = existing_guest_user.get("content", chat.prompt)
-        await _restore_attachments(chat, existing_guest_user.get("metadata"))
         guest_msgs = guest_msgs[:-(2 if chat.regenerate_message_id else 1)]
     chat.history = [
         {"role": m["role"], "content": m["content"], "meta": m.get("metadata") or {}}
         for m in guest_msgs if m.get("role") in ("user", "model", "assistant")
     ]
     if not existing_guest_user:
-        reused_attachments = bool(edited_guest_message and not chat.has_uploads)
-        if reused_attachments:
-            await _restore_attachments(chat, edited_guest_message.get("metadata"),
-                                       edited_content=edited_guest_message.get("content", ""))
-        else:
-            chat.all_user_att_metas = await _store_chat_uploads(db, None, chat.resolved_session_id, chat.image_items, chat.pending_docs, stored=stored)
-        guest_user_meta = {"has_image": bool(chat.image_items)}
+        guest_user_meta = {}
         if chat.prompt != chat.raw_display_prompt:
             guest_user_meta["display_content"] = chat.raw_display_prompt
-        if chat.all_user_att_metas:
-            guest_user_meta["attachment"] = chat.all_user_att_metas[0]
-            guest_user_meta["attachments"] = chat.all_user_att_metas
         chat.saved_user_msg_id = str(uuid.uuid4())
         guest_user_turn = {
             "id": chat.saved_user_msg_id,

@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import {
   Check,
+  Download,
   FileText,
   Github,
   Globe,
@@ -12,6 +13,7 @@ import {
   Upload
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { downloadProtectedFile } from '../../hooks/useFiles';
 import { useDeleteSpaceFile, useDeleteSpaceSource, useSyncSpaceSource } from '../../hooks/useSpaces';
 import { useSpaceUploads } from '../../hooks/useSpaceUploads';
 import { describeIndexProgress } from '../../lib/spaceUpload';
@@ -58,7 +60,8 @@ function sourceSubtitle(src: SpaceSource, fileDoc?: SpaceDocument): string {
   if (src.kind === 'file') {
     const pages = fileDoc?.total_pages;
     const ext = typeof cfg.file_type === 'string' ? cfg.file_type.toUpperCase() : '';
-    return [ext || null, pages && (src.status === 'ready' || pages > 1) ? pluralize(pages, 'page') : null].filter(Boolean).join(' · ');
+    const size = fileDoc?.size_bytes != null ? formatBytes(fileDoc.size_bytes) : null;
+    return [ext || null, size, pages && (src.status === 'ready' || pages > 1) ? pluralize(pages, 'page') : null].filter(Boolean).join(' · ');
   }
   if (src.kind === 'note') {
     const chars = typeof cfg.content === 'string' ? cfg.content.length : 0;
@@ -88,20 +91,8 @@ export const SpaceSources = ({ space, files, sources, hidden }: SpaceSourcesProp
   const [dialog, setDialog] = useState<SourceDialog | null>(null);
   const dialogProps = { spaceId, onClose: () => setDialog(null) };
 
-  // Synthesize file sources if backend only returned `files` (e.g., older fixture)
   const fileDocById = new Map(files.map((f) => [f.id, f]));
-  const effectiveSources: SpaceSource[] = sources ?? files.map((f) => ({
-    id: f.source_id || f.id,
-    space_id: spaceId,
-    document_id: f.id,
-    kind: 'file',
-    title: f.filename,
-    config: { file_type: f.file_type },
-    status: 'ready',
-    item_count: 1,
-    created_at: f.created_at ?? new Date().toISOString(),
-    updated_at: f.created_at ?? new Date().toISOString(),
-  }));
+  const effectiveSources: SpaceSource[] = sources ?? [];
 
   const { uploadQueue, isUploading, handleUpload, dismissUpload } = useSpaceUploads(space, sources);
 
@@ -181,7 +172,7 @@ export const SpaceSources = ({ space, files, sources, hidden }: SpaceSourcesProp
             Drop files here, up to 10 at once
           </p>
           <p className="mt-0.5 text-small text-muted">
-            Up to 150 MiB per file. Sources are searchable in all chats in this Space.
+            Up to 100 MiB per file. Sources are searchable in all chats in this Space.
           </p>
         </div>
 
@@ -290,6 +281,21 @@ export const SpaceSources = ({ space, files, sources, hidden }: SpaceSourcesProp
                     </div>
                   </div>
                   <div className="flex shrink-0 items-center gap-1">
+                    {src.kind === 'file' && src.document_id && (
+                      <IconButton
+                        size="sm"
+                        onClick={() => {
+                          void downloadProtectedFile(
+                            `/api/spaces/${spaceId}/files/${src.document_id}/download`,
+                            src.title,
+                          ).catch(() => toast.error('Could not download file.'));
+                        }}
+                        title="Download file"
+                        label={`Download ${src.title}`}
+                      >
+                        <Download />
+                      </IconButton>
+                    )}
                     {src.kind === 'note' && (
                       <IconButton
                         size="sm"

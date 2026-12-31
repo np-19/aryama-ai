@@ -150,7 +150,7 @@ describe('SpaceSources', () => {
       dataTransfer: { files: [oversized, unreadable] },
     });
 
-    expect(await screen.findByText('This file exceeds the 150 MiB limit.')).toBeInTheDocument();
+    expect(await screen.findByText('This file exceeds the 100 MiB limit.')).toBeInTheDocument();
     expect(await screen.findByText('The upload could not be read.')).toBeInTheDocument();
     expect(uploadWithProgress).toHaveBeenCalledTimes(1);
   });

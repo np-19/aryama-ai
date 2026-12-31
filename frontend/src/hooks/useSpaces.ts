@@ -108,6 +108,8 @@ export const useDeleteSpace = () => {
     onSuccess: (_, spaceId) => {
       void queryClient.invalidateQueries({ queryKey: ['spaces'] });
       void queryClient.invalidateQueries({ queryKey: ['sessions'] });
+      void queryClient.invalidateQueries({ queryKey: ['files'] });
+      void queryClient.invalidateQueries({ queryKey: ['files-summary'] });
       queryClient.removeQueries({ queryKey: ['space', spaceId] });
     }
   });
@@ -124,6 +126,8 @@ export const useDeleteSpaceFile = (spaceId: string) => {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['spaces'] });
       void queryClient.invalidateQueries({ queryKey: ['space', spaceId] });
+      void queryClient.invalidateQueries({ queryKey: ['files'] });
+      void queryClient.invalidateQueries({ queryKey: ['files-summary'] });
     }
   });
 };
@@ -156,6 +160,8 @@ export const useCreateSpaceSource = (spaceId: string) => {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['spaces'] });
       void queryClient.invalidateQueries({ queryKey: ['space', spaceId] });
+      void queryClient.invalidateQueries({ queryKey: ['files'] });
+      void queryClient.invalidateQueries({ queryKey: ['files-summary'] });
     }
   });
 };
@@ -172,6 +178,8 @@ export const useUpdateSpaceSource = (spaceId: string) => {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['spaces'] });
       void queryClient.invalidateQueries({ queryKey: ['space', spaceId] });
+      void queryClient.invalidateQueries({ queryKey: ['files'] });
+      void queryClient.invalidateQueries({ queryKey: ['files-summary'] });
     }
   });
 };
@@ -201,6 +209,8 @@ export const useDeleteSpaceSource = (spaceId: string) => {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['spaces'] });
       void queryClient.invalidateQueries({ queryKey: ['space', spaceId] });
+      void queryClient.invalidateQueries({ queryKey: ['files'] });
+      void queryClient.invalidateQueries({ queryKey: ['files-summary'] });
     }
   });
 };

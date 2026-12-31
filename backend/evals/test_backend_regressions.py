@@ -168,8 +168,8 @@ async def test_account_preparation_cleans_only_new_files(fail_at, tmp_path, monk
         return meta
 
     monkeypatch.setattr(preparation, "save_attachment", record)
-    previous = await save("existing.png", b"existing")
     uid = uuid4()
+    previous = await save("existing.png", b"existing", user_id=uid)
     async with AsyncSessionLocal() as db:
         user = User(id=uid, email=f"{uid}@example.com", password_hash="test")
         db.add(user)
@@ -325,28 +325,14 @@ async def test_provider_exception_discards_new_prompt_once():
     agent.turn_persistence.save_reply.assert_not_awaited()
 
 
-@pytest.mark.parametrize("append_fails", [True, False])
-async def test_guest_upload_cleanup_on_append_or_commit_failure(monkeypatch, append_fails):
+async def test_guest_upload_is_rejected_before_model_resolution(monkeypatch):
+    from fastapi import HTTPException
     from app.services import chat_preparation as preparation
 
-    image = {"filename": "test.png", "bytes": b"content", "mime_type": "image/png"}
-    monkeypatch.setattr(preparation, "_read_uploads", AsyncMock(return_value=("hi", "hi", [image], [], None)))
-    monkeypatch.setattr(preparation, "resolve_model", AsyncMock(return_value=(
-        ToolThenAnswer(), SimpleNamespace(supports_vision=True),
-    )))
-    monkeypatch.setattr(preparation, "create_or_update_guest_session", AsyncMock())
-    monkeypatch.setattr(preparation, "save_attachment", AsyncMock(return_value={"storage_key": "new"}))
-    cleanup = AsyncMock(return_value={"new"})
-    monkeypatch.setattr(preparation, "delete_stored_attachments", cleanup)
-    append = AsyncMock(side_effect=RuntimeError("append") if append_fails else None)
-    monkeypatch.setattr(preparation, "append_guest_message", append)
-    db = AsyncMock()
-    db.commit.side_effect = RuntimeError("commit")
-    with pytest.raises(RuntimeError, match="append" if append_fails else "commit"):
+    with pytest.raises(HTTPException) as exc:
         await preparation.prepare_chat(
-            db, None, prompt="hi", session_id=None, space_id=None, model="test", thinking=None,
-            temporary_memory=False, raw_images=[image], raw_files=[], truncate_from_message_id=None,
-            skip_save_user_message=False, is_retry=False,
+            AsyncMock(), None, prompt="hi", session_id=None, space_id=None, model="test", thinking=None,
+            temporary_memory=False, raw_images=[SimpleNamespace(filename="test.png")], raw_files=[],
+            truncate_from_message_id=None, skip_save_user_message=False, is_retry=False,
         )
-    append.assert_awaited_once()
-    cleanup.assert_awaited_once_with({"new"})
+    assert exc.value.status_code == 401

@@ -1,5 +1,6 @@
 """Chat workspace snapshots use the existing private attachment lifecycle."""
 import asyncio
+import mimetypes
 from uuid import UUID
 
 from sqlalchemy import select, or_, func
@@ -11,6 +12,7 @@ from app.services.attachment_storage import (
     preview_content_type,
 )
 from app.services.ocr import render_pdf_page_to_png
+from app.services.storage_quota import add_stored_file, assert_storage_quota
 
 
 def session_filter(ctx):
@@ -86,6 +88,8 @@ def visual(data):
 
 async def publish(ctx, outputs):
     saved = []
+    uid = UUID(str(ctx.user_id))
+    total_bytes = sum(len(data) for data in outputs.values())
     try:
         async with AsyncSessionLocal.begin() as db:
             msg = await db.scalar(select(Message).join(Session).where(
@@ -96,8 +100,25 @@ async def publish(ctx, outputs):
             entries = attachments_from(msg.meta)
             if len(entries) + len(outputs) > 32:
                 raise ValueError("Output count exceeded for this message")
+            await assert_storage_quota(db, uid, add_bytes=total_bytes, add_files=len(outputs))
             for name, data in outputs.items():
-                entry = await save_attachment(name, data, is_image=bool(preview_content_type(data)))
+                guessed = mimetypes.guess_type(name)[0] or "application/octet-stream"
+                entry = await save_attachment(
+                    name, data, user_id=uid, mime_type=guessed, is_image=bool(preview_content_type(data)),
+                )
+                add_stored_file(
+                    db,
+                    file_id=UUID(entry["id"]),
+                    user_id=uid,
+                    storage_key=entry["storage_key"],
+                    filename=entry["filename"],
+                    mime_type=entry["mime_type"],
+                    size_bytes=entry["size"],
+                    sha256=entry.get("sha256"),
+                    origin="generated_output",
+                    session_id=msg.session_id,
+                    message_id=msg.id,
+                )
                 saved.append(dict(entry, generated=True))
             msg.meta = {**(msg.meta or {}), "attachments": entries + saved}
             public = public_attachments({"attachments": saved}, msg.session_id, msg.id)

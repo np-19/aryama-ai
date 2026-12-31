@@ -201,12 +201,12 @@ async def test_auth_rejects_passwords_over_the_bcrypt_byte_limit(action):
 async def test_guest_expiry_blocks_reads_replies_and_claim_before_cleanup():
     from datetime import datetime, timedelta, timezone
     from app.db.guest_sessions import append_guest_reply, expire_guest_sessions
-    from app.db.models import AttachmentCleanupJob, GuestSession
+    from app.db.models import GuestSession
     from app.db.session_claims import claim_guest_session
 
-    sid, key = str(uuid.uuid4()), str(uuid.uuid4())
+    sid = str(uuid.uuid4())
     await create_or_update_guest_session(sid, "Expired", messages=[{
-        "role": "user", "id": "prompt", "metadata": {"attachment": {"storage_key": key}},
+        "role": "user", "id": "prompt", "metadata": {},
     }])
     async with AsyncSessionLocal.begin() as db:
         row = await db.get(GuestSession, sid)
@@ -219,9 +219,6 @@ async def test_guest_expiry_blocks_reads_replies_and_claim_before_cleanup():
     await expire_guest_sessions()
     async with AsyncSessionLocal.begin() as db:
         assert await db.get(GuestSession, sid) is None
-        job = await db.get(AttachmentCleanupJob, key)
-        assert job is not None
-        await db.delete(job)
 
 
 async def test_guest_message_renews_ttl_but_read_and_title_do_not():

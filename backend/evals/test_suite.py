@@ -444,44 +444,46 @@ async def test_chat_stream_accepts_timezone_form_field():
 
 
 @pytest.mark.asyncio
-async def test_chat_stream_empty_prompt_validation():
+async def test_chat_stream_empty_prompt_validation(monkeypatch, tmp_path):
     """Verify /api/chat/stream rejects empty prompt without attachments and defaults image-only prompt."""
     import base64
-    import json
-    from unittest.mock import patch
+    import uuid
     import httpx
     from httpx import ASGITransport
+    from app.core.config import settings
     from app.main import app
-    from app.db.guest_sessions import delete_guest_session
+
+    monkeypatch.setattr(settings, "STORAGE_DRIVER", "local")
+    monkeypatch.setattr(settings, "PRIVATE_UPLOADS_DIR", tmp_path)
 
     async def fake_run_stream(self, user_prompt, **kwargs):
         assert user_prompt == "Describe this image."
         yield {'type': 'done', 'usage': {}}
 
     transport = ASGITransport(app=app)
-    guest_sid = None
     tiny_png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
 
-    try:
-        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            # 1. Empty/whitespace prompt without attachments -> 400
-            empty_res = await client.post(
-                "/api/chat/stream",
-                headers={"X-Forwarded-For": "198.51.100.77"},
-                data={"prompt": "   "},
-            )
-            assert empty_res.status_code == 400
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        reg = await client.post("/api/auth/register", json={
+            "email": f"empty_prompt_{uuid.uuid4().hex}@example.com",
+            "password": "Password123!",
+        })
+        auth = {"Authorization": f"Bearer {reg.json()['access_token']}"}
 
-            # 2. Whitespace prompt with image attachment -> defaults to "Describe this image."
-            with patch("app.api.chat.AgentOrchestrator.run_stream", new=fake_run_stream):
-                img_res = await client.post(
-                    "/api/chat/stream",
-                    headers={"X-Forwarded-For": "198.51.100.78"},
-                    data={"prompt": "   ", "model": "gemini-3.5-flash-lite"},
-                    files={"images": ("dot.png", tiny_png, "image/png")},
-                )
-                assert img_res.status_code == 200
-                guest_sid = img_res.headers.get("X-Session-ID")
-    finally:
-        if guest_sid:
-            await delete_guest_session(guest_sid)
+        # 1. Empty/whitespace prompt without attachments -> 400
+        empty_res = await client.post(
+            "/api/chat/stream",
+            headers=auth,
+            data={"prompt": "   "},
+        )
+        assert empty_res.status_code == 400
+
+        # 2. Whitespace prompt with image attachment -> defaults to "Describe this image."
+        monkeypatch.setattr("app.api.chat.AgentOrchestrator.run_stream", fake_run_stream)
+        img_res = await client.post(
+            "/api/chat/stream",
+            headers=auth,
+            data={"prompt": "   ", "model": "gemini-3.5-flash-lite"},
+            files={"images": ("dot.png", tiny_png, "image/png")},
+        )
+        assert img_res.status_code == 200

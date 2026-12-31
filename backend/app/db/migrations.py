@@ -231,6 +231,8 @@ async def ensure_memory_v2_schema(conn) -> None:
 
     await ensure_multi_source_schema(conn)
     await ensure_space_progress_schema(conn)
+    from app.db.storage_migrations import ensure_storage_schema
+    await ensure_storage_schema(conn)
     logger.info("Nexus Memory v2 database schema verified and up to date.")
 
 

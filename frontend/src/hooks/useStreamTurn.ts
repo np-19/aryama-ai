@@ -232,6 +232,10 @@ export function useStreamTurn({
         }
 
         void queryClient.invalidateQueries({ queryKey: ['sessions'] });
+        if (attachments.length > 0) {
+          void queryClient.invalidateQueries({ queryKey: ['files'] });
+          void queryClient.invalidateQueries({ queryKey: ['files-summary'] });
+        }
         if (targetSpaceId) {
           void queryClient.invalidateQueries({ queryKey: ['spaces'] });
           void queryClient.invalidateQueries({ queryKey: ['space', targetSpaceId] });

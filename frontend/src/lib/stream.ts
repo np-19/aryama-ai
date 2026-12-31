@@ -28,7 +28,7 @@ const messageFromText = (text: string, fallback: string): string => {
   }
 };
 
-export type StreamAttachmentInput = File | { file?: File; isImage?: boolean };
+export type StreamAttachmentInput = File | { file?: File; existingFileId?: string; isImage?: boolean };
 
 export interface StreamChatResponseOptions {
   prompt: string;
@@ -84,6 +84,10 @@ export const streamChatResponse = async ({
   if (isRetry) form.append('is_retry', 'true');
   if (Array.isArray(attachments) && attachments.length > 0) {
     attachments.forEach((item) => {
+      if (!(item instanceof File) && item?.existingFileId) {
+        form.append('existing_file_ids', item.existingFileId);
+        return;
+      }
       const fileObj = item instanceof File ? item : item?.file;
       if (!fileObj) return;
       const isImg =

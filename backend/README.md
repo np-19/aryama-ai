@@ -45,9 +45,9 @@ Settings are loaded from `backend/.env`; see `.env.example` for the supported en
 
 ### Private upload storage
 
-Set `STORAGE_DRIVER=local` in `backend/.env` to store originals under `backend/private_uploads` (override with `PRIVATE_UPLOADS_DIR`). Use the same directory on the API and worker. Guest images always use local storage. Guest documents retain extracted text and the filename.
+Set `STORAGE_DRIVER=local` in `backend/.env` to store originals under `backend/private_uploads` (override with `PRIVATE_UPLOADS_DIR`). Use the same directory on the API and worker. File uploads and attachments require a signed-in account (guests cannot upload or attach files).
 
-For signed-in chat attachments and Space files, create a private bucket and grant the application object read, write and delete access. The provider must support S3 Signature V4, PUT, GET, DELETE and presigned GET URLs. Edit the existing lines in `backend/.env`. This example uses Cloudflare R2.
+For signed-in chat attachments, Space files, and generated outputs, create a private bucket and grant the application object read, write and delete access. The provider must support S3 Signature V4, GET, HEAD, DELETE, COPY, and presigned PUT with conditional creation (`If-None-Match: *`). Configure a bucket lifecycle rule to abort incomplete multipart uploads after 1 day. Objects are stored under user-wise prefixes (`users/<user_id_hex>/chat/` and `users/<user_id_hex>/documents/`). Edit the existing lines in `backend/.env`. This example uses Cloudflare R2.
 
 ```dotenv
 STORAGE_DRIVER=s3
@@ -68,17 +68,22 @@ S3_ADDRESSING_STYLE=path
 
 Use HTTPS outside local development. The API, worker and users' browsers must all reach the configured endpoint. In path style the bucket is in the URL path. In virtual style it is a hostname prefix. After checking access, Aryama issues a five-minute signed URL for a remote chat download. Treat that URL as private.
 
+For direct Space uploads, configure bucket CORS to allow `PUT` from the frontend origins. Allow request headers `Content-Type`, `Content-Disposition`, `Cache-Control`, and `If-None-Match`. The browser supplies the signed content length when sending the file. Space upload URLs are valid for 15 minutes, with an hour to confirm the upload. The maintenance worker cleans up expired, unconfirmed uploads.
+
+If storage is unavailable during transfer or verification, the UI reports the upload failure and the file is not indexed. The browser retries transient confirmation errors once without sending the file again. Already confirmed files stay queued if the job queue is unavailable. The worker dispatches those records when the queue recovers. Storage failures while reading a confirmed file use the indexing retry policy.
+
 Restart the API and worker with matching settings. Test a signed-in chat upload and download, then upload a Space file and verify indexing and deletion. Missing required S3 settings fail startup. Remote errors do not redirect new uploads to disk.
 
 **Existing deployments and migration**
 
-- Without `STORAGE_DRIVER`, all four legacy settings (`R2_ACCOUNT_ID`, `R2_BUCKET_NAME`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`) select R2. With no storage settings the default is local. An explicit driver takes precedence.
-- New remote references use `s3:`. Both `r2:` and `s3:` resolve against one configured bucket. Before switching buckets, pause API and worker writes, copy objects with their original keys (including `chat/` and `documents/`) and metadata, verify the copy, then change settings and restart both processes. Keep the old bucket available for rollback.
-- Changing settings does not move files or rewrite database references. Local references still need their original directory. Selecting local disables remote access, including cleanup, until S3 is configured again.
+- Configure `STORAGE_DRIVER=s3` with `S3_BUCKET`, `S3_REGION`, `S3_ACCESS_KEY_ID`, and `S3_SECRET_ACCESS_KEY` (plus `S3_ENDPOINT_URL` / `S3_ADDRESSING_STYLE` for S3-compatible providers). With no `STORAGE_DRIVER` set, the default is `local`.
+- Per-user storage quotas default to `DEFAULT_USER_STORAGE_QUOTA_MB=500` and `DEFAULT_USER_MAX_FILES=500` (overridable per user via `users.storage_quota_bytes`).
+- Use `backend/scripts/migrate_uploads_to_s3.py --dry-run` (then `--apply`) to migrate local or legacy flat-key objects into `users/<user_id_hex>/...` and backfill `stored_files`, and `backend/scripts/reconcile_storage.py --dry-run` to audit orphaned objects.
 
-### Space upload limits
+### Upload limits
 
-Space uploads allow 150 MiB per file and per request. Use disk-backed temporary storage (set `TMPDIR` before startup) for both API and worker. Multipart uploads spool before storage, and remote PDFs download to a temporary file for indexing. RAM-backed temporary directories count against the memory budget. For local storage, both processes need the same private upload directory. File size alone does not bound PDF decompression or OCR memory.
+- **Chat attachments:** up to 10 files per message; 20 MB per image, 50 MB per document.
+- **Space uploads:** up to 100 MiB per file and per request. Use disk-backed temporary storage (set `TMPDIR` before startup) for both API and worker. Multipart uploads spool before storage, and remote PDFs download to a temporary file for indexing. RAM-backed temporary directories count against the memory budget. For local storage, both processes need the same private upload directory. File size alone does not bound PDF decompression or OCR memory.
 
 ## Main API areas
 

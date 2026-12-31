@@ -1,0 +1,86 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { toast } from 'sonner';
+import { ChatComposer } from './ChatComposer';
+import { MAX_CHAT_FILE_BYTES, MAX_CHAT_IMAGE_BYTES } from '../../lib/constants';
+import { useAuthStore } from '../../store/useAuthStore';
+import { useChatStore } from '../../store/useChatStore';
+
+vi.mock('../../hooks/useComposerModel', () => ({
+  useComposerModel: () => ({
+    query: { data: [], isLoading: false, isError: false, refetch: vi.fn() },
+    activeModel: { id: 'gemini-test', name: 'Gemini Test', supports_vision: true },
+    unavailable: false,
+    selectedModelId: 'gemini-test',
+    thinkingMode: 'balanced',
+    selectModel: vi.fn(),
+    selectThinking: vi.fn(),
+  }),
+}));
+
+vi.mock('sonner', () => ({
+  toast: {
+    error: vi.fn(),
+    info: vi.fn(),
+    success: vi.fn(),
+  },
+}));
+
+const renderComposer = () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <ChatComposer onSend={() => true} />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+};
+
+describe('ChatComposer attachments', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    useChatStore.setState({ prompt: '', attachments: [], isStreaming: false });
+  });
+
+  it('hides upload controls for guests and blocks file drops with sign-in toast', () => {
+    useAuthStore.setState({ status: 'guest', token: null, user: null });
+    renderComposer();
+
+    expect(screen.queryByRole('button', { name: 'Attach files' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Attach from My Files' })).not.toBeInTheDocument();
+
+    const file = new File(['hello'], 'notes.txt', { type: 'text/plain' });
+    fireEvent.drop(screen.getByRole('form', { name: 'Message composer' }), {
+      dataTransfer: { files: [file] },
+    });
+
+    expect(toast.error).toHaveBeenCalledWith(
+      'Sign in to attach files or images.',
+      expect.objectContaining({ action: expect.objectContaining({ label: 'Sign in' }) }),
+    );
+  });
+
+  it('enforces 20 MB image limit and 50 MB file limit for signed-in users', async () => {
+    useAuthStore.setState({ status: 'authenticated', token: 'tok', user: { id: 'u1', email: 'u1@aryama.ai' } });
+    renderComposer();
+
+    const form = screen.getByRole('form', { name: 'Message composer' });
+    const bigImg = new File(['x'], 'huge.png', { type: 'image/png' });
+    Object.defineProperty(bigImg, 'size', { value: MAX_CHAT_IMAGE_BYTES + 1 });
+    const bigDoc = new File(['x'], 'huge.pdf', { type: 'application/pdf' });
+    Object.defineProperty(bigDoc, 'size', { value: MAX_CHAT_FILE_BYTES + 1 });
+    const okDoc = new File(['ok'], 'ok.pdf', { type: 'application/pdf' });
+    Object.defineProperty(okDoc, 'size', { value: 25 * 1024 * 1024 });
+
+    fireEvent.drop(form, { dataTransfer: { files: [bigImg, bigDoc, okDoc] } });
+
+    await waitFor(() => {
+      expect(toast.error).toHaveBeenCalledWith('huge.png is over the 20 MB limit.');
+      expect(toast.error).toHaveBeenCalledWith('huge.pdf is over the 50 MB limit.');
+      expect(screen.getByText('ok.pdf')).toBeInTheDocument();
+    });
+  });
+});

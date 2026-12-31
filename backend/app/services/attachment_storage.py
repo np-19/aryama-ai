@@ -1,23 +1,24 @@
-"""Private attachment bytes. Chat and Space records own the storage references."""
+"""Private attachment bytes. Chat, Space, and StoredFile records own the storage references."""
 
 import asyncio
 import hashlib
 import logging
+import re
 import shutil
 import tempfile
-from contextlib import asynccontextmanager
-from typing import BinaryIO
-import re
 import uuid
+from contextlib import asynccontextmanager
 from functools import lru_cache
 from pathlib import Path
+from typing import BinaryIO
 from urllib.parse import quote
 
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
-_KEY = re.compile(r"(?:chat|documents)/[a-f0-9]{32}")
+_KEY = re.compile(r"users/[a-f0-9]{32}/(?:chat|documents)/[a-f0-9]{32}")
 DOWNLOAD_TTL_SECONDS = 300
+SPACE_UPLOAD_TTL_SECONDS = 15 * 60
 _DOCUMENT_BUFFER = 1024 * 1024
 
 
@@ -78,13 +79,34 @@ def preview_content_type(data: bytes) -> str | None:
     return None
 
 
-async def save_attachment(filename: str, data: bytes, *, namespace="chat", mime_type=None,
-                          is_image=False, allow_s3=True) -> dict:
-    attachment_id = uuid.uuid4()
+def user_storage_key(user_id, namespace: str, file_id: uuid.UUID | None = None) -> str:
+    if namespace not in {"chat", "documents"}:
+        raise ValueError(f"Unsupported storage namespace: {namespace}")
+    uid_hex = uuid.UUID(str(user_id)).hex
+    fid_hex = (file_id or uuid.uuid4()).hex
+    return f"users/{uid_hex}/{namespace}/{fid_hex}"
+
+
+def space_upload_key(user_id, upload_id: uuid.UUID) -> str:
+    return user_storage_key(user_id, "documents", upload_id)
+
+
+async def save_attachment(
+    filename: str,
+    data: bytes,
+    *,
+    user_id,
+    namespace: str = "chat",
+    mime_type: str | None = None,
+    is_image: bool = False,
+    file_id: uuid.UUID | None = None,
+) -> dict:
+    attachment_id = file_id or uuid.uuid4()
     filename = Path(filename).name or "attachment"
-    key = f"{namespace}/{attachment_id.hex}"
+    key = user_storage_key(user_id, namespace, attachment_id)
     preview_type = preview_content_type(data) if is_image else None
-    use_s3 = allow_s3 and settings.STORAGE_DRIVER == "s3"
+    sha256 = hashlib.sha256(data).hexdigest()
+    use_s3 = settings.STORAGE_DRIVER == "s3"
     if use_s3:
         await asyncio.to_thread(
             _call_s3, "put_object", Bucket=settings.S3_BUCKET, Key=key, Body=data,
@@ -111,13 +133,12 @@ async def save_attachment(filename: str, data: bytes, *, namespace="chat", mime_
         "mime_type": preview_type or mime_type or "application/octet-stream",
         "preview_content_type": preview_type,
         "storage_key": f"{'s3' if use_s3 else 'local'}:{key}",
+        "sha256": sha256,
     }
 
 
 def split_storage_key(storage_key: str) -> tuple[str, str]:
     backend, _, key = storage_key.partition(":")
-    if backend == "r2":  # Legacy references use the configured S3 bucket.
-        backend = "s3"
     if backend not in {"s3", "local"} or not _KEY.fullmatch(key):
         raise FileNotFoundError("Invalid attachment reference")
     return backend, key
@@ -134,6 +155,33 @@ async def download_url(key: str) -> str:
     )
 
 
+async def presign_space_upload(user_id, upload_id: uuid.UUID, filename: str, size: int) -> tuple[str, dict]:
+    headers = {
+        "Content-Type": "application/octet-stream",
+        "Content-Disposition": "attachment; filename*=UTF-8''" + quote(filename, safe=""),
+        "Cache-Control": "private, no-store",
+        "If-None-Match": "*",
+    }
+    url = await asyncio.to_thread(
+        _call_s3, "generate_presigned_url", ClientMethod="put_object",
+        Params={
+            "Bucket": settings.S3_BUCKET, "Key": space_upload_key(user_id, upload_id),
+            "ContentLength": size, "ContentType": headers["Content-Type"],
+            "ContentDisposition": headers["Content-Disposition"],
+            "CacheControl": headers["Cache-Control"], "IfNoneMatch": headers["If-None-Match"],
+        },
+        ExpiresIn=SPACE_UPLOAD_TTL_SECONDS,
+    )
+    return url, headers
+
+
+async def space_upload_size(user_id, upload_id: uuid.UUID) -> int:
+    metadata = await asyncio.to_thread(
+        _call_s3, "head_object", Bucket=settings.S3_BUCKET, Key=space_upload_key(user_id, upload_id),
+    )
+    return metadata["ContentLength"]
+
+
 async def read_attachment(attachment: dict) -> bytes:
     if key := attachment.get("storage_key"):
         backend, object_key = split_storage_key(key)
@@ -146,18 +194,13 @@ async def read_attachment(attachment: dict) -> bytes:
                 return body.read()
 
         return await asyncio.to_thread(read)
-
-    if legacy_path := attachment.get("disk_path"):
-        path = Path(legacy_path).resolve()
-        if path.is_relative_to(settings.UPLOADS_DIR.resolve()):
-            return await asyncio.to_thread(path.read_bytes)
     raise FileNotFoundError("Attachment is unavailable")
 
 
 async def load_attached_images(meta: dict) -> list[dict]:
     images = []
     for attachment in attachments_from(meta):
-        if not attachment.get("is_image"):
+        if not attachment.get("is_image") or attachment.get("deleted"):
             continue
         try:
             data = await read_attachment(attachment)
@@ -181,8 +224,8 @@ def attachments_from(meta: dict | None) -> list[dict]:
 def public_attachments(meta: dict | None, session_id, message_id) -> list[dict]:
     entries = []
     for item in attachments_from(meta):
-        entry = {key: value for key, value in item.items() if key not in {"storage_key", "disk_path"}}
-        if item.get("storage_key") and item.get("id"):
+        entry = {key: value for key, value in item.items() if key not in {"storage_key", "sha256"}}
+        if not item.get("deleted") and item.get("storage_key") and item.get("id"):
             entry["download_path"] = f"/api/chat/sessions/{session_id}/messages/{message_id}/attachments/{item['id']}"
         entries.append(entry)
     return entries
@@ -214,9 +257,9 @@ async def delete_stored_attachments(storage_keys) -> set[str]:
     return removed
 
 
-def _store_document(filename: str, stream: BinaryIO) -> tuple[str, str]:
+def _store_document(filename: str, stream: BinaryIO, *, user_id, file_id: uuid.UUID | None = None) -> tuple[str, str, int]:
     """Copy the request spool in bounded reads. S3 can rewind the spool on retry."""
-    key = f"documents/{uuid.uuid4().hex}"
+    key = user_storage_key(user_id, "documents", file_id)
     digest = hashlib.sha256()
     stream.seek(0)
     if settings.STORAGE_DRIVER == "s3":
@@ -230,23 +273,111 @@ def _store_document(filename: str, stream: BinaryIO) -> tuple[str, str]:
             ContentDisposition="attachment; filename*=UTF-8''" + quote(filename, safe=""),
             CacheControl="private, no-store",
         )
-        return f"s3:{key}", digest.hexdigest()
+        return f"s3:{key}", digest.hexdigest(), size
 
     path = local_attachment_path(key)
+    size = 0
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("wb") as dest:
             while block := stream.read(_DOCUMENT_BUFFER):
                 digest.update(block)
                 dest.write(block)
+                size += len(block)
     except OSError as exc:
         path.unlink(missing_ok=True)
         raise AttachmentStorageError("Could not save attachment on disk") from exc
-    return f"local:{key}", digest.hexdigest()
+    return f"local:{key}", digest.hexdigest(), size
 
 
-async def store_document(filename: str, stream: BinaryIO) -> tuple[str, str]:
-    return await asyncio.to_thread(_store_document, filename, stream)
+async def store_document(
+    filename: str,
+    stream: BinaryIO,
+    *,
+    user_id,
+    file_id: uuid.UUID | None = None,
+) -> tuple[str, str, int]:
+    return await asyncio.to_thread(_store_document, filename, stream, user_id=user_id, file_id=file_id)
+
+
+async def copy_stored_object(
+    src_storage_key: str,
+    *,
+    dest_user_id,
+    namespace: str = "documents",
+    dest_file_id: uuid.UUID | None = None,
+    filename: str,
+    mime_type: str = "application/octet-stream",
+) -> str:
+    backend, src_key = split_storage_key(src_storage_key)
+    dest_key = user_storage_key(dest_user_id, namespace, dest_file_id)
+    if backend == "s3":
+        await asyncio.to_thread(
+            _call_s3,
+            "copy_object",
+            Bucket=settings.S3_BUCKET,
+            CopySource={"Bucket": settings.S3_BUCKET, "Key": src_key},
+            Key=dest_key,
+            MetadataDirective="REPLACE",
+            ContentType=mime_type or "application/octet-stream",
+            ContentDisposition=f"attachment; filename*=UTF-8''{quote(Path(filename).name or 'file', safe='')}",
+            CacheControl="private, no-store",
+        )
+        return f"s3:{dest_key}"
+
+    src_path = local_attachment_path(src_key)
+    dest_path = local_attachment_path(dest_key)
+
+    def copy_local():
+        dest_path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src_path, dest_path)
+
+    await asyncio.to_thread(copy_local)
+    return f"local:{dest_key}"
+
+
+def _list_s3_keys(prefix: str = "") -> set[str]:
+    keys: set[str] = set()
+    token = None
+    while True:
+        kwargs = {"Bucket": settings.S3_BUCKET, "Prefix": prefix}
+        if token:
+            kwargs["ContinuationToken"] = token
+        resp = _call_s3("list_objects_v2", **kwargs)
+        for item in resp.get("Contents") or ():
+            keys.add(f"s3:{item['Key']}")
+        if not resp.get("IsTruncated"):
+            break
+        token = resp.get("NextContinuationToken")
+    return keys
+
+
+def _list_local_keys(prefix: str = "") -> set[str]:
+    root = settings.PRIVATE_UPLOADS_DIR
+    if not root.exists():
+        return set()
+    keys: set[str] = set()
+    for path in root.rglob("*"):
+        if path.is_file():
+            rel = path.relative_to(root).as_posix()
+            if not prefix or rel.startswith(prefix):
+                keys.add(f"local:{rel}")
+    return keys
+
+
+async def list_stored_keys(prefix: str = "") -> set[str]:
+    if settings.STORAGE_DRIVER == "s3":
+        return await asyncio.to_thread(_list_s3_keys, prefix)
+    return await asyncio.to_thread(_list_local_keys, prefix)
+
+
+async def delete_user_prefix(user_id) -> int:
+    prefix = f"users/{uuid.UUID(str(user_id)).hex}/"
+    keys = await list_stored_keys(prefix)
+    if not keys:
+        return 0
+    removed = await delete_stored_attachments(keys)
+    return len(removed)
 
 
 @asynccontextmanager

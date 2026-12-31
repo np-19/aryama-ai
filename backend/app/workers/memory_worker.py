@@ -414,8 +414,8 @@ async def recover_pending_facts():
 
 
 async def expire_temporary_chats():
+    from app.db.models import StoredFile
     from app.services.attachment_cleanup import queue_attachment_cleanup
-    from app.services.attachment_storage import attachments_from
 
     async with AsyncSessionLocal() as db:
         chats = (await db.scalars(select(DbSession).where(
@@ -423,9 +423,10 @@ async def expire_temporary_chats():
         ).order_by(DbSession.temporary_until).limit(50).with_for_update(skip_locked=True))).all()
         keys = set()
         for chat in chats:
-            metas = await db.scalars(select(Message.meta).where(Message.session_id == chat.id))
-            keys.update(item.get("storage_key") for meta in metas for item in attachments_from(meta))
-            keys.update(await db.scalars(select(Document.storage_key).where(Document.session_id == chat.id)))
+            keys.update(await db.scalars(select(StoredFile.storage_key).where(StoredFile.session_id == chat.id)))
+            keys.update(await db.scalars(select(Document.storage_key).where(
+                Document.session_id == chat.id, Document.storage_key.isnot(None),
+            )))
             await db.delete(chat)
         await queue_attachment_cleanup(db, keys)
         await db.commit()
@@ -438,9 +439,9 @@ async def run_periodic_maintenance() -> None:
 
     Fix #10: Expired tombstones are now purged in the maintenance cycle.
     """
-    from app.services.attachment_cleanup import clean_queued_attachments
+    from app.services.attachment_cleanup import clean_queued_attachments, expire_space_file_uploads
 
-    for operation in (expire_guest_sessions, expire_temporary_chats, clean_queued_attachments, recover_pending_facts):
+    for operation in (expire_guest_sessions, expire_temporary_chats, expire_space_file_uploads, clean_queued_attachments, recover_pending_facts):
         try:
             await operation()
         except Exception as exc:

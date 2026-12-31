@@ -22,6 +22,9 @@ import { QUICK_CHAT_PATH, safeReturnPath } from './lib/constants';
 const SpaceView = lazy(() =>
   import('./components/spaces/SpaceView').then((module) => ({ default: module.SpaceView }))
 );
+const FilesPage = lazy(() =>
+  import('./components/files/FilesPage').then((module) => ({ default: module.FilesPage }))
+);
 const SpaceRoute = () => {
   const { spaceId } = useParams();
   return <SpaceView key={spaceId} />;
@@ -171,6 +174,7 @@ export function App() {
               <Route path={QUICK_CHAT_PATH} element={<QuickChatHistory />} />
               <Route path={`${QUICK_CHAT_PATH}/history`} element={<Navigate to={QUICK_CHAT_PATH} replace />} />
               <Route path="s/:spaceId" element={authenticated ? <SpaceRoute /> : <GuestSpaces />} />
+              <Route path="files" element={authenticated ? <FilesPage /> : <Navigate to="/login" replace />} />
               <Route path="c/:sessionId" element={<ChatView />} />
               <Route path="uc/:sessionId" element={<ChatView />} />
             </Route>

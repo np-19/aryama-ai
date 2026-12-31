@@ -12,7 +12,7 @@ import {
 } from 'react';
 import { AnimatePresence, type Variants } from 'framer-motion';
 import { Link, useLocation } from 'react-router';
-import { ChevronRight, Grid2X2, MessageCircle, MoreHorizontal, Pencil, Pin, PinOff, Trash2 } from 'lucide-react';
+import { ChevronRight, FolderOpen, Grid2X2, MessageCircle, MoreHorizontal, Pencil, Pin, PinOff, Trash2 } from 'lucide-react';
 import { useFloatingDismiss } from '../../hooks/useFloating';
 import { usePinnedSessions, useSessionsPreview } from '../../hooks/useSessions';
 import { QUICK_CHAT_PATH } from '../../lib/constants';
@@ -454,6 +454,10 @@ export function SidebarWorkspace({
             <SidebarChatList pendingDeletes={pendingDeletes}
               renderChat={renderChat} onNavigate={onNavigate} />
           </SidebarEntry>
+          <SidebarEntry
+            entryId="files" title="Files" icon={FolderOpen} to="/files"
+            selected={kind === 'files'} onNavigate={onNavigate}
+          />
         </ul>
       </nav>
       <nav aria-label="Favorites" className="sidebar-tree-favorites">

@@ -7,8 +7,6 @@ from sqlalchemy.dialects.postgresql import insert
 
 from app.db.database import AsyncSessionLocal
 from app.db.models import GuestSession
-from app.services.attachment_cleanup import queue_attachment_cleanup
-from app.services.attachment_storage import attachments_from
 
 TTL = timedelta(hours=48)
 
@@ -43,21 +41,13 @@ async def get_guest_session(session_id, *, db=None, lock=False):
         return _snapshot(row) if row else None
 
 
-async def _evict(db, row):
-    await queue_attachment_cleanup(db, (
-        item.get("storage_key") for message in row.messages
-        for item in attachments_from(message.get("metadata"))
-    ))
-    await db.delete(row)
-
-
 async def expire_guest_sessions():
     async with AsyncSessionLocal.begin() as db:
         rows = await db.scalars(select(GuestSession).where(
             GuestSession.updated_at <= func.statement_timestamp() - TTL,
         ).order_by(GuestSession.updated_at).limit(100).with_for_update(skip_locked=True))
         for row in rows:
-            await _evict(db, row)
+            await db.delete(row)
 
 
 async def create_or_update_guest_session(session_id, title, messages=None, model=None, *, db=None):
@@ -68,7 +58,7 @@ async def create_or_update_guest_session(session_id, title, messages=None, model
         ).on_conflict_do_nothing())
         row = await tx.get(GuestSession, session_id, with_for_update=True)
         if row.updated_at <= now - TTL:
-            await _evict(tx, row)
+            await tx.delete(row)
             await tx.flush()
             row = GuestSession(guest_id=session_id)
             tx.add(row)

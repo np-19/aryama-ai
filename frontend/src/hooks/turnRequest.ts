@@ -3,9 +3,10 @@ import type { ChatTurnAttachment, TurnAttachment, TurnAttachmentInput } from './
 export function normalizeAttachments(input: ChatTurnAttachment | ChatTurnAttachment[]): TurnAttachment[] {
   return (Array.isArray(input) ? input : [input]).map((item) => {
     const source: TurnAttachmentInput = item instanceof File ? { file: item } : item;
-    const { file, name, size, isImage, is_image, url } = source;
+    const { file, existingFileId, name, size, isImage, is_image, url } = source;
     return {
       file,
+      existingFileId,
       name: name || file?.name || 'file',
       size: size ?? file?.size,
       isImage: isImage ?? is_image ?? Boolean(file?.type.startsWith('image/')),

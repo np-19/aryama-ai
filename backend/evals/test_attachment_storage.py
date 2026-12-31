@@ -1,6 +1,6 @@
-import json
-import uuid
 from io import BytesIO
+import uuid
+import json
 from unittest.mock import AsyncMock
 from urllib.parse import parse_qs, urlsplit
 
@@ -8,16 +8,12 @@ import pytest
 from pydantic import ValidationError
 
 from app.core.config import Settings, settings
-from app.db.guest_sessions import get_guest_session
 from app.services import attachment_storage as storage
 from test_versions import open_chat
 
 
 PNG = bytes.fromhex('89504e470d0a1a0a')
 
-
-LEGACY = dict(R2_ACCOUNT_ID="a" * 32, R2_BUCKET_NAME="aryama-test",
-              R2_ACCESS_KEY_ID="test-access", R2_SECRET_ACCESS_KEY="test-secret")
 S3 = dict(STORAGE_DRIVER="s3", S3_BUCKET="aryama-test", S3_REGION="us-west-2",
           S3_ACCESS_KEY_ID="test-access", S3_SECRET_ACCESS_KEY="test-secret")
 
@@ -26,13 +22,13 @@ S3 = dict(STORAGE_DRIVER="s3", S3_BUCKET="aryama-test", S3_REGION="us-west-2",
 def isolate_storage_environment(monkeypatch):
     # _env_file=None skips dotenv files but still reads process variables.
     for name in Settings.model_fields:
-        if name == "STORAGE_DRIVER" or name.startswith(("S3_", "R2_")):
+        if name == "STORAGE_DRIVER" or name.startswith("S3_"):
             monkeypatch.delenv(name, raising=False)
 
 
 @pytest.mark.parametrize("options", [
-    {"STORAGE_DRIVER": "unknown"}, {"R2_ACCOUNT_ID": "a" * 32},
-    {**LEGACY, "R2_ACCOUNT_ID": "bad"}, {"S3_BUCKET": "unused"},
+    {"STORAGE_DRIVER": "unknown"},
+    {"STORAGE_DRIVER": "s3", "S3_BUCKET": "unused"},
     {**S3, "S3_SECRET_ACCESS_KEY": ""}, {**S3, "S3_REGION": "auto"},
     {**S3, "S3_ENDPOINT_URL": "ftp://example.org"},
     {**S3, "S3_ENDPOINT_URL": "https://user:password@example.org"},
@@ -42,33 +38,34 @@ def test_invalid_storage(options):
         Settings(_env_file=None, GEMINI_API_KEY="test", **options)
 
 
-@pytest.mark.parametrize("endpoint,style,host,path", [
-    ("", "auto", "aryama-test.s3.amazonaws.com", "/chat/"),
-    ("https://s3.us-west-2.amazonaws.com", "virtual", "aryama-test.s3.us-west-2.amazonaws.com", "/chat/"),
-    ("http://localhost:9000", "path", "localhost:9000", "/aryama-test/chat/"),
-    ("https://objects.example.org", "virtual", "aryama-test.objects.example.org", "/chat/"),
+@pytest.mark.parametrize("endpoint,style,host,path_prefix", [
+    ("", "auto", "aryama-test.s3.amazonaws.com", "/"),
+    ("https://s3.us-west-2.amazonaws.com", "virtual", "aryama-test.s3.us-west-2.amazonaws.com", "/"),
+    ("http://localhost:9000", "path", "localhost:9000", "/aryama-test/"),
+    ("https://objects.example.org", "virtual", "aryama-test.objects.example.org", "/"),
 ])
-async def test_s3_signed_urls(monkeypatch, endpoint, style, host, path):
+async def test_s3_signed_urls(monkeypatch, endpoint, style, host, path_prefix):
     config = Settings(_env_file=None, GEMINI_API_KEY="test", **S3,
                       S3_ENDPOINT_URL=endpoint, S3_ADDRESSING_STYLE=style)
     monkeypatch.setattr(storage, "settings", config)
-    key = "chat/" + "a" * 32
+    uid = uuid.uuid4()
+    key = storage.user_storage_key(uid, "chat")
     url = urlsplit(await storage.download_url(key))
     assert url.netloc == host
-    assert url.path == path + "a" * 32
+    assert url.path == path_prefix + key
     assert "/us-west-2/s3/" in parse_qs(url.query)["X-Amz-Credential"][0]
-    assert storage.split_storage_key("r2:" + key) == ("s3", key)
     assert storage.split_storage_key("s3:" + key) == ("s3", key)
 
 
 async def test_local_override_preserves_remote_cleanup(monkeypatch, tmp_path):
-    config = Settings(_env_file=None, GEMINI_API_KEY="test", **LEGACY,
+    config = Settings(_env_file=None, GEMINI_API_KEY="test",
                       STORAGE_DRIVER="local", PRIVATE_UPLOADS_DIR=tmp_path)
     monkeypatch.setattr(storage, "settings", config)
-    item = await storage.save_attachment("text", b"body")
-    assert item["storage_key"].startswith("local:")
+    uid = uuid.uuid4()
+    item = await storage.save_attachment("text", b"body", user_id=uid)
+    assert item["storage_key"].startswith(f"local:users/{uid.hex}/chat/")
     assert await storage.read_attachment(item) == b"body"
-    remote = "r2:chat/" + "b" * 32
+    remote = f"s3:users/{uid.hex}/chat/{'b' * 32}"
     assert await storage.delete_stored_attachments([remote, item["storage_key"]]) == {item["storage_key"]}
 
 
@@ -80,7 +77,8 @@ def session_event(response):
 
 @pytest.mark.asyncio
 async def test_signed_attachments_are_linked_private_and_deleted(monkeypatch, tmp_path):
-    config = Settings(_env_file=None, GEMINI_API_KEY="test", **LEGACY)
+    config = Settings(_env_file=None, GEMINI_API_KEY="test", **S3,
+                      S3_ENDPOINT_URL="https://objects.example.org", S3_ADDRESSING_STYLE="path")
     monkeypatch.setattr(storage, "settings", config)
     monkeypatch.setattr(config, 'PRIVATE_UPLOADS_DIR', tmp_path)
     monkeypatch.setattr('app.services.document_ingest.get_embeddings_batch', AsyncMock(return_value=[None]))
@@ -122,8 +120,9 @@ async def test_signed_attachments_are_linked_private_and_deleted(monkeypatch, tm
         result = await chat.client.get(document['download_path'], headers=chat.auth)
         assert result.status_code == 200
         url = urlsplit(result.json()['url'])
-        assert url.netloc == f'{config.R2_ACCOUNT_ID}.r2.cloudflarestorage.com'
+        assert url.netloc == 'objects.example.org'
         assert url.path == f'/aryama-test/{doc_put["Key"]}'
+        assert doc_put["Key"].startswith("users/")
         assert parse_qs(url.query)['X-Amz-Expires'] == ['300']
         other = await chat.client.post('/api/auth/register', json={
             'email': f'other_{uuid.uuid4().hex}@example.com', 'password': 'Password123!'
@@ -162,30 +161,17 @@ async def test_signed_attachments_are_linked_private_and_deleted(monkeypatch, tm
 
 
 @pytest.mark.asyncio
-async def test_guest_image_is_private_local_and_document_retains_only_text(monkeypatch, tmp_path):
-    monkeypatch.setattr(settings, 'STORAGE_DRIVER', 's3')
+async def test_guest_uploads_are_rejected(monkeypatch, tmp_path):
+    monkeypatch.setattr(settings, 'STORAGE_DRIVER', 'local')
     monkeypatch.setattr(settings, 'PRIVATE_UPLOADS_DIR', tmp_path)
     async with open_chat() as chat:
         chat.client.cookies.clear()
-        res = await chat.client.post('/api/chat/stream', data={'prompt': 'Review'},
-                                     files={'images': ('preview.png', PNG, 'image/png'),
-                                            'files': ('notes.txt', b'Guest notes', 'text/plain')})
-        event = session_event(res)
-        image, document = event['attachments']
-        assert 'download_path' not in document
-        response = await chat.client.get(image['download_path'])
-        assert response.status_code == 200
-        assert response.content == PNG
-        assert response.headers['content-type'] == 'image/png'
-        guest = await get_guest_session(event['session_id'])
-        assert 'Guest notes' in guest['messages'][0]['content']
-        assert 'storage_key' not in guest['messages'][0]['metadata']['attachments'][1]
-        image_file = next(tmp_path.glob('chat/*'))
-        assert image_file.is_file()
-        deleted = await chat.client.delete(f'/api/chat/sessions/{event["session_id"]}')
-        assert deleted.status_code == 200, deleted.text
-        assert not image_file.exists()
-        assert (await chat.client.get(image['download_path'])).status_code == 404
+        res_img = await chat.client.post('/api/chat/stream', data={'prompt': 'Review'},
+                                         files={'images': ('preview.png', PNG, 'image/png')})
+        assert res_img.status_code == 401
+        res_doc = await chat.client.post('/api/chat/stream', data={'prompt': 'Review'},
+                                         files={'files': ('notes.txt', b'Guest notes', 'text/plain')})
+        assert res_doc.status_code == 401
 
 
 @pytest.mark.parametrize("remote", [False, True])
@@ -211,8 +197,10 @@ async def test_document_streaming_and_cleanup(monkeypatch, tmp_path, remote):
     monkeypatch.setattr(settings, "STORAGE_DRIVER", "s3" if remote else "local")
     monkeypatch.setattr(settings, "PRIVATE_UPLOADS_DIR", tmp_path)
     monkeypatch.setattr(storage, "_call_s3", fake_s3)
-    key, digest = await storage.store_document("notes.pdf", Bounded(payload))
-    assert key.startswith("s3:" if remote else "local:")
+    uid = uuid.uuid4()
+    key, digest, size = await storage.store_document("notes.pdf", Bounded(payload), user_id=uid)
+    assert key.startswith(f"s3:users/{uid.hex}/documents/" if remote else f"local:users/{uid.hex}/documents/")
+    assert size == len(payload)
     assert digest == hashlib.sha256(payload).hexdigest()
     with pytest.raises(RuntimeError, match="parse failure"):
         async with storage.document_path(key) as path:
@@ -226,7 +214,7 @@ async def test_space_limit_includes_all_files_without_reading_oversized_body(mon
     from fastapi import HTTPException
     from app.api import space_files
 
-    limit = 150 * 1024 * 1024
+    limit = 100 * 1024 * 1024
     assert space_files.MAX_UPLOAD_FILE_BYTES == limit
     monkeypatch.setattr(space_files, "_get_owned_space", AsyncMock(return_value=SimpleNamespace(id=uuid.uuid4())))
     stage = AsyncMock()
@@ -239,3 +227,16 @@ async def test_space_limit_includes_all_files_without_reading_oversized_body(mon
             )
         assert error.value.status_code == 413
     stage.assert_not_awaited()
+
+
+async def test_space_put_url_signs_size_and_prevents_overwrites(monkeypatch):
+    config = Settings(_env_file=None, GEMINI_API_KEY="test", **S3)
+    monkeypatch.setattr(storage, "settings", config)
+    uid = uuid.uuid4()
+    upload_id = uuid.uuid4()
+    url, headers = await storage.presign_space_upload(uid, upload_id, "notes.txt", 3)
+    signed = parse_qs(urlsplit(url).query)["X-Amz-SignedHeaders"][0].split(";")
+    assert "content-length" in signed
+    assert set(name.lower() for name in headers) <= set(signed)
+    assert headers["If-None-Match"] == "*"
+    assert urlsplit(url).path.endswith("/" + storage.space_upload_key(uid, upload_id))

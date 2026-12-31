@@ -80,6 +80,7 @@ export const TopBar = ({ route }: { route: WorkspaceRoute }) => {
   const inChat = kind === 'saved-chat';
   const titles: Record<string, string> = {
     spaces: 'Spaces',
+    files: 'Files',
     'quick-history': 'Quick Chat',
     'saved-chat': sessionQuery.data?.session?.title ||
       (sessionQuery.isLoading ? 'Loading chat…' : 'Untitled chat')

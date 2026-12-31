@@ -8,6 +8,7 @@ import {
 import { toast } from 'sonner';
 import { IntegrationsPanel } from './IntegrationsPanel';
 import { SettingsRow } from './SettingsRow';
+import { StorageUsageSection } from './StorageUsageSection';
 import { TabbedSettingsDialog, type SettingsTabItem } from './TabbedSettingsDialog';
 import { Button } from '../ui/Button';
 import { Kbd } from '../ui/Kbd';
@@ -184,7 +185,7 @@ const GeneralPanel = ({ saving, saveError, changes, onPreview, onApply, onDiscar
   );
 };
 
-const UsageSettingsPanel = () => {
+const UsageSettingsPanel = ({ onClose }: { onClose: () => void }) => {
   const { data: rawUsage, isLoading, isError, refetch } = useAccountUsage();
   const usage = rawUsage as AccountUsageData | undefined;
   const showTurnTokens = useUIStore((state) => state.showTurnTokens);
@@ -212,6 +213,7 @@ const UsageSettingsPanel = () => {
 
   return (
     <>
+      <StorageUsageSection onClose={onClose} />
       <section className="settings-group" aria-labelledby="settings-usage-overview">
         <div className="settings-section-heading">
           <h4 id="settings-usage-overview">Token usage</h4>
@@ -483,7 +485,7 @@ export const SettingsModal = () => {
             onDiscard={discardPreview}
           />
         )}
-        {tab.id === 'usage' && <UsageSettingsPanel />}
+        {tab.id === 'usage' && <UsageSettingsPanel onClose={() => { discardPreview(); closeSettings(); }} />}
         {tab.id === 'account' && <AccountPanel onClose={() => { discardPreview(); closeSettings(); }} />}
         {tab.id === 'integrations' && <IntegrationsPanel />}
         {tab.id === 'memory' && <MemoryPanelTab />}

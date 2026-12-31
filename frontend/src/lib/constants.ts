@@ -11,6 +11,7 @@ export const safeReturnPath = (path: unknown): string => {
   if (path === `${QUICK_CHAT_PATH}/history`) return QUICK_CHAT_PATH;
   if (
     path === '/' ||
+    path === '/files' ||
     path === QUICK_CHAT_PATH ||
     path.startsWith('/s/') ||
     path.startsWith('/c/') ||
@@ -69,9 +70,10 @@ export const MEMORY_CATEGORIES = ['preference', 'background', 'constraint', 'gen
 export const DOC_ACCEPT = '.pdf,.docx,.xlsx,.pptx,.csv,.tsv,.txt,.md,.json,.py,.ts,.tsx,.js,.jsx,.html,.css,.yml,.yaml,.png,.jpg,.jpeg,.webp,.gif';
 const IMAGE_ACCEPT = 'image/*';
 export const ALL_UPLOAD_ACCEPT = `${IMAGE_ACCEPT},${DOC_ACCEPT}`;
-export const MAX_FILE_BYTES = 10 * 1024 * 1024;
-export const MAX_SPACE_FILE_BYTES = 150 * 1024 * 1024;
-export const SPACE_FILE_SIZE_ERROR = 'This file exceeds the 150 MiB limit.';
+export const MAX_CHAT_IMAGE_BYTES = 20 * 1024 * 1024;
+export const MAX_CHAT_FILE_BYTES = 50 * 1024 * 1024;
+export const MAX_SPACE_FILE_BYTES = 100 * 1024 * 1024;
+export const SPACE_FILE_SIZE_ERROR = 'This file exceeds the 100 MiB limit.';
 export const MAX_UPLOAD_FILES = 10;
 
 export const INSPECTOR_OVERLAY_QUERY = '(max-width: 1023px)';

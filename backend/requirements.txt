@@ -3,6 +3,7 @@ fastapi>=0.115.0
 uvicorn[standard]>=0.32.0
 pydantic[email]>=2.10.0
 pydantic-settings>=2.6.0
+anyio>=4.0.0
 
 # Database & ORM
 sqlalchemy[asyncio]>=2.0.36
@@ -35,6 +36,8 @@ pandas>=2.2.3
 matplotlib>=3.10.0
 httpx>=0.28.1
 boto3>=1.36,<2
+lxml>=5.0.0
+e2b>=2.3.0
 
 # Quality & Testing
 pytest>=8.3.4

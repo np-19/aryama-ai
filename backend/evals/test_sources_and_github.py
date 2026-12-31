@@ -345,6 +345,7 @@ async def test_file_upload_progress_is_scoped_to_the_owner_and_cleared(monkeypat
         return SimpleNamespace(id=stranger if request.headers.get("x-test-user") == "stranger" else owner)
 
     monkeypatch.setattr(space_files, "_get_owned_space", AsyncMock(return_value=SimpleNamespace(id=space_id)))
+    monkeypatch.setattr(space_files, "assert_storage_quota", AsyncMock())
     monkeypatch.setattr(space_files, "stage_space_file", fake_stage)
     async def queued(*args):
         assert args == (source_id, str(owner))
@@ -359,7 +360,7 @@ async def test_file_upload_progress_is_scoped_to_the_owner_and_cleared(monkeypat
     path = f"/api/spaces/{space_id}/files"
     progress = f"{path}/progress/{upload_id}"
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
-        upload = asyncio.create_task(client.post(path, params={"upload_id": upload_id}, files={"files": ("scan.pdf", b"pdf")}))
+        upload = asyncio.create_task(client.post(path, params={"upload_id": upload_id}, files={"files": ("scan.pdf", b"%PDF-1.4\n")}))
         try:
             await asyncio.wait_for(started.wait(), 3)
             assert (await client.get(progress)).json() == {"stage": "storing"}

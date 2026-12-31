@@ -141,8 +141,8 @@ class Settings(BaseSettings):
     CLOUDFLARE_API_TOKEN: Optional[str] = None
     CLOUDFLARE_EMBED_MODEL: str = "@cf/baai/bge-m3"
 
-    # An omitted driver preserves legacy R2-only deployments.
-    STORAGE_DRIVER: Literal["local", "s3"] | None = None
+    # Private upload storage ("local" or "s3")
+    STORAGE_DRIVER: Literal["local", "s3"] = "local"
     S3_ENDPOINT_URL: str = ""
     S3_REGION: str = ""
     S3_BUCKET: str = ""
@@ -150,12 +150,14 @@ class Settings(BaseSettings):
     S3_SECRET_ACCESS_KEY: SecretStr = SecretStr("")
     S3_ADDRESSING_STYLE: Literal["auto", "path", "virtual"] = "auto"
 
-    R2_ACCOUNT_ID: str = ""
-    R2_BUCKET_NAME: str = ""
-    R2_ACCESS_KEY_ID: str = ""
-    R2_SECRET_ACCESS_KEY: SecretStr = SecretStr("")
     SANDBOX_DATASETS: dict[str, str] = {}
     PRIVATE_UPLOADS_DIR: Path = BASE_DIR / "private_uploads"
+    DEFAULT_USER_STORAGE_QUOTA_MB: int = Field(default=500, ge=1)
+    DEFAULT_USER_MAX_FILES: int = Field(default=500, ge=1)
+
+    @property
+    def DEFAULT_USER_STORAGE_QUOTA_BYTES(self) -> int:
+        return self.DEFAULT_USER_STORAGE_QUOTA_MB * 1024 * 1024
 
     @model_validator(mode="after")
     def validate_settings(self):
@@ -176,30 +178,6 @@ class Settings(BaseSettings):
     def validate_storage(self):
         if self.STORAGE_DRIVER == "local":
             return self
-
-        legacy = (
-            self.R2_ACCOUNT_ID, self.R2_BUCKET_NAME, self.R2_ACCESS_KEY_ID,
-            self.R2_SECRET_ACCESS_KEY.get_secret_value(),
-        )
-        if self.STORAGE_DRIVER is None:
-            if any((self.S3_ENDPOINT_URL, self.S3_BUCKET, self.S3_ACCESS_KEY_ID,
-                    self.S3_SECRET_ACCESS_KEY.get_secret_value())):
-                raise ValueError("Set STORAGE_DRIVER=s3 to enable S3 storage.")
-            if not any(legacy):
-                self.STORAGE_DRIVER = "local"
-                return self
-            if not all(legacy):
-                raise ValueError("Set all four R2 settings together.")
-            account = self.R2_ACCOUNT_ID.lower()
-            if len(account) != 32 or any(c not in "0123456789abcdef" for c in account):
-                raise ValueError("R2_ACCOUNT_ID must be the 32-character hexadecimal Cloudflare account ID.")
-            self.STORAGE_DRIVER = "s3"
-            self.S3_ENDPOINT_URL = f"https://{account}.r2.cloudflarestorage.com"
-            self.S3_REGION = "auto"
-            self.S3_ADDRESSING_STYLE = "path"
-            self.S3_BUCKET = self.R2_BUCKET_NAME
-            self.S3_ACCESS_KEY_ID = self.R2_ACCESS_KEY_ID
-            self.S3_SECRET_ACCESS_KEY = self.R2_SECRET_ACCESS_KEY
 
         required = (self.S3_BUCKET, self.S3_REGION, self.S3_ACCESS_KEY_ID,
                     self.S3_SECRET_ACCESS_KEY.get_secret_value())
@@ -262,10 +240,6 @@ class Settings(BaseSettings):
     @property
     def PLOTS_DIR(self) -> Path:
         return self.MEDIA_DIR / "plots"
-
-    @property
-    def UPLOADS_DIR(self) -> Path:
-        return self.MEDIA_DIR / "uploads"
     
     model_config = SettingsConfigDict(
         env_file=[".env", str(BASE_DIR / ".env")],

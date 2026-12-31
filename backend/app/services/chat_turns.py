@@ -11,9 +11,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.branches import position_prompt, write_reply, select_version
 from app.db.database import AsyncSessionLocal
-from app.db.models import ChatTurnLease, Document, Message, Session as DbSession
+from app.db.models import ChatTurnLease, Document, Message, Session as DbSession, StoredFile
 from app.services.attachment_cleanup import clean_queued_attachments, queue_attachment_cleanup
 from app.services.attachment_storage import attachments_from
+from app.services.storage_quota import delete_stored_files_by_keys
 
 logger = logging.getLogger(__name__)
 
@@ -59,8 +60,10 @@ async def discard_account_prompt(session, sid, prompt_id, restore_prompt_id=None
         )
     ).scalar_one_or_none()
     if newest is not None and newest.role == "user" and str(newest.id) == str(prompt_id):
-        attachment_keys = {item["storage_key"] for item in attachments_from(newest.meta)
-                           if item.get("storage_key")}
+        attachment_keys = {
+            item["storage_key"] for item in attachments_from(newest.meta)
+            if item.get("storage_key") and not item.get("linked_file")
+        }
         await session.delete(newest)
         await session.flush()
         from app.services.memory_evidence import refresh_branch_evidence
@@ -86,9 +89,18 @@ async def discard_account_prompt(session, sid, prompt_id, restore_prompt_id=None
                 item.get("storage_key") for meta in remaining for item in attachments_from(meta)
             )
             if attachment_keys:
-                await session.execute(delete(Document).where(
+                owned = set(await session.scalars(select(StoredFile.storage_key).where(
+                    StoredFile.session_id == sid, StoredFile.storage_key.in_(attachment_keys)
+                )))
+                doc_owned = set(await session.scalars(select(Document.storage_key).where(
                     Document.session_id == sid, Document.storage_key.in_(attachment_keys)
-                ))
+                )))
+                attachment_keys &= (owned | doc_owned)
+                if attachment_keys:
+                    await session.execute(delete(Document).where(
+                        Document.session_id == sid, Document.storage_key.in_(attachment_keys)
+                    ))
+                    await delete_stored_files_by_keys(session, attachment_keys)
         if chat is not None and remove_empty_chat:
             has_remaining_msg = (
                 await session.scalar(select(Message.id).where(Message.session_id == sid).limit(1))
@@ -317,18 +329,11 @@ class ChatTurnPersistence:
                     saved = await append_guest_reply(self.session_id, self.prompt_id, model_turn, lease_id=self.guest_lease_id)
                     return model_turn_id if saved else SaveFailure.SUPERSEDED
                 else:
-                    all_att_metas = list(image_attachment_metas or [])
-                    if not all_att_metas and image_attachment_meta:
-                        all_att_metas = [image_attachment_meta]
-                    guest_user_meta = {"has_image": bool(current_img_atts)}
-                    if all_att_metas:
-                        guest_user_meta["attachment"] = all_att_metas[0]
-                        guest_user_meta["attachments"] = all_att_metas
                     user_turn = {
                         "id": str(uuid.uuid4()),
                         "role": "user",
                         "content": user_prompt,
-                        "metadata": guest_user_meta,
+                        "metadata": {},
                         "created_at": datetime.now(timezone.utc).isoformat()
                     }
                     await append_guest_turn(

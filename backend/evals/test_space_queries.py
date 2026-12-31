@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.schema import CreateTable
 
 from app.api.spaces import SpaceCreateRequest, SpaceUpdateRequest, create_space, get_space_detail, list_spaces, update_space
-from app.db.models import Document, Session as ChatSession, Space, SpaceSource
+from app.db.models import Document, Session as ChatSession, Space, SpaceSource, StoredFile
 
 
 class AsyncTestSession:
@@ -42,7 +42,7 @@ def workspace():
     other_id = uuid4()
     now = datetime.now(timezone.utc)
     with engine.begin() as conn:
-        for model in (Space, ChatSession, SpaceSource, Document):
+        for model in (Space, ChatSession, SpaceSource, Document, StoredFile):
             conn.execute(CreateTable(model.__table__))
         conn.exec_driver_sql("CREATE TABLE messages (id UUID PRIMARY KEY, session_id UUID NOT NULL)")
         conn.exec_driver_sql("CREATE TABLE document_chunks (id UUID PRIMARY KEY, document_id UUID NOT NULL)")

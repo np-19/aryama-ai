@@ -1,9 +1,12 @@
 """Persist Space uploads and index their text in the background."""
 import asyncio
+import hashlib
 import logging
+import mimetypes
 import uuid
 from contextlib import AsyncExitStack
 from datetime import datetime, timezone
+from pathlib import Path
 
 from pgvector import HalfVector
 from sqlalchemy import delete, select, type_coerce, update
@@ -13,24 +16,39 @@ from app.core.config import settings
 from app.core.jobs import FILE_JOBS, enqueue_file_index, file_index_failed, run_job_worker
 from app.core.retry import is_transient_gemini_status
 from app.db.database import AsyncSessionLocal
-from app.db.models import Document, DocumentChunk, SpaceSource
-from app.services.attachment_storage import document_path, read_attachment, store_document
+from app.db.models import Document, DocumentChunk, SpaceSource, StoredFile
+from app.services.attachment_cleanup import queue_attachment_cleanup
+from app.services.attachment_storage import AttachmentStorageError, document_path, read_attachment, store_document
 from app.services.document_ingest import _embed_chunks_concurrently, parse_document_bytes
+from app.services.file_validation import sha256_path, validate_file_magic
 from app.services.ocr import IMAGE_DOC_EXTENSIONS, create_gemini_ocr, read_ocr_config
+from app.services.storage_quota import add_stored_file
 
 logger = logging.getLogger(__name__)
 CHUNK_BATCH_SIZE = 128
 
 
 async def stage_space_file(db, user_id, space_id, filename, file_type, data, storage_keys):
+    doc_id = uuid.uuid4()
+    storage_key, digest, size_bytes = await store_document(filename, data, user_id=user_id, file_id=doc_id)
+    storage_keys.append(storage_key)
+    return await register_space_file(
+        db, user_id, space_id, filename, file_type, storage_key, digest,
+        document_id=doc_id, size_bytes=size_bytes,
+    )
+
+
+async def register_space_file(
+    db, user_id, space_id, filename, file_type, storage_key, digest=None, *,
+    document_id=None, size_bytes: int = 0,
+):
+    doc_id = document_id or uuid.uuid4()
     source = SpaceSource(
         id=uuid.uuid4(), user_id=user_id, space_id=space_id, kind="file",
         title=filename[:255], config={"file_type": file_type}, status="queued",
     )
-    storage_key, digest = await store_document(filename, data)
-    storage_keys.append(storage_key)
     doc = Document(
-        id=uuid.uuid4(), user_id=user_id, space_id=space_id, source_id=source.id,
+        id=doc_id, user_id=user_id, space_id=space_id, source_id=source.id,
         source_kind="file", filename=filename[:255], file_type=file_type,
         storage_key=storage_key, total_pages=1,
         content_hash=digest,
@@ -38,6 +56,21 @@ async def stage_space_file(db, user_id, space_id, filename, file_type, data, sto
     db.add(source)
     await db.flush()
     db.add(doc)
+    await db.flush()
+    mime_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
+    add_stored_file(
+        db,
+        file_id=doc_id,
+        user_id=user_id,
+        storage_key=storage_key,
+        filename=filename[:255],
+        mime_type=mime_type,
+        size_bytes=size_bytes,
+        sha256=digest,
+        origin="space_file",
+        space_id=space_id,
+        document_id=doc_id,
+    )
     return {
         "id": str(doc.id), "source_id": str(source.id), "filename": filename,
         "file_type": file_type, "total_pages": 1, "chunks_count": 0,
@@ -96,19 +129,40 @@ async def index_space_file(source_id, user_id, last_attempt, ocr, ocr_max_pages,
             Document.source_id == source_id, Document.user_id == user_id, Document.space_id == source.space_id,
         ))).scalar_one_or_none()
         config = dict(source.config)
-        doc_info = (doc.id, doc.filename, doc.file_type, doc.storage_key) if doc else None
+        doc_info = (doc.id, doc.filename, doc.file_type, doc.storage_key, getattr(doc, "content_hash", None)) if doc else None
         await db.commit()
 
     files = AsyncExitStack()
     try:
         if doc_info is None:
             raise RuntimeError("Missing stored file.")
-        doc_id, filename, file_type, storage_key = doc_info
+        doc_id, filename, file_type, storage_key, content_hash = doc_info
         report("reading")
         if file_type == "pdf":
             data = await files.enter_async_context(document_path(storage_key))
+            head = await asyncio.to_thread(lambda: data.open("rb").read(8192))
         else:
             data = await read_attachment({"storage_key": storage_key})
+            head = data[:8192]
+        try:
+            validate_file_magic(head, file_type, filename)
+        except ValueError as exc:
+            async with AsyncSessionLocal.begin() as db:
+                await db.execute(update(SpaceSource).where(*scope).values(
+                    status="error", error_message=str(exc),
+                ))
+                await db.execute(delete(Document).where(Document.id == doc_id))
+                await queue_attachment_cleanup(db, [storage_key])
+            return
+        if not content_hash:
+            computed_hash = await (
+                asyncio.to_thread(sha256_path, data)
+                if isinstance(data, Path)
+                else asyncio.to_thread(lambda: hashlib.sha256(data).hexdigest())
+            )
+            async with AsyncSessionLocal.begin() as db:
+                await db.execute(update(Document).where(Document.id == doc_id).values(content_hash=computed_hash))
+                await db.execute(update(StoredFile).where(StoredFile.document_id == doc_id).values(sha256=computed_hash))
         needs_ocr = ocr is not None and (file_type == "pdf" or file_type in IMAGE_DOC_EXTENSIONS)
         page_cache = [] if needs_ocr and file_type == "pdf" else None
         if not config.get("native_indexed"):
@@ -207,10 +261,14 @@ async def index_space_file(source_id, user_id, last_attempt, ocr, ocr_max_pages,
                 await _save_chunks(db, rows)
         if retry:
             raise RuntimeError("OCR temporarily unavailable.")
-    except Exception:
+    except Exception as exc:
+        message = (
+            "File storage is unavailable. Retry indexing when storage is reachable."
+            if isinstance(exc, AttachmentStorageError) else "File indexing failed."
+        )
         async with AsyncSessionLocal.begin() as db:
             await db.execute(update(SpaceSource).where(*scope, SpaceSource.status == "syncing").values(
-                status="error" if last_attempt else "queued", error_message="File indexing failed." if last_attempt else None,
+                status="error" if last_attempt else "queued", error_message=message if last_attempt else None,
             ))
         raise
     finally:
