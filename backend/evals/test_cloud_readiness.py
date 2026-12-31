@@ -172,7 +172,7 @@ def test_e2b_settings_and_mocked_execution(monkeypatch):
     with pytest.raises(ValidationError):
         Settings(_env_file=None, GEMINI_API_KEY="test", CODE_EXEC_BACKEND="e2b")
 
-    from app.tools import e2b_sandbox
+    from app.tools import sandbox_backends
 
     cfg = Settings(
         _env_file=None,
@@ -186,7 +186,7 @@ def test_e2b_settings_and_mocked_execution(monkeypatch):
         S3_SECRET_ACCESS_KEY="secret",
     )
     monkeypatch.setattr(code_executor, "settings", cfg)
-    monkeypatch.setattr(e2b_sandbox, "settings", cfg)
+    monkeypatch.setattr(sandbox_backends, "settings", cfg)
 
     png_bytes = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
     written: dict[str, bytes] = {}
@@ -275,3 +275,88 @@ def test_aryama_env_paths(monkeypatch, tmp_path):
     assert mod.result(0) == {"hits": 3}
     mod.write("out.txt", "ok")
     assert (out / "out.txt").read_text() == "ok"
+
+
+def test_custom_sandbox_driver_inherits_all_guardrails(monkeypatch, tmp_path):
+    from app.tools.sandbox_backends import (
+        SANDBOX_DRIVERS,
+        SandboxExecution,
+        register_sandbox_driver,
+    )
+
+    valid_png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
+    seen_requests = []
+
+    class CustomDriver:
+        input_dir = "/custom/in"
+        output_dir = "/custom/out"
+
+        def __init__(self, mode="ok"):
+            self.mode = mode
+
+        def run(self, request):
+            seen_requests.append(request)
+            if self.mode == "bad_export":
+                return SandboxExecution(
+                    stdout=b"ok",
+                    stderr=b"",
+                    exit_code=0,
+                    raw_exports=[("../escape.txt", b"bad")],
+                )
+            return SandboxExecution(
+                stdout=b"x" * (code_executor.OUTPUT_LIMIT + 50),
+                stderr=b"",
+                exit_code=0,
+                raw_exports=[("summary.txt", b"42")],
+                raw_images=[
+                    ("fake.png", b"not-a-png"),
+                    ("plot_a.png", valid_png),
+                    ("plot_b.png", valid_png),
+                ],
+            )
+
+    driver = CustomDriver()
+    register_sandbox_driver("custom", driver)
+    try:
+        local_cfg = Settings(
+            _env_file=None,
+            GEMINI_API_KEY="test",
+            STORAGE_DRIVER="local",
+            MEDIA_DIR=tmp_path / "media",
+        )
+        monkeypatch.setattr(local_cfg, "CODE_EXEC_BACKEND", "custom")
+        monkeypatch.setattr(code_executor, "settings", local_cfg)
+
+        staged_res = code_executor.execute_python_code("print('hi')", staged=[("f1", "data.csv", b"a,b")])
+        assert b"/custom/in/0.csv" in seen_requests[-1].input_files["index.json"]
+        assert "truncated: exceeded 100KB limit" in staged_res["stdout"]
+        assert staged_res["images"] == []
+
+        res = code_executor.execute_python_code("print('hi')")
+        assert len(res["images"]) == 1
+        assert res["images"][0].startswith("/media/plots/")
+        assert (tmp_path / "media" / "plots" / Path(res["images"][0]).name).read_bytes() == valid_png
+
+        s3_cfg = Settings(
+            _env_file=None,
+            GEMINI_API_KEY="test",
+            STORAGE_DRIVER="s3",
+            S3_BUCKET="aryama-test",
+            S3_REGION="us-west-004",
+            S3_ACCESS_KEY_ID="key",
+            S3_SECRET_ACCESS_KEY="secret",
+        )
+        monkeypatch.setattr(s3_cfg, "CODE_EXEC_BACKEND", "custom")
+        monkeypatch.setattr(code_executor, "settings", s3_cfg)
+        exports: dict[str, bytes] = {}
+        s3_res = code_executor.execute_python_code("print('hi')", exports=exports)
+        assert s3_res["images"] == []
+        assert exports["summary.txt"] == b"42"
+        assert sum(1 for k, v in exports.items() if k.endswith(".png") and v == valid_png) == 1
+
+        driver.mode = "bad_export"
+        bad_res = code_executor.execute_python_code("print('hi')", exports={})
+        assert bad_res["error"] == "Invalid output file"
+    finally:
+        SANDBOX_DRIVERS.pop("custom", None)
+

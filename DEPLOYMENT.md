@@ -21,6 +21,8 @@ Aryama AI can run across a split free-tier stack without a credit card while kee
 
 Provision **Aiven for Valkey** first (its free tier assigns a region automatically), then pick the closest region on Neon, Render, Railway, and ClawCloud Run.
 
+> **Plugging in another Python sandbox SDK:** All sandbox staging, output/size validation, and plot routing live in [code_executor.py](backend/app/tools/code_executor.py), while provider drivers live in [sandbox_backends.py](backend/app/tools/sandbox_backends.py). Implement `SandboxDriver` and register it with `register_sandbox_driver(...)` to add Vercel Sandbox, Daytona, Blaxel, or Modal without duplicating guardrails.
+
 ## Environment Variables
 
 ### 1. Frontend (Cloudflare Pages)
