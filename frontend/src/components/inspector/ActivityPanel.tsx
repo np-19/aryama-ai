@@ -14,6 +14,9 @@ export const ActivityPanel = ({ turn }: { turn?: InspectorTurn | null }) => {
   const turnLabel = `Turn ${String(turn?.turnNumber || 1).padStart(2, '0')}`;
 
   if (activeTool) {
+    const workspace = activeTool.name === 'execute_python_code'
+      ? activeTool.result as { activity?: { tool: string; ms: number; failed: boolean }[] } | null
+      : null;
     return (
       <div className="inspector-detail-stack">
         <nav className="inspector-breadcrumb" aria-label="Tool breadcrumb">
@@ -46,6 +49,17 @@ export const ActivityPanel = ({ turn }: { turn?: InspectorTurn | null }) => {
           </div>
         </div>
 
+        {Array.isArray(workspace?.activity) && workspace.activity.length > 0 && (
+          <section aria-label="Workspace reads" className="flex flex-col gap-2">
+            <h4 className="text-small font-semibold">Workspace reads</h4>
+            {workspace.activity.map((read, index) => (
+              <div key={index} className="flex items-center justify-between gap-2 text-caption">
+                <span>{toolLabel(read.tool, read.failed ? 'failed' : 'completed')}</span>
+                <span className="tabular-nums">{read.failed ? 'Failed' : formatDuration(read.ms)}</span>
+              </div>
+            ))}
+          </section>
+        )}
         <CopyTextBlock label="Input arguments" value={activeTool.args} isJson />
         <CopyTextBlock label="Observation" value={activeTool.result} isJson />
       </div>

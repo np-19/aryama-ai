@@ -34,7 +34,7 @@ export const TOOL_META: Record<string, ToolMetaEntry> = {
   fetch_web_page: { label: 'Article reader', short: 'READ' },
   execute_python_code: { label: 'Python sandbox', short: 'CODE' },
   search_knowledge_base: { label: 'Space sources', short: 'RAG' },
-  read_space_source: { label: 'Read source', running: 'Reading source', short: 'DOC' },
+  read_space_source: { label: 'Inspect file', running: 'Inspecting file', short: 'DOC' },
   github_search_code: { label: 'GitHub search', running: 'Searching repository', short: 'GH' },
   github_list_tree: { label: 'GitHub tree', running: 'Listing repo tree', short: 'GH' },
   github_read_file: { label: 'GitHub file', running: 'Reading repo file', short: 'GH' },
@@ -66,7 +66,7 @@ export const isUtilityTool = (name: string): boolean => UTILITY_TOOLS.has(name);
 
 export const MEMORY_CATEGORIES = ['preference', 'background', 'constraint', 'general'] as const;
 
-export const DOC_ACCEPT = '.pdf,.docx,.csv,.tsv,.txt,.md,.json,.py,.ts,.tsx,.js,.jsx,.html,.css,.yml,.yaml,.png,.jpg,.jpeg,.webp,.gif';
+export const DOC_ACCEPT = '.pdf,.docx,.xlsx,.pptx,.csv,.tsv,.txt,.md,.json,.py,.ts,.tsx,.js,.jsx,.html,.css,.yml,.yaml,.png,.jpg,.jpeg,.webp,.gif';
 const IMAGE_ACCEPT = 'image/*';
 export const ALL_UPLOAD_ACCEPT = `${IMAGE_ACCEPT},${DOC_ACCEPT}`;
 export const MAX_FILE_BYTES = 10 * 1024 * 1024;

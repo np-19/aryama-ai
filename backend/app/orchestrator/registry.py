@@ -63,6 +63,9 @@ class ToolRegistry:
                 if prop_data.get("description"):
                     prop["description"] = prop_data["description"]
                 # Literal[...] fields: the model picks from a fixed list.
+                if base.get("type") == "array" and base.get("items", {}).get("type") == "string":
+                    prop["type"] = "ARRAY"
+                    prop["items"] = {"type": "STRING"}
                 if base.get("enum") and p_type == "STRING":
                     prop["enum"] = [str(v) for v in base["enum"]]
                 clean_schema["properties"][prop_name] = prop

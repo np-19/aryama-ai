@@ -406,6 +406,8 @@ async def sample_overview_chunks(
 
 
 class ReadSpaceSourceInput(BaseModel):
+    mode: Literal["text", "list", "visual"] = Field(default="text", description="List attachment IDs or visually inspect an image or PDF page.")
+    file_id: Optional[str] = Field(default=None, description="Attachment ID for visual mode. PDF uses page_start.")
     document_name: Optional[str] = Field(
         default=None,
         description="Filename or source title to read. Omit to list sources when multiple exist, or read the only source."

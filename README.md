@@ -13,7 +13,7 @@ See the [architecture guide](ARCHITECTURE.md) for runtime boundaries, persistenc
 
 ## Local setup
 
-You need Python 3.12+, Node.js 24+, npm, Docker Compose, and a Gemini API key. The Python execution tool requires Linux and `bwrap` (bubblewrap). Poppler is optional for PDF OCR.
+You need Python 3.12+, Node.js 24+, npm, Docker Compose, and a Gemini API key. The Python execution tool requires Linux and `bwrap` (bubblewrap). Install Poppler for PDF page inspection and headless LibreOffice for Office visual previews. See the [code workspace](ARCHITECTURE.md#7-hybrid-code-execution-and-file-inspection) for staged inputs and private downloads.
 
 From the repository root:
 

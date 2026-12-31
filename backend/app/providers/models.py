@@ -43,6 +43,8 @@ class LLMToolDeclaration(BaseModel):
         for p_name, p_val in self.parameters.get("properties", {}).items():
             p_type = str(p_val.get("type", "string"))
             prop: Dict[str, Any] = {"type": p_type.upper() if upper else p_type.lower()}
+            if p_type.upper() == "ARRAY":
+                prop["items"] = {"type": "STRING" if upper else "string"}
             if p_val.get("description"):
                 prop["description"] = p_val["description"]
             if p_val.get("enum"):

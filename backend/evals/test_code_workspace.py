@@ -1,0 +1,146 @@
+from unittest.mock import AsyncMock
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import delete
+
+from app.db.database import AsyncSessionLocal
+from app.db.models import User, Session, Message
+from app.orchestrator.code_workspace import run_workspace, SDK_ONLY
+from app.orchestrator.retrieval_policy import RetrievalPolicy
+from app.orchestrator.tool_executor import ToolExecutor
+from app.orchestrator.turn_state import TurnState
+from app.orchestrator.loop_limiter import LoopLimiter
+from app.services.file_workspace import catalog, inspect_file, stage
+from app.tools.code_executor import execute_python_code
+import app.orchestrator.agent
+
+
+def context():
+    return ToolExecutor(TurnState(), LoopLimiter(), *(str(uuid4()) for _ in range(2)),
+                        None, str(uuid4()), RetrievalPolicy(strict=True, github=True))
+
+
+async def test_sdk_permissions_and_schemas():
+    ctx = context()
+    names = {d.name: d for d in ctx.declarations()}
+    assert not SDK_ONLY.intersection(names)
+    python = names["execute_python_code"]
+    assert python.to_openai_schema()["function"]["parameters"]["properties"]["files"]["items"]["type"] == "string"
+    assert python.to_gemini_schema()["parameters"]["properties"]["files"]["items"]["type"] == "STRING"
+    for tool in ("search_web", "fetch_web_page", "remember_fact", "execute_python_code"):
+        with pytest.raises(ValueError):
+            await run_workspace(ctx, dict(code="pass", requests_json='[{"tool":"'+tool+'"}]'))
+    ctx.invoke = AsyncMock(return_value={"paths":["demo"]})
+    ctx.record_tool_audit = AsyncMock()
+    result = await run_workspace(ctx, dict(code="import aryama; print(aryama.result()['paths'])",
+                                          requests_json='[{"tool":"github_list_tree"}]'))
+    assert "demo" in result["stdout"], result
+    assert result["activity"][0]["tool"] == "github_list_tree"
+
+
+def test_office_workspace():
+    out = {}
+    result = execute_python_code("""
+import aryama, openpyxl, pptx, docx
+assert aryama.read("a.txt") == "demo"
+try:
+    aryama.write("../test", "no")
+    assert False
+except ValueError:
+    pass
+openpyxl.Workbook().save(aryama.output("sheet.xlsx"))
+pptx.Presentation().save(aryama.output("slides.pptx"))
+docx.Document().save(aryama.output("notes.docx"))
+""", staged=[("a","a.txt",b"demo")], exports=out)
+    assert result["exit_code"] == 0, result
+    assert len(out) == 3 and all(v.startswith(b"PK") for v in out.values())
+
+
+async def test_persistence_and_scope(monkeypatch, tmp_path):
+    from app.core.config import settings
+    from uuid import UUID
+    monkeypatch.setattr(settings, "R2_BUCKET_NAME", None)
+    monkeypatch.setattr(settings, "PRIVATE_UPLOADS_DIR", tmp_path)
+    ctx = context()
+    uid, sid, mid = map(UUID, (ctx.user_id, ctx.session_id, ctx.prompt_id))
+    async with AsyncSessionLocal.begin() as db:
+        db.add(User(id=uid, email=f"{uid}@example.com", password_hash="test"))
+        await db.flush()
+        db.add(Session(id=sid, user_id=uid))
+        await db.flush()
+        db.add(Message(id=mid, session_id=sid, role="user", content="test"))
+    try:
+        result = await run_workspace(ctx, {"code":"""import aryama
+from PIL import Image
+Image.new("RGB",(50,50)).save(aryama.output("test.pdf"))
+aryama.write("answer.txt", "42")"""})
+        assert len(result["outputs"]) == 2, result
+        files = await catalog(ctx)
+        keys = {f["filename"]: key for key, f in files.items()}
+        assert (await stage(files,[keys["answer.txt"]]))[0][2] == b"42"
+        view = await inspect_file(ctx, dict(mode="visual",file_id=keys["test.pdf"]))
+        assert view["_visual"]["mime_type"] == "image/png"
+        ctx.user_id = str(uuid4())
+        with pytest.raises(ValueError):
+            await catalog(ctx)
+    finally:
+        async with AsyncSessionLocal.begin() as db:
+            await db.execute(delete(User).where(User.id == uid))
+
+
+def test_office_preview_and_render():
+    from io import BytesIO
+    from openpyxl import Workbook
+    from pptx import Presentation
+    from app.services.office_preview import office_data
+    book = Workbook()
+    book.active.append(["sales", 42])
+    data = BytesIO()
+    book.save(data)
+    assert "sales" in office_data(data.getvalue(), "xlsx")[0]
+    slides = Presentation()
+    slide = slides.slides.add_slide(slides.slide_layouts[0])
+    slide.shapes.title.text = "Sales"
+    data = BytesIO()
+    slides.save(data)
+    assert "Sales" in office_data(data.getvalue(), "pptx")[0]
+    import shutil
+    if shutil.which("libreoffice"):
+        assert office_data(data.getvalue(), "pptx", render=True).startswith(b"%PDF")
+
+
+async def test_dataset_scope_and_private_plots(monkeypatch):
+    from app.orchestrator import code_workspace
+    source = AsyncMock(return_value=b"amount\n42")
+    monkeypatch.setattr(code_workspace, "dataset", source)
+    ctx = context()
+    args = dict(files=["dataset:sales.csv"], code="""import aryama
+from PIL import Image
+print(aryama.read('sales.csv'))
+Image.new('RGB',(4,4)).save('private.png')
+""")
+    with pytest.raises(ValueError):
+        await run_workspace(ctx, args)
+    source.assert_not_called()
+    ctx.policy = RetrievalPolicy()
+    publish = AsyncMock(return_value=[])
+    monkeypatch.setattr(code_workspace, "publish", publish)
+    result = await run_workspace(ctx, args)
+    assert "42" in result["stdout"] and not result["images"]
+    assert list(publish.await_args.args[1].values())[0].startswith(b"\x89PNG")
+
+
+async def test_visual_observation_not_serialized(monkeypatch):
+    from app.orchestrator import tool_executor
+    from app.orchestrator.tool_executor import ValidatedCall
+    from app.orchestrator.registry import tool_registry
+    ctx = context()
+    ctx.turn.model.vision = True
+    ctx.record_tool_audit = AsyncMock()
+    response = {"_visual": {"bytes": b"demo", "mime_type": "image/png"}}
+    monkeypatch.setattr(tool_executor, "inspect_file", AsyncMock(return_value=response))
+    call = ValidatedCall(tool_registry.get_definition("read_space_source"), {"id": "test"}, {"mode": "visual"})
+    events = [event async for event in ctx.execute([call], set())]
+    assert events[-1]["result"] == {"visual": 1}
+    assert ctx.turn.model.messages[-1].attachments[0]["bytes"] == b"demo"

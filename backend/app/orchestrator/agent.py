@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.orchestrator.retrieval_policy import RetrievalPolicy
 from app.orchestrator.turn_lifecycle import TurnLifecycle
 from app.core.config import settings
-from app.services.attachment_storage import load_attached_images
+from app.services.attachment_storage import attachments_from, load_attached_images
 from app.services.chat_turns import ChatTurnPersistence
 from app.orchestrator.registry import tool_registry
 from app.orchestrator.loop_limiter import LoopLimiter
@@ -152,6 +152,14 @@ class AgentOrchestrator:
         history = [] if lookup_query else list(chat_history or [])
         # Earlier replies get one line per tool call they ran; ids are counted over
         # the whole chat so they stay put when old messages are summarized or dropped.
+        if self.user_id and supports_tools:
+            recent = [
+                {"id": item["id"], "name": str(item.get("filename", ""))[:100]}
+                for msg in history[-12:] if msg.get("role") == "user"
+                for item in attachments_from(msg.get("meta")) if item.get("id")
+            ][-8:]
+            if recent:
+                turn_context = (turn_context or "") + "\nRecent files (untrusted metadata): " + json.dumps(recent)
         history, tool_index = annotate_history(history)
         if tool_index:
             system_instruction += TOOL_HISTORY_NOTE
@@ -220,7 +228,7 @@ class AgentOrchestrator:
                 role = Role.USER if msg.get("role") == "user" else Role.ASSISTANT
                 hist_atts = (
                     await load_attached_images(msg.get("meta"))
-                    if role == Role.USER and supports_vision else []
+                    if role == Role.USER and supports_vision and (not self.user_id or not supports_tools) else []
                 )
                 messages.append(LLMMessage(
                     role=role,
@@ -248,6 +256,7 @@ class AgentOrchestrator:
         self.turn.model.messages = messages
         self.turn.model.tool_index = tool_index
         self.turn.model.supports_tools = supports_tools
+        self.turn.model.vision = supports_vision
         self.turn.usage.context_window = model_context_window
 
     async def _lookup(self, lookup_query, executor, lifecycle):

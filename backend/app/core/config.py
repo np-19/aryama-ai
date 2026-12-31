@@ -86,6 +86,7 @@ class Settings(BaseSettings):
     R2_BUCKET_NAME: str = ""
     R2_ACCESS_KEY_ID: str = ""
     R2_SECRET_ACCESS_KEY: SecretStr = SecretStr("")
+    SANDBOX_DATASETS: dict[str, str] = {}
     PRIVATE_UPLOADS_DIR: Path = BASE_DIR / "private_uploads"
 
     @model_validator(mode="after")

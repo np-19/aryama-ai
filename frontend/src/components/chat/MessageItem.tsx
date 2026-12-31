@@ -24,6 +24,7 @@ export interface MessageAttachmentItem extends AttachmentLike {
   id?: string;
   download_path?: string;
   preview_content_type?: string;
+  generated?: boolean;
   previewFile?: File;
   is_image?: boolean;
   url?: string;
@@ -229,7 +230,14 @@ export const MessageItem = memo(({
   const reasoningEndedAt = useChatStore((state) => (isStreaming ? state.reasoningEndedAt : null));
   const tools = message.tools || EMPTY_ITEMS;
   const images = message.images || EMPTY_ITEMS;
-  const attachments = message.attachments || [];
+  const attachments = (message.attachments || []).filter(file => !file.generated);
+  const exports = tools.flatMap(tool => {
+    if (tool.name !== 'execute_python_code') return [];
+    const result = tool.result as { outputs?: MessageAttachmentItem[] } | null;
+    return Array.isArray(result?.outputs) ? result.outputs.filter(file =>
+      file?.generated && /^\/api\/chat\/sessions\/[a-f0-9-]+\/messages\/[a-f0-9-]+\/attachments\/[a-f0-9-]+$/i.test(file.download_path || '')
+    ) : [];
+  });
   const usage = message.usage || null;
   const visibleTools = tools.filter((tool) => !isUtilityTool(tool.name));
   const runningTool = visibleTools.find((tool) => tool.status === 'running');
@@ -386,6 +394,12 @@ export const MessageItem = memo(({
         )}
 
         {tools.length > 0 && <StepsBlock tools={tools} isStreaming={isStreaming} />}
+
+        {exports.length > 0 && (
+          <div className="my-2 flex flex-wrap gap-2" aria-label="Generated files">
+            {exports.map(file => <MessageAttachment key={file.id} attachment={file} onPreview={setLightboxUrl} />)}
+          </div>
+        )}
 
         {images.length > 0 && (
           // Shown at their own size (up to the column) next to each other,

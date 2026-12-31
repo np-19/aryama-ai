@@ -38,6 +38,8 @@ export const stepDetail = (tool: ToolBlockItem | null | undefined): string => {
     case 'fetch_web_page':
       return stripScheme(args.url);
     case 'read_space_source': {
+      if (args.mode === 'list') return 'List chat and Space files';
+      if (args.mode === 'visual') return args.page_start ? 'Inspect page ' + args.page_start : 'Inspect image';
       const doc = typeof args.document_name === 'string' ? args.document_name : '';
       const pStart = typeof args.page_start === 'number' ? args.page_start : null;
       const pEnd = typeof args.page_end === 'number' ? args.page_end : null;
@@ -55,7 +57,7 @@ export const stepDetail = (tool: ToolBlockItem | null | undefined): string => {
     case 'github_get_pr_or_issue':
       return typeof args.number === 'number' ? `#${args.number}` : typeof args.repo === 'string' ? args.repo : '';
     case 'execute_python_code':
-      return firstLine(args.code);
+      return args.discover ? 'Inspect SDK · ' + args.discover : firstLine(args.code) || 'Discover workspace';
     case 'remember_fact':
       return typeof args.fact === 'string' ? args.fact : '';
     case 'update_space_progress': {

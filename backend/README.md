@@ -102,3 +102,7 @@ Sync verifies the branch and tree and records a count of eligible paths. It remo
 For connected repositories on the default branch, `github_search_code` uses [GitHub Code Search](https://docs.github.com/en/rest/search/search#search-code). The API requires authentication, limits searches to 10 per minute and indexes files smaller than 384 KB. The backend verifies up to five candidate files against the selected branch head. It returns case-insensitive literal matches with commit links and line numbers. Indexing delays can hide recent changes.
 
 For public URLs without a connection, other branches, search failures or no verified hits, the backend lists the live tree and checks up to three additional files chosen by path relevance. These results are explicitly partial. The agent can continue with `github_list_tree` and `github_read_file`. Search reads at most 1 MiB per candidate and stays within the attached path. No repository archive or snapshot cache is used.
+
+## Code workspace
+
+See the [architecture guide](../ARCHITECTURE.md#7-hybrid-code-execution-and-file-inspection). Install the updated requirements in the interpreter used by Bubblewrap, including a custom PYTHON_SANDBOX_BIN if configured. PDF inspection uses Poppler. Office page rendering requires /usr/bin/libreoffice. SANDBOX_DATASETS defaults to an empty mapping. Configure only operator-approved public endpoints. No database migration is required.

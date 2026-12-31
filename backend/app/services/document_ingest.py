@@ -28,7 +28,7 @@ from app.services.ocr import (
 )
 
 SUPPORTED_DOC_EXTENSIONS = {
-    "pdf", "docx", "csv", "tsv", "txt", "md", "json", "py", "ts", "tsx", "js", "jsx",
+    "pdf", "docx", "xlsx", "pptx", "csv", "tsv", "txt", "md", "json", "py", "ts", "tsx", "js", "jsx",
     "html", "css", "yml", "yaml", "sql", "sh", "go", "rs", "java", "c", "cpp", "h", "rb", "php",
     "png", "jpg", "jpeg", "webp", "gif",
 }
@@ -229,6 +229,13 @@ def parse_document_bytes_sync(file_bytes: bytes, ext: str, doc_id, filename: str
                         chunk_text=block,
                     )
                 )
+    elif ext in {"xlsx", "pptx"}:
+        from app.services.office_preview import office_data
+        pages = office_data(file_bytes, ext)
+        total_pages = len(pages)
+        for number, page in enumerate(pages, 1):
+            for block in _chunk_text_blocks(page):
+                chunks_to_add.append(DocumentChunk(document_id=doc_id, page_number=number, chunk_text=block))
     elif ext == "docx":
         doc = DocxReader(io.BytesIO(file_bytes))
         full_text = _extract_docx_blocks(doc)
@@ -370,13 +377,13 @@ async def parse_document_bytes(
             "ocr_warnings": ocr_warnings,
         }
 
-    _, sync_chunks = await asyncio.to_thread(parse_document_bytes_sync, file_bytes, ext, None, filename)
+    total_pages, sync_chunks = await asyncio.to_thread(parse_document_bytes_sync, file_bytes, ext, None, filename)
     chunks = [
         {"page_number": c.page_number, "chunk_text": c.chunk_text, "metadata": {}}
         for c in sync_chunks
     ]
     return {
-        "total_pages": 1,
+        "total_pages": total_pages,
         "chunks": chunks,
         "ocr_used": False,
         "ocr_pages": [],

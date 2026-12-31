@@ -106,6 +106,7 @@ class ModelContext:
     system_instruction: str = ""
     lookup_query: str | None = None
     supports_tools: bool = True
+    vision: bool = False
 
 
 @dataclass

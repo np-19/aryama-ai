@@ -137,10 +137,10 @@ async def _read_uploads(current_user, prompt, raw_images, raw_files, skip_save_u
             if len(file_bytes) > 20 * 1024 * 1024:
                 raise HTTPException(status_code=400, detail=f"File '{filename}' exceeds 20 MB limit.")
             parsed_pdf = None
-            if f_ext == "pdf" and ocr_fn is not None:
+            if f_ext in {"xlsx", "pptx"} or (f_ext == "pdf" and ocr_fn is not None):
                 parsed_pdf = await parse_document_bytes(
                     file_bytes,
-                    "pdf",
+                    f_ext,
                     filename,
                     ocr_fn=ocr_fn,
                     ocr_max_pages=ocr_cfg.max_pages,
@@ -152,9 +152,11 @@ async def _read_uploads(current_user, prompt, raw_images, raw_files, skip_save_u
                         for c in parsed_pdf["chunks"]
                     )
                 else:
-                    extracted_doc = "[Empty PDF]"
+                    extracted_doc = "[No extractable text]"
             else:
                 extracted_doc = await asyncio.to_thread(extract_document_text, filename, file_bytes)
+            if f_ext in {"xlsx", "pptx"}:
+                extracted_doc = extracted_doc[:12000] + "\nBounded preview. Use the original file for analysis."
             pending_docs.append((filename, file_bytes, parsed_pdf))
             doc_blocks.append(f"<AttachedDocument name=\"{filename}\">\n{extracted_doc}\n</AttachedDocument>")
 

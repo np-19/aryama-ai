@@ -1,4 +1,5 @@
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -33,7 +34,10 @@ IMAGE_SIGNATURES = {
 
 
 class CodeExecutionInput(BaseModel):
-    code: str = Field(description="Python script.")
+    code: str = Field(default="", description="Script or empty for SDK discovery.")
+    files: list[str] = Field(default_factory=list, max_length=8, description="Attachment IDs to stage read-only.")
+    requests_json: str = Field(default="[]", max_length=8000, description="JSON array of up to four authorized reads {tool,args}, staged before execution.")
+    discover: str = Field(default="", description="SDK operation name for detailed arguments.")
 
 
 def _sandbox_command(work: Path, prefix: str) -> list[str]:
@@ -64,6 +68,11 @@ def _sandbox_command(work: Path, prefix: str) -> list[str]:
         "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp",
         "--bind", str(work), "/work", "--chdir", "/work", "--clearenv",
     ))
+    if (work.parent / "input").is_dir():
+        command.extend(("--ro-bind", str(work.parent / "input"), "/input",
+                        "--bind", str(work.parent / "output"), "/output",
+                        "--symlink", "/output", "/workspace",
+                        "--ro-bind", str(RUNNER.with_name("aryama.py")), "/work/aryama.py"))
     for key, value in {
         "PATH": "/usr/bin:/bin",
         "LANG": "C.UTF-8",
@@ -106,7 +115,7 @@ def _bounded_output(process):
     return output
 
 
-def _collect_images(work: Path, prefix: str) -> list[str]:
+def _collect_images(work: Path, prefix: str, private=None) -> list[str]:
     images = []
     seen = set()
     remaining_bytes = IMAGE_BYTES_LIMIT
@@ -137,7 +146,11 @@ def _collect_images(work: Path, prefix: str) -> list[str]:
             seen.add(digest)
             remaining_bytes -= info.st_size
             stem = re.sub(r"[^a-zA-Z0-9_.-]+", "_", source.stem)[:100]
-            name = f"{prefix}_{len(images)}_{stem}{extension}"
+            name = f"{prefix}_{len(private) if private is not None else len(images)}_{stem}{extension}"
+            if private is not None:
+                if len(private) < 8 and sum(map(len, private.values())) + info.st_size <= 25 * 1024 * 1024:
+                    private[name] = source.read_bytes()
+                continue
             shutil.copyfile(source, settings.PLOTS_DIR / name)
             images.append(f"/media/plots/{name}")
             if len(images) == IMAGE_LIMIT:
@@ -147,18 +160,32 @@ def _collect_images(work: Path, prefix: str) -> list[str]:
 
 @tool_registry.register(
     name="execute_python_code",
-    description="Run Python in an isolated workspace with pandas, numpy and matplotlib. Returns stdout, stderr and saved plots. No network.",
+    description="Python sandbox. Empty code discovers SDK. Stage files by ID. import aryama; aryama.path(name), aryama.output(name), aryama.result(index). No direct network.",
     parameters_model=CodeExecutionInput,
     is_safe=False,
     timeout_seconds=15.0,
 )
-def execute_python_code(code: str) -> dict:
+def execute_python_code(code: str, *, staged=(), responses=(), exports=None) -> dict:
     prefix = f"plot_{uuid.uuid4().hex}"
     result = {"stdout": "", "stderr": "", "exit_code": -1, "images": []}
     try:
         settings.PLOTS_DIR.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="aryama-py-") as directory:
-            work = Path(directory)
+            root = Path(directory)
+            work = root / "work"
+            work.mkdir()
+            inputs = root / "input"
+            outputs = root / "output"
+            inputs.mkdir()
+            outputs.mkdir()
+            index = []
+            for i, (key, name, data) in enumerate(staged):
+                filename = f"{i}" + Path(name).suffix[:16]
+                (inputs / filename).write_bytes(data)
+                index.append({"id": key, "name": name, "path": "/input/" + filename})
+            (inputs / "index.json").write_text(json.dumps(index))
+            (inputs / "results.json").write_text(json.dumps(responses))
+
             (work / "script.py").write_text(code, encoding="utf-8")
             shutil.copyfile(RUNNER, work / "_runner.py")
             with subprocess.Popen(
@@ -173,7 +200,18 @@ def execute_python_code(code: str) -> dict:
                         process.wait()
                 result["exit_code"] = process.returncode
 
-            result["images"] = _collect_images(work, prefix)
+            if exports is not None and process.returncode == 0:
+                remaining = 25 * 1024 * 1024
+                for file in outputs.iterdir():
+                    info = file.lstat()
+                    if not stat.S_ISREG(info.st_mode) or not re.fullmatch(r"[\w -][\w .-]{0,119}", file.name):
+                        raise ValueError("Invalid output file")
+                    remaining -= info.st_size
+                    if remaining < 0 or len(exports) >= 8:
+                        raise ValueError("Output limit exceeded (8 files, 25 MiB)")
+                    exports[file.name] = file.read_bytes()
+            if not (staged or responses) or (exports is not None and process.returncode == 0):
+                result["images"] = _collect_images(work, prefix, exports if staged or responses else None)
             if process.returncode != 0:
                 result["error"] = {
                     -signal.SIGXCPU: "Execution timed out: CPU time limit exceeded (10s cap).",

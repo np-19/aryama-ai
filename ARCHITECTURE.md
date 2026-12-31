@@ -71,6 +71,62 @@ The worker skips existing vectors, expired or superseded facts, disabled memory 
 
 Run `npm run dev:worker` with PostgreSQL, Redis and the configured Cloudflare account available. No separate queue service or schema migration is required. Inspect prioritized, active, delayed and failed counts together. A zero waiting count alone does not establish that recovery is complete.
 
+## 7. Hybrid code execution and file inspection
+
+The model uses the existing `execute_python_code` and `read_space_source` declarations. [ToolExecutor](backend/app/orchestrator/tool_executor.py) applies the turn policy and dispatches both. No second tool registry or file-listing tool is needed.
+
+```text
+model → native tool dispatcher → validated read plan → existing services
+                                      ↓ selected files and results
+                                   Bubblewrap
+                                      ↓ output files or a visual
+                         private attachments or model input
+```
+
+### 1. Sandbox filesystem
+
+[Workspace resolution](backend/app/services/file_workspace.py) checks the account, chat, expiration, active user messages and current Space. Staging accepts up to eight file IDs with a combined 160 MiB local input budget. IDs distinguish duplicate names. The [executor](backend/app/tools/code_executor.py) mounts selected originals read-only under /input and runs each script in a fresh /work. The process has no application credentials or direct network connection.
+
+The persistent unit is a file. Save it under /output or its /workspace alias. Successful runs publish up to eight flat files totaling 25 MiB as private attachments on the initiating prompt. Reopen them by staging their IDs on another run. Directory trees, Python variables and scratch files do not persist. Output names are versioned by attachment ID. Chat deletion uses the existing attachment cleanup path. Files published before a cancelled or regenerated response may remain available via the file list.
+
+### 2. SDK discovery and execution
+
+Calling `execute_python_code` with empty code lists authorized operations, configured datasets and available attachments. Use `discover` with an operation name for its parameter schema. The [workspace broker](backend/app/orchestrator/code_workspace.py) validates the optional `requests_json` array before execution. Each entry contains a tool name and arguments. The backend stages the results in order. Python reads them with `aryama.result(index)`. A dependent network request needs another execution. The limit is four operations per execution and eight brokered reads per turn including datasets.
+
+The [sandbox helpers](backend/sandbox/python/aryama.py) expose file metadata, paths, bounded text reads, generated files and images. For example, after staging a spreadsheet ID in the files argument, the model can run
+
+```python
+import aryama
+import pandas as pd
+
+sales = pd.read_excel(aryama.path("sales.xlsx"))
+monthly = sales.groupby("month")["revenue"].sum()
+monthly.to_excel(aryama.output("monthly.xlsx"))
+print(monthly.describe())
+```
+
+### 3. Visual retrieval
+
+New images still accompany the initial request. Signed-in models with tools receive a bounded recent manifest on later turns. Guest and tool-less vision sessions retain the earlier image replay behavior. Use `read_space_source` with mode `list` to page through available files in batches of 40 using chunk_offset. Mode `visual` takes file_id and optional one-based page_start. Text mode preserves existing reading and pagination.
+
+The backend supplies image bytes to the provider after the tool batch, keeping raw bytes out of audit JSON and SSE. There is a four-image turn limit and a 10 MiB per-image limit. SDK scripts can request model inspection with `aryama.display_image(image)`. PDF rendering needs Poppler. Office rendering uses a separate headless LibreOffice conversion inside Bubblewrap. A text-only model can still work with extracted text.
+
+### 4. Controlled networking
+
+Use the existing search and webpage readers through the read plan. For fixed public JSON, CSV or other public data URLs, operators can set SANDBOX_DATASETS to a JSON object mapping aliases to trusted HTTPS URLs. No aliases are configured by default. Pass `dataset:sales.csv` in files to stage a configured alias. The [dataset loader](backend/app/services/workspace_network.py) rejects redirects, unapproved addresses, compressed responses and responses above 10 MiB. Up to two datasets can be staged per run. Strict knowledge mode excludes web reads and datasets. Keep credentials out of URLs. Operators should also enforce network egress restrictions at deployment.
+
+### 5. GitHub
+
+Code search and file reading remain native for direct questions. Tree listing, commit history and issue or PR lookup use only SDK discovery in the chat loop. All five operations reuse existing GitHub services, permission checks and repository scope. For example, stage `[{"tool":"github_list_tree","args":{}}]` as requests_json and inspect the first result with `aryama.result(0)`. Only explicitly printed results enter the Python observation. Nested operations have their own audit records.
+
+### 6. Productivity and UI
+
+The file picker accepts XLSX and PPTX. [Office previews](backend/app/services/office_preview.py) index bounded worksheet samples or slide text. Spreadsheet previews scan up to 100 sheets, 500 rows and 50 columns per sheet. Slide previews cover up to 200 slides. The preview targets 500,000 characters overall. Use staged originals for full analysis. The chat displays generated file downloads and the Activity inspector lists staged operations and durations. The browser uses the same authenticated downloads as other attachments.
+
+### 7. Measuring overhead
+
+From backend, run `PYTHONPATH=. .venv/bin/python scripts/benchmark_workspace.py`. For a fully enabled signed-in Space the harness compared 21 registered schemas with 18 native declarations. The approximate cost fell from 3,214 to 2,777 tokens using serialized characters divided by four. This comparison excludes prompt guidance, discovery calls, generated code, provider caching and execution time. It does not predict end-to-end savings. Smaller scopes can see less benefit.
+
 ## Verification
 
 Run `npm run test:backend` and `npm run test:frontend` independently so a provider failure cannot skip the browser-side suite. Run `npm run build`, `npm run typecheck`, `npm run lint`, `npm run check:sizes` and `npm --prefix frontend run check:contrast` for static and build checks. Backend typecheck compiles Python bytecode. The backend suite includes database integration tests and live provider calls.

@@ -113,3 +113,16 @@ it('renders a collapsed saved thinking trace that expands on click', async () =>
   expect(toggle).toHaveAttribute('aria-expanded', 'true');
   expect(screen.getByText('Checking factors of 42.')).toBeInTheDocument();
 });
+
+it('shows workspace outputs with authorized download paths only', () => {
+  const outputs = ['/api/chat/sessions/abc/messages/def/attachments/123', 'https://example.org'].map(
+    (download_path, id) => ({ generated: true, filename: id + '.xlsx', id: String(id), download_path })
+  );
+  render(<MessageItem message={{
+    id: 'answer', role: 'model', content: 'Done', images: [], createdAt: null,
+    tools: [{ id: '1', name: 'execute_python_code', args: {}, result: { outputs },
+      status: 'completed', duration_ms: 20, engine: null }]
+  }} />);
+  expect(screen.getByTitle('Download 0.xlsx')).toBeInTheDocument();
+  expect(screen.queryByTitle('Download 1.xlsx')).toBeNull();
+});

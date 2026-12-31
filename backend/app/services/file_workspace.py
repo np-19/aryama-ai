@@ -1,0 +1,107 @@
+"""Chat workspace snapshots use the existing private attachment lifecycle."""
+import asyncio
+from uuid import UUID
+
+from sqlalchemy import select, or_, func
+
+from app.db.database import AsyncSessionLocal
+from app.db.models import Document, Session, Message
+from app.services.attachment_storage import (
+    attachments_from, save_attachment, public_attachments, delete_stored_attachments, read_attachment,
+    preview_content_type,
+)
+from app.services.ocr import render_pdf_page_to_png
+
+
+def session_filter(ctx):
+    return (Session.id == UUID(str(ctx.session_id)), Session.user_id == UUID(str(ctx.user_id)),
+            or_(Session.temporary_until.is_(None), Session.temporary_until > func.now()))
+
+
+async def catalog(ctx):
+    async with AsyncSessionLocal() as db:
+        session = await db.scalar(select(Session).where(*session_filter(ctx)))
+        if not session:
+            raise ValueError("Session unavailable")
+        records = {}
+        metas = await db.scalars(select(Message.meta).where(
+            Message.session_id == session.id, Message.is_active.is_(True), Message.role == "user"
+        ).order_by(Message.created_at.desc()))
+        for meta in metas:
+            for item in reversed(attachments_from(meta)):
+                if item.get("id") and item.get("storage_key"):
+                    records[str(item["id"])] = item
+        if session.space_id and str(session.space_id) == str(ctx.space_id):
+            docs = await db.scalars(select(Document).where(
+                Document.user_id == session.user_id, Document.space_id == session.space_id,
+                Document.session_id.is_(None), Document.storage_key.isnot(None)))
+            for doc in docs:
+                records[str(doc.id)] = dict(filename=doc.filename, storage_key=doc.storage_key)
+    return records
+
+
+def manifest(records, offset=0):
+    return {"files": [{"id": key, "name": item["filename"], "generated": bool(item.get("generated"))}
+                      for key, item in list(records.items())[offset:offset+40]],
+            "next_offset": offset+40 if len(records) > offset+40 else None}
+
+
+async def stage(records, keys):
+    result = []
+    remaining = 160 * 1024 * 1024
+    for key in dict.fromkeys(keys):
+        item = records.get(key)
+        if not item:
+            raise ValueError("File unavailable in this chat")
+        data = await read_attachment(item)
+        remaining -= len(data)
+        if remaining < 0:
+            raise ValueError("Input limit exceeded")
+        result.append((key, item["filename"], data))
+    return result
+
+
+async def inspect_file(ctx, args):
+    records = await catalog(ctx)
+    if args["mode"] == "list":
+        return manifest(records, args.get("chunk_offset", 0))
+    key = args.get("file_id")
+    [(key, name, data)] = await stage(records, [key])
+    page = args.get("page_start", 1)
+    extension = name.rsplit(".", 1)[-1].lower()
+    if extension in {"docx", "xlsx", "pptx"}:
+        from app.services.office_preview import office_data
+        data = await asyncio.to_thread(office_data, data, extension, render=True)
+    if data.startswith(b"%PDF-"):
+        data = await render_pdf_page_to_png(data, page)
+    return {"document": name, "page": page, "_visual": visual(data)}
+
+
+def visual(data):
+    mime = preview_content_type(data) if data and len(data) <= 10 * 1024 * 1024 else None
+    if not mime or not mime.startswith("image/"):
+        raise ValueError("Expected a supported image or renderable PDF page up to 10 MiB")
+    return {"bytes": data, "mime_type": mime, "size": len(data), "filename": "inspection"}
+
+
+async def publish(ctx, outputs):
+    saved = []
+    try:
+        async with AsyncSessionLocal.begin() as db:
+            msg = await db.scalar(select(Message).join(Session).where(
+                *session_filter(ctx), Message.id == UUID(str(ctx.prompt_id)),
+                Message.role == "user", Message.is_active.is_(True)).with_for_update())
+            if not msg:
+                raise ValueError("Workspace unavailable")
+            entries = attachments_from(msg.meta)
+            if len(entries) + len(outputs) > 32:
+                raise ValueError("Output count exceeded for this message")
+            for name, data in outputs.items():
+                entry = await save_attachment(name, data, is_image=bool(preview_content_type(data)))
+                saved.append(dict(entry, generated=True))
+            msg.meta = {**(msg.meta or {}), "attachments": entries + saved}
+            public = public_attachments({"attachments": saved}, msg.session_id, msg.id)
+    except BaseException:
+        await delete_stored_attachments([item["storage_key"] for item in saved])
+        raise
+    return public
