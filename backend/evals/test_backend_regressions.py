@@ -9,6 +9,7 @@ import pytest
 from app.core import embeddings
 from app.orchestrator.agent import AgentOrchestrator
 from app.orchestrator.loop_limiter import LoopLimiter
+from app.orchestrator.retrieval_policy import RetrievalPolicy
 from app.orchestrator.tool_executor import ToolExecutor
 from app.orchestrator.turn_state import TurnState
 from app.providers.models import LLMChunk, LLMChunkType
@@ -47,7 +48,7 @@ async def test_error_is_terminal_before_delivery(close_early, failure):
 
 
 def test_invalid_spec_cannot_claim_free_lookup():
-    executor = ToolExecutor(TurnState(), LoopLimiter(1), None, "s", None, None, False, False, False)
+    executor = ToolExecutor(TurnState(), LoopLimiter(1), None, "s", None, None, RetrievalPolicy())
     invalid = {"name": "get_ui_spec", "args": {"tier": "unknown"}}
     batch = executor.validate_batch([invalid], executor.declarations(), 1, "model")
     assert not batch.calls and batch.recovery
@@ -106,7 +107,8 @@ async def test_changed_file_without_searchable_content_removes_old_document(monk
         await sync._sync_github_repo_source(db, source, github_config=object(), github_client=client)
     ingest.assert_not_awaited()
     client.get_blob_text.assert_not_awaited()
-    client.download_tarball.assert_not_awaited()
+    client.get_file_at_ref.assert_not_awaited()
+    client.search_code.assert_not_awaited()
     deletes = [call.args[0] for call in db.execute.await_args_list if call.args[0].is_delete]
     assert len(deletes) == 1
     assert {"github_file", source.id, source.user_id} <= set(deletes[0].compile().params.values())
@@ -257,7 +259,7 @@ async def test_sse_close_finalizes_before_releasing_lease(close_at, monkeypatch)
 
 
 async def test_validated_execution_keeps_original_signed_arguments():
-    executor = ToolExecutor(TurnState(), LoopLimiter(1), "user", "s", None, None, False, False, False)
+    executor = ToolExecutor(TurnState(), LoopLimiter(1), "user", "s", None, None, RetrievalPolicy())
     raw = {"id": "call", "name": "search_web", "gemini_thought_signature": "test",
            "args": {"query": "example", "num_results": "2"}}
     batch = executor.validate_batch([raw], executor.declarations(), 1, "model")

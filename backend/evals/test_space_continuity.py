@@ -165,8 +165,8 @@ async def test_cleanup_session_memories_refreshes_space_profile():
         _result(rowcount=1),        # delete SessionSummary
     ])
 
-    with patch("app.services.memory_service._mark_profile_dirty", new=AsyncMock()) as dirty_mock, \
-         patch("app.services.memory_service._refresh_space_profile", new=AsyncMock()) as refresh_mock:
+    with patch("app.services.memory_service.mark_profile_dirty", new=AsyncMock()) as dirty_mock, \
+         patch("app.services.memory_service.refresh_space_profile", new=AsyncMock()) as refresh_mock:
         result = await cleanup_session_memories(sid, uid, db, space_id=sp_id)
 
     assert result["deleted_memories"] == 1

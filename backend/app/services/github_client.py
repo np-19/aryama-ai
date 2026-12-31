@@ -12,7 +12,6 @@ import jwt
 from app.services.github_config import GitHubConfig
 
 _OWNER_REPO_SEG_RE = re.compile(r"^[A-Za-z0-9._-]+$")
-MAX_TARBALL_BYTES = 50 * 1024 * 1024
 
 
 class GitHubApiError(Exception):
@@ -92,10 +91,9 @@ class GitHubClient:
         self._transport = transport
         self._installation_token_cache: Dict[str, tuple[str, float]] = {}
 
-    def _client(self, timeout: float = 20.0, follow_redirects: bool = False) -> httpx.AsyncClient:
+    def _client(self, timeout: float = 20.0) -> httpx.AsyncClient:
         kwargs: Dict[str, Any] = {
             "timeout": timeout,
-            "follow_redirects": follow_redirects,
             "trust_env": False,
         }
         if self._transport is not None:
@@ -112,6 +110,7 @@ class GitHubClient:
         json_body: Any = None,
         accept: str = "application/vnd.github+json",
         raw_text: bool = False,
+        max_bytes: Optional[int] = None,
     ) -> Any:
         url = path if path.startswith("http") else f"{self.config.api_base_url}{path}"
         headers: Dict[str, str] = {
@@ -125,6 +124,16 @@ class GitHubClient:
             headers["Authorization"] = f"Bearer {token}"
 
         async with self._client(20.0) as client:
+            if max_bytes is not None:
+                async with client.stream(method, url, headers=headers, json=json_body) as res:
+                    if res.status_code >= 400:
+                        raise GitHubApiError(res.status_code, "Could not fetch search candidate.")
+                    content = bytearray()
+                    async for chunk in res.aiter_bytes():
+                        if len(content) + len(chunk) > max_bytes:
+                            raise GitHubApiError(413, "File exceeds search limit.")
+                        content.extend(chunk)
+                    return content.decode("utf-8", "replace")
             res = await client.request(method, url, headers=headers, json=json_body)
 
         if res.status_code >= 400:
@@ -260,25 +269,23 @@ class GitHubClient:
             raise GitHubApiError(502, "GitHub returned an incomplete tree response.")
         return {"truncated": data["truncated"], "tree": tree}
 
-    async def download_tarball(self, owner: str, repo: str, ref: str, token: Optional[str] = None) -> bytes:
-        headers: Dict[str, str] = {
-            "Accept": "application/vnd.github+json",
-            "User-Agent": "Aryama-AI",
-            "X-GitHub-Api-Version": "2022-11-28",
-        }
-        if token:
-            headers["Authorization"] = f"Bearer {token}"
-        url = f"{self.config.api_base_url}/repos/{quote(owner, safe='')}/{quote(repo, safe='')}/tarball/{quote(ref, safe='')}"
-        async with self._client(45.0, follow_redirects=True) as client:
-            async with client.stream("GET", url, headers=headers) as res:
-                if res.status_code >= 400:
-                    raise GitHubApiError(res.status_code, f"Failed to download repository archive ({res.status_code}).")
-                buf = bytearray()
-                async for chunk in res.aiter_bytes():
-                    if len(buf) + len(chunk) > MAX_TARBALL_BYTES:
-                        raise GitHubApiError(413, "Archive exceeds 50 MiB. Use github_list_tree and github_read_file.")
-                    buf.extend(chunk)
-                return bytes(buf)
+    async def search_code(
+        self, owner: str, repo: str, query: str, *, path: str, token: str, limit: int,
+    ) -> Dict[str, Any]:
+        # Keep qualifiers under server control. Verify the original literal at the selected commit.
+        phrase = query.replace('"', ' ').replace('\\', ' ').strip()
+        if not phrase:
+            raise ValueError("No searchable terms")
+        q = f'"{phrase}" in:file repo:{owner}/{repo}'
+        if path and re.fullmatch(r"[a-zA-Z0-9_./-]+", path):
+            q += f" path:{path}"
+        data = await self._api_request(
+            f"/search/code?q={quote(q, safe='')}&per_page={limit}", token=token,
+        )
+        if (not isinstance(data, dict) or not isinstance(data.get("items"), list)
+                or not isinstance(data.get("total_count"), int)):
+            raise GitHubApiError(502, "Incomplete GitHub code search response.")
+        return data
 
     async def get_blob_text(self, owner: str, repo: str, blob_sha: str, token: Optional[str] = None) -> str:
         data = await self._api_request(
@@ -291,13 +298,14 @@ class GitHubClient:
 
     async def get_file_at_ref(
         self, owner: str, repo: str, file_path: str, ref: str, token: Optional[str] = None,
+        *, max_bytes: Optional[int] = None,
     ) -> str:
         encoded_path = "/".join(quote(seg, safe="") for seg in file_path.split("/"))
         return await self._api_request(
             f"/repos/{quote(owner, safe='')}/{quote(repo, safe='')}/contents/{encoded_path}?ref={quote(ref, safe='')}",
             token=token,
             accept="application/vnd.github.raw+json",
-            raw_text=True,
+            raw_text=True, max_bytes=max_bytes,
         )
 
     async def list_issues_and_prs(

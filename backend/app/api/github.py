@@ -24,7 +24,7 @@ from app.services.github_connections import (
     resolve_github_access_token,
 )
 from app.services.provider_connections import cipher
-from app.services.source_sync import source_sync_scheduler
+from app.services.source_queue import queue_push
 
 router = APIRouter(tags=["connections"])
 
@@ -390,26 +390,7 @@ async def github_webhook(request: Request, db: AsyncSession = Depends(get_db)):
         owner = str(owner_obj.get("login") or owner_obj.get("name") or "")
         repo = str(repo_obj.get("name") or "")
         if owner and repo and branch:
-            matched = (await db.execute(
-                text("""
-                    SELECT id, user_id FROM space_sources
-                    WHERE kind = 'github_repo'
-                      AND status <> 'disconnected'
-                      AND lower(config->>'owner') = lower(:owner)
-                      AND lower(config->>'repo') = lower(:repo)
-                      AND (config->>'branch' = :branch OR COALESCE(config->>'branch', '') = '')
-                """),
-                {"owner": owner, "repo": repo, "branch": branch},
-            )).fetchall()
-            for src in matched:
-                await db.execute(
-                    text("UPDATE space_sources SET status = 'queued', error_message = NULL, updated_at = now() WHERE id = :sid"),
-                    {"sid": src.id},
-                )
-            await db.commit()
-            for src in matched:
-                await source_sync_scheduler.schedule(str(src.id), str(src.user_id))
-            return {"ok": True, "queued": len(matched)}
+            return {"ok": True, "queued": await queue_push(db, owner, repo, branch)}
 
     if event == "installation":
         action = str(payload.get("action") or "")

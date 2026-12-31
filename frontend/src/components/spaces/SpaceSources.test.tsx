@@ -82,6 +82,38 @@ describe('SpaceSources', () => {
     expect(await screen.findByText('Added')).toBeInTheDocument();
   });
 
+  it('hands same-name files to their source IDs in reverse transfer order', async () => {
+    const client = new QueryClient();
+    const view = (sources: SpaceSource[]) => (
+      <QueryClientProvider client={client}>
+        <SpaceSources space={baseSpace} files={[]} sources={sources} />
+      </QueryClientProvider>
+    );
+    const source = (id: string, status: SpaceSource['status']): SpaceSource => ({
+      id, status, space_id: baseSpace.id, kind: 'file', title: 'same.pdf', config: {},
+      item_count: 1, created_at: '', updated_at: '', error_message: status === 'error' ? 'OCR failed' : null
+    });
+    let finish!: () => void;
+    const first = new Promise<void>(resolve => { finish = resolve; });
+    vi.mocked(uploadWithProgress).mockImplementationOnce(async () => {
+      await first;
+      return { source_id: 'a' };
+    }).mockResolvedValueOnce({ source_id: 'b' });
+    const { rerender } = render(view([]));
+    const files = ['one', 'two'].map(text => new File([text], 'same.pdf'));
+    fireEvent.drop(screen.getByText('Drop files here, up to 10 at once'), { dataTransfer: { files } });
+    await screen.findByText('Queued for indexing');
+    rerender(view([source('a', 'queued')]));
+    expect(screen.getByText('Queued for indexing')).toBeInTheDocument();
+    finish();
+    await screen.findByText('Queued for indexing');
+    rerender(view([source('a', 'ready'), source('b', 'error')]));
+    await waitFor(() => expect(screen.queryByText('File uploads')).toBeNull());
+    expect(screen.getAllByText('same.pdf')).toHaveLength(2);
+    expect(screen.getByText('Ready')).toBeInTheDocument();
+    expect(screen.getByText('OCR failed')).toBeInTheDocument();
+  });
+
   it('shows worker progress for each source after the uploads finish', () => {
     const rows: SpaceSource[] = ['notes.pdf', 'guide.pdf'].map((title, index) => ({
       id: String(index),
@@ -321,5 +353,28 @@ describe('SpaceSources', () => {
         },
       });
     });
+  });
+
+  it('keeps connected branches out of public repository submissions', async () => {
+    const user = userEvent.setup();
+    vi.mocked(apiRequest).mockImplementation((async (url: string) => {
+      if (url === '/api/connections') return { connections: [{ id: 'c', provider: 'github' }] };
+      if (url.endsWith('/repos')) return { repos: [
+        { owner: 'org', repo: 'private', full_name: 'org/private', default_branch: 'internal' }
+      ] };
+      if (url.endsWith('/branches')) return { branches: [{ name: 'internal' }] };
+      return {};
+    }) as typeof apiRequest);
+    renderSources([]);
+    await user.click(screen.getByRole('button', { name: /Add GitHub repo/i }));
+    await user.click(await screen.findByText('org/private'));
+    await screen.findByText('internal');
+    await user.click(screen.getByRole('button', { name: 'Public repo URL' }));
+    expect(screen.getByLabelText('Branch (optional)')).toHaveValue('');
+    await user.type(screen.getByLabelText('Repository URL or owner/repo'), 'org/public');
+    await user.click(screen.getByRole('button', { name: 'Add repository' }));
+    await waitFor(() => expect(apiRequest).toHaveBeenCalledWith('/api/spaces/space-1/sources', {
+      method: 'POST', body: { kind: 'github_repo', url: 'org/public', include_issues: false, include_prs: false }
+    }));
   });
 });

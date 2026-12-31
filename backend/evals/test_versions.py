@@ -327,3 +327,18 @@ async def test_persisted_turn_lease_guards_other_requests_and_recovers_prompt():
         assert texts(messages) == ["Original", "Original reply", "Replacement", "Recovered"]
         async with AsyncSessionLocal() as db:
             assert await db.get(ChatTurnLease, sid) is None
+
+
+async def test_nested_switch_then_regenerate_preserves_other_versions():
+    async with open_chat() as chat:
+        original = await chat.send("first", "one")
+        edited = await chat.send("edited", "two", truncate_from_message_id=original[0]["id"])
+        child = await chat.send("child", "three")
+        nested = await chat.send("nested", "four", truncate_from_message_id=child[2]["id"])
+        assert texts((await chat.show(original[0]["id"])).json()["messages"]) == ["first", "one"]
+        assert texts((await chat.show(edited[0]["id"])).json()["messages"]) == texts(nested)
+        replaced = await chat.send("nested", "five", skip_save_user_message="true",
+                                   truncate_from_message_id=nested[-1]["id"])
+        assert replaced[-1]["id"] == nested[-1]["id"]
+        assert texts(replaced) == ["edited", "two", "nested", "five"]
+        assert texts((await chat.show(child[2]["id"])).json()["messages"]) == texts(child)

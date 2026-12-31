@@ -1,5 +1,4 @@
-import { useRef, useState, type FormEvent } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useRef, useState } from 'react';
 import {
   Check,
   FileText,
@@ -10,53 +9,29 @@ import {
   RefreshCw,
   StickyNote,
   Trash2,
-  Upload,
+  Upload
 } from 'lucide-react';
 import { toast } from 'sonner';
-import {
-  useCreateSpaceSource,
-  useDeleteSpaceFile,
-  useDeleteSpaceSource,
-  useSyncSpaceSource,
-  useUpdateSpaceSource,
-} from '../../hooks/useSpaces';
-import {
-  useConnections,
-  useGitHubBranches,
-  useGitHubRepos,
-  useStartGitHubConnect,
-} from '../../hooks/useConnections';
-import { describeIndexProgress, uploadSpaceFile } from '../../lib/spaceUpload';
+import { useDeleteSpaceFile, useDeleteSpaceSource, useSyncSpaceSource } from '../../hooks/useSpaces';
+import { useSpaceUploads } from '../../hooks/useSpaceUploads';
+import { describeIndexProgress } from '../../lib/spaceUpload';
 import { cn } from '../../lib/cn';
-import { DOC_ACCEPT, MAX_SPACE_FILE_BYTES, SPACE_FILE_SIZE_ERROR } from '../../lib/constants';
+import { DOC_ACCEPT } from '../../lib/constants';
 import { formatBytes, formatRelative, pluralize } from '../../lib/format';
-import { createId } from '../../lib/messages';
-import { SettingsRow } from '../settings/SettingsRow';
 import { Button } from '../ui/Button';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
-import { DialogHeader } from '../ui/DialogHeader';
-import { Input, SearchField, Select, Textarea } from '../ui/Field';
 import { IconButton } from '../ui/IconButton';
-import { Modal } from '../ui/Modal';
-import { SegmentedControl } from '../ui/SegmentedControl';
 import { Tag } from '../ui/Tag';
-import { ToggleSwitch } from '../ui/ToggleSwitch';
 import type { Space, SpaceDocument, SpaceSource } from '../../types/api';
+import { NoteSourceDialog } from './NoteSourceDialog';
+import { UrlSourceDialog } from './UrlSourceDialog';
+import { GitHubSourceDialog } from './GitHubSourceDialog';
 
-type UploadStatus = 'queued' | 'uploading' | 'indexing' | 'done' | 'error';
+type SourceDialog =
+  | { kind: 'url' }
+  | { kind: 'note'; note?: SpaceSource }
+  | { kind: 'github' };
 
-interface UploadQueueItem {
-  id: string;
-  file: File;
-  name: string;
-  size: number;
-  status: UploadStatus;
-  percent: number;
-  indexProgress?: { label: string; percent: number | null };
-  error: string | null;
-}
-
-type AddModalMode = 'url' | 'note' | 'github' | null;
 
 export interface SpaceSourcesProps {
   space: Space;
@@ -103,61 +78,15 @@ function sourceSubtitle(src: SpaceSource, fileDoc?: SpaceDocument): string {
 
 export const SpaceSources = ({ space, files, sources, hidden }: SpaceSourcesProps) => {
   const { id: spaceId } = space;
-  const queryClient = useQueryClient();
   const deleteFile = useDeleteSpaceFile(spaceId);
-  const createSource = useCreateSpaceSource(spaceId);
-  const updateSource = useUpdateSpaceSource(spaceId);
   const syncSource = useSyncSpaceSource(spaceId);
   const deleteSource = useDeleteSpaceSource(spaceId);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const urlInputRef = useRef<HTMLInputElement | null>(null);
-  const noteTitleRef = useRef<HTMLInputElement | null>(null);
-  const ghPublicUrlRef = useRef<HTMLInputElement | null>(null);
   const [dragging, setDragging] = useState(false);
-  const [uploadQueue, setUploadQueue] = useState<UploadQueueItem[]>([]);
   const [removeTarget, setRemoveTarget] = useState<SpaceSource | null>(null);
-  const [modalMode, setModalMode] = useState<AddModalMode>(null);
-
-  const isSourceSubmitting = createSource.isPending || updateSource.isPending;
-  const closeModal = () => {
-    if (!isSourceSubmitting) setModalMode(null);
-  };
-
-  // URL form state
-  const [urlValue, setUrlValue] = useState('');
-  const [urlTitle, setUrlTitle] = useState('');
-  const [urlCrawlMode, setUrlCrawlMode] = useState<'page' | 'docs_prefix'>('page');
-
-  // Note form state
-  const [editingNote, setEditingNote] = useState<SpaceSource | null>(null);
-  const [noteTitle, setNoteTitle] = useState('');
-  const [noteContent, setNoteContent] = useState('');
-
-  // GitHub form state
-  const [ghTab, setGhTab] = useState<'connected' | 'public'>('connected');
-  const [ghFilter, setGhFilter] = useState('');
-  const [selectedRepo, setSelectedRepo] = useState<{
-    owner: string;
-    repo: string;
-    default_branch: string;
-    installation_id?: string;
-  } | null>(null);
-  const [ghPublicUrl, setGhPublicUrl] = useState('');
-  const [ghBranch, setGhBranch] = useState('');
-  const [ghPathPrefix, setGhPathPrefix] = useState('');
-  const [ghIncludeIssues, setGhIncludeIssues] = useState(false);
-  const [ghIncludePrs, setGhIncludePrs] = useState(false);
-
-  const connectionsQuery = useConnections(modalMode === 'github');
-  const githubConn = connectionsQuery.data?.connections.find((c) => c.provider === 'github') ?? null;
-  const appConfigured = Boolean(connectionsQuery.data?.github_app_configured);
-  const startGhConnect = useStartGitHubConnect();
-  const reposQuery = useGitHubRepos(modalMode === 'github' && ghTab === 'connected' && Boolean(githubConn));
-  const branchesQuery = useGitHubBranches(
-    selectedRepo?.owner ?? null,
-    selectedRepo?.repo ?? null,
-  );
+  const [dialog, setDialog] = useState<SourceDialog | null>(null);
+  const dialogProps = { spaceId, onClose: () => setDialog(null) };
 
   // Synthesize file sources if backend only returned `files` (e.g., older fixture)
   const fileDocById = new Map(files.map((f) => [f.id, f]));
@@ -174,92 +103,7 @@ export const SpaceSources = ({ space, files, sources, hidden }: SpaceSourcesProp
     updated_at: f.created_at ?? new Date().toISOString(),
   }));
 
-  const isUploading = uploadQueue.some((u) => u.status === 'queued' || u.status === 'uploading' || u.status === 'indexing');
-
-  const updateQueueItem = (id: string, patch: Partial<UploadQueueItem>) => {
-    setUploadQueue((prev) => prev.map((item) => (item.id === id ? { ...item, ...patch } : item)));
-  };
-
-  const handleUpload = async (fileList: File[] | File | null | undefined) => {
-    const incoming = Array.isArray(fileList) ? fileList : fileList ? [fileList] : [];
-    const valid = incoming.filter(Boolean);
-    if (valid.length === 0) return;
-    if (valid.length > 10) {
-      toast.error('You can upload up to 10 files at a time.');
-      return;
-    }
-
-    const batchItems: UploadQueueItem[] = valid.map((file) => ({
-      id: createId(),
-      file,
-      name: file.name,
-      size: file.size,
-      status: 'queued',
-      percent: 0,
-      error: null,
-    }));
-
-    setUploadQueue((prev) => [...prev.filter((i) => i.status !== 'done'), ...batchItems]);
-
-    let succeeded = 0;
-    let failed = 0;
-    let cursor = 0;
-
-    const worker = async () => {
-      while (cursor < batchItems.length) {
-        const current = batchItems[cursor]!;
-        cursor += 1;
-        updateQueueItem(current.id, { status: 'uploading', percent: 0 });
-        try {
-          if (current.size > MAX_SPACE_FILE_BYTES) throw new Error(SPACE_FILE_SIZE_ERROR);
-          await uploadSpaceFile(
-            spaceId,
-            current.id,
-            current.file,
-            ({ percent }) => updateQueueItem(current.id, {
-              status: percent >= 100 ? 'indexing' : 'uploading',
-              percent,
-            }),
-            (label, percent) => updateQueueItem(current.id, {
-              status: 'indexing',
-              indexProgress: { label, percent },
-            }),
-          );
-          succeeded += 1;
-          void queryClient.invalidateQueries({ queryKey: ['space', spaceId] });
-          updateQueueItem(current.id, { status: 'done', percent: 100 });
-        } catch (err: unknown) {
-          failed += 1;
-          const message = err instanceof Error ? err.message : '';
-          updateQueueItem(current.id, { status: 'error', error: message || 'Upload failed' });
-        }
-      }
-    };
-
-    await Promise.all([worker(), worker()]);
-
-    if (succeeded > 0 || failed > 0) {
-      void queryClient.invalidateQueries({ queryKey: ['space', spaceId] });
-      void queryClient.invalidateQueries({ queryKey: ['spaces'] });
-    }
-
-    if (succeeded > 0 && failed === 0) {
-      toast.success(
-        succeeded === 1
-          ? `Added ${batchItems[0]!.name} to ${space?.name || 'the Space'}.`
-          : `Added ${succeeded} files to ${space?.name || 'the Space'}.`,
-      );
-    } else if (succeeded > 0 && failed > 0) {
-      toast.warning(`Added ${succeeded} of ${succeeded + failed} files. ${failed} failed.`);
-    } else if (failed > 0) {
-      toast.error(failed === 1 ? 'Could not add the file.' : `Could not add ${failed} files.`);
-    }
-
-    const batchIds = new Set(batchItems.map(({ id }) => id));
-    window.setTimeout(() => {
-      setUploadQueue((prev) => prev.filter((item) => item.status !== 'done' || !batchIds.has(item.id)));
-    }, 2500);
-  };
+  const { uploadQueue, isUploading, handleUpload, dismissUpload } = useSpaceUploads(space, sources);
 
   const confirmRemove = () => {
     if (!removeTarget) return;
@@ -282,136 +126,6 @@ export const SpaceSources = ({ space, files, sources, hidden }: SpaceSourcesProp
     });
   };
 
-  const openNoteModal = (existing?: SpaceSource) => {
-    if (existing) {
-      setEditingNote(existing);
-      setNoteTitle(existing.title);
-      setNoteContent(typeof existing.config?.content === 'string' ? existing.config.content : '');
-    } else {
-      setEditingNote(null);
-      setNoteTitle('');
-      setNoteContent('');
-    }
-    setModalMode('note');
-  };
-
-  const openUrlModal = () => {
-    setUrlValue('');
-    setUrlTitle('');
-    setUrlCrawlMode('page');
-    setModalMode('url');
-  };
-
-  const openGitHubModal = () => {
-    setSelectedRepo(null);
-    setGhFilter('');
-    setGhPublicUrl('');
-    setGhBranch('');
-    setGhPathPrefix('');
-    setGhIncludeIssues(false);
-    setGhIncludePrs(false);
-    setGhTab('connected');
-    setModalMode('github');
-  };
-
-  const submitUrl = (e: FormEvent) => {
-    e.preventDefault();
-    createSource.mutate(
-      {
-        kind: 'url',
-        url: urlValue.trim(),
-        ...(urlTitle.trim() ? { title: urlTitle.trim() } : {}),
-        crawl_mode: urlCrawlMode,
-      },
-      {
-        onSuccess: () => {
-          toast.success('URL source queued for indexing.');
-          setModalMode(null);
-        },
-        onError: (err) => toast.error(err.message || 'Could not add URL source.'),
-      },
-    );
-  };
-
-  const submitNote = (e: FormEvent) => {
-    e.preventDefault();
-    if (editingNote) {
-      updateSource.mutate(
-        {
-          sourceId: editingNote.id,
-          body: { title: noteTitle.trim(), content: noteContent },
-        },
-        {
-          onSuccess: () => {
-            toast.success('Note updated.');
-            setModalMode(null);
-          },
-          onError: (err) => toast.error(err.message || 'Could not update note.'),
-        },
-      );
-      return;
-    }
-
-    createSource.mutate(
-      { kind: 'note', title: noteTitle.trim(), content: noteContent },
-      {
-        onSuccess: () => {
-          toast.success('Note added to Space.');
-          setModalMode(null);
-        },
-        onError: (err) => toast.error(err.message || 'Could not add note.'),
-      },
-    );
-  };
-
-  const submitGitHub = (e: FormEvent) => {
-    e.preventDefault();
-    const payload = ghTab === 'connected' && selectedRepo
-      ? {
-          kind: 'github_repo' as const,
-          connection_id: reposQuery.data?.connection_id ?? githubConn?.id,
-          owner: selectedRepo.owner,
-          repo: selectedRepo.repo,
-          branch: ghBranch.trim() || selectedRepo.default_branch,
-          path_prefix: ghPathPrefix.trim(),
-          installation_id: selectedRepo.installation_id,
-          include_issues: ghIncludeIssues,
-          include_prs: ghIncludePrs,
-        }
-      : {
-          kind: 'github_repo' as const,
-          url: ghPublicUrl.trim(),
-          ...(ghBranch.trim() ? { branch: ghBranch.trim() } : {}),
-          ...(ghPathPrefix.trim() ? { path_prefix: ghPathPrefix.trim() } : {}),
-          include_issues: ghIncludeIssues,
-          include_prs: ghIncludePrs,
-        };
-
-    createSource.mutate(payload, {
-      onSuccess: () => {
-        toast.success('GitHub repository queued for sync.');
-        setModalMode(null);
-      },
-      onError: (err) => toast.error(err.message || 'Could not add GitHub repository.'),
-    });
-  };
-
-  const handleConnectGitHub = async () => {
-    try {
-      const res = await startGhConnect.mutateAsync({
-        return_to: `/s/${spaceId}?tab=sources`,
-        mode: 'oauth',
-      });
-      if (res?.url) window.location.assign(res.url);
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Could not start GitHub connection.');
-    }
-  };
-
-  const filteredRepos = (reposQuery.data?.repos ?? []).filter((r) =>
-    r.full_name.toLowerCase().includes(ghFilter.trim().toLowerCase()),
-  );
-
   return (
     <div hidden={hidden}>
       <div className="space-y-4">
@@ -420,15 +134,15 @@ export const SpaceSources = ({ space, files, sources, hidden }: SpaceSourcesProp
             <Upload className="size-3.5" aria-hidden="true" />
             {isUploading ? 'Adding files…' : 'Upload files'}
           </Button>
-          <Button variant="outline" size="sm" onClick={openUrlModal}>
+          <Button variant="outline" size="sm" onClick={() => setDialog({ kind: 'url' })}>
             <Globe className="size-3.5" aria-hidden="true" />
             Add URL
           </Button>
-          <Button variant="outline" size="sm" onClick={() => openNoteModal()}>
+          <Button variant="outline" size="sm" onClick={() => setDialog({ kind: 'note' })}>
             <StickyNote className="size-3.5" aria-hidden="true" />
             New note
           </Button>
-          <Button variant="outline" size="sm" onClick={openGitHubModal}>
+          <Button variant="outline" size="sm" onClick={() => setDialog({ kind: 'github' })}>
             <Github className="size-3.5" aria-hidden="true" />
             Add GitHub repo
           </Button>
@@ -476,7 +190,7 @@ export const SpaceSources = ({ space, files, sources, hidden }: SpaceSourcesProp
             <div className="flex items-center justify-between">
               <span className="text-small font-semibold">File uploads</span>
               <span className="font-mono text-caption text-note">
-                {uploadQueue.filter((i) => i.status === 'done').length} / {uploadQueue.length}
+                {uploadQueue.filter((i) => i.status === 'done' || i.status === 'accepted').length} / {uploadQueue.length}
               </span>
             </div>
             <div className="space-y-2">
@@ -498,13 +212,14 @@ export const SpaceSources = ({ space, files, sources, hidden }: SpaceSourcesProp
                       {item.status === 'indexing' && (item.indexProgress
                         ? `${item.indexProgress.label}${item.indexProgress.percent == null ? '…' : ` ${item.indexProgress.percent}%`}`
                         : 'Indexing…')}
+                      {item.status === 'accepted' && 'Queued for indexing'}
                       {item.status === 'done' && 'Added'}
                       {item.status === 'error' && (
                         <Button
                           variant="danger"
                           size="mini"
                           mono
-                          onClick={() => setUploadQueue((prev) => prev.filter((u) => u.id !== item.id))}
+                          onClick={() => dismissUpload(item.id)}
                         >
                           Failed · Dismiss
                         </Button>
@@ -543,6 +258,7 @@ export const SpaceSources = ({ space, files, sources, hidden }: SpaceSourcesProp
                           {src.title}
                         </p>
                         {(Boolean(src.config?.ocr_used) || Boolean(fileDoc?.ocr_used)) && <Tag>OCR</Tag>}
+                        {src.kind === 'file' && src.status === 'ready' && <Tag>Ready</Tag>}
                         {src.status === 'queued' && <Tag>Queued</Tag>}
                         {src.status === 'syncing' && (
                           <Tag tone="strong">
@@ -577,7 +293,7 @@ export const SpaceSources = ({ space, files, sources, hidden }: SpaceSourcesProp
                     {src.kind === 'note' && (
                       <IconButton
                         size="sm"
-                        onClick={() => openNoteModal(src)}
+                        onClick={() => setDialog({ kind: 'note', note: src })}
                         title="Edit note"
                         label={`Edit ${src.title}`}
                       >
@@ -618,373 +334,9 @@ export const SpaceSources = ({ space, files, sources, hidden }: SpaceSourcesProp
         )}
       </div>
 
-      {/* Add URL Modal */}
-      <Modal
-        open={modalMode === 'url'}
-        onClose={closeModal}
-        initialFocusRef={urlInputRef}
-        ariaLabel="Add web URL"
-        className="workspace-form-dialog"
-      >
-        <DialogHeader
-          title="Add web URL"
-          icon={Globe}
-          closeLabel="Close Add web URL dialog"
-          onClose={closeModal}
-        />
-        <form onSubmit={submitUrl} className="workspace-form-dialog-form">
-          <div className="workspace-form-dialog-body">
-            <p className="workspace-form-intro">
-              Fetch a web page or documentation prefix so chats in this Space can search and cite it.
-            </p>
-            <section className="settings-group" aria-labelledby="source-url-dest-heading">
-              <h4 id="source-url-dest-heading">Destination</h4>
-              <div className="settings-rows">
-                <div className="workspace-field-row">
-                  <div className="workspace-field-grid">
-                    <div>
-                      <label htmlFor="source-url-input" className="workspace-field-label">Page or docs URL</label>
-                      <Input
-                        ref={urlInputRef}
-                        id="source-url-input"
-                        type="url"
-                        required
-                        placeholder="https://docs.example.com/guide"
-                        value={urlValue}
-                        onChange={(e) => setUrlValue(e.target.value)}
-                      />
-                    </div>
-                    <div>
-                      <label htmlFor="source-url-title" className="workspace-field-label">
-                        Label <span className="workspace-field-optional">(optional)</span>
-                      </label>
-                      <Input
-                        id="source-url-title"
-                        placeholder="API Guide"
-                        value={urlTitle}
-                        onChange={(e) => setUrlTitle(e.target.value)}
-                      />
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </section>
-            <section className="settings-group" aria-labelledby="source-url-index-heading">
-              <h4 id="source-url-index-heading">Indexing</h4>
-              <div className="settings-rows">
-                <SettingsRow
-                  title="Crawl scope"
-                  titleId="source-url-scope-label"
-                  description={
-                    urlCrawlMode === 'page'
-                      ? 'Indexes only this exact page.'
-                      : 'Crawls linked pages under this URL path, up to 15 pages.'
-                  }
-                >
-                  <SegmentedControl
-                    ariaLabelledBy="source-url-scope-label"
-                    className="workspace-dialog-seg"
-                    value={urlCrawlMode}
-                    onChange={(v) => setUrlCrawlMode(v === 'docs_prefix' ? 'docs_prefix' : 'page')}
-                    options={[
-                      { value: 'page', label: 'Single page' },
-                      { value: 'docs_prefix', label: 'Docs prefix' },
-                    ]}
-                  />
-                </SettingsRow>
-              </div>
-            </section>
-          </div>
-          <footer className="workspace-dialog-footer justify-end!">
-            <Button type="button" variant="ghost" onClick={closeModal} disabled={createSource.isPending}>
-              Cancel
-            </Button>
-            <Button type="submit" variant="primary" disabled={createSource.isPending || !urlValue.trim()}>
-              {createSource.isPending ? 'Adding…' : 'Add URL'}
-            </Button>
-          </footer>
-        </form>
-      </Modal>
-
-      {/* Add / Edit Note Modal */}
-      <Modal
-        open={modalMode === 'note'}
-        onClose={closeModal}
-        initialFocusRef={noteTitleRef}
-        ariaLabel={editingNote ? 'Edit note' : 'New note'}
-        className="workspace-form-dialog"
-      >
-        <DialogHeader
-          title={editingNote ? 'Edit note' : 'New note'}
-          icon={StickyNote}
-          closeLabel={editingNote ? 'Close Edit note dialog' : 'Close New note dialog'}
-          onClose={closeModal}
-        />
-        <form onSubmit={submitNote} className="workspace-form-dialog-form">
-          <div className="workspace-form-dialog-body">
-            <p className="workspace-form-intro">
-              Write or paste reference notes, specs, or snippets searchable in every chat in this Space.
-            </p>
-            <section className="settings-group" aria-labelledby="source-note-heading">
-              <h4 id="source-note-heading">Note</h4>
-              <div className="settings-rows">
-                <div className="workspace-field-row">
-                  <label htmlFor="source-note-title" className="workspace-field-label">Title</label>
-                  <Input
-                    ref={noteTitleRef}
-                    id="source-note-title"
-                    size="lg"
-                    required
-                    placeholder="Architecture decisions"
-                    value={noteTitle}
-                    onChange={(e) => setNoteTitle(e.target.value)}
-                  />
-                </div>
-                <div className="workspace-field-row">
-                  <div className="workspace-field-row-header">
-                    <label htmlFor="source-note-content" className="workspace-field-label">Markdown content</label>
-                    {noteContent.length > 0 && (
-                      <span className="font-mono text-caption text-muted">
-                        {noteContent.length.toLocaleString()} chars
-                      </span>
-                    )}
-                  </div>
-                  <Textarea
-                    id="source-note-content"
-                    required
-                    rows={10}
-                    className="min-h-52 resize-y font-mono"
-                    placeholder="Write or paste notes, specs, or reference snippets…"
-                    value={noteContent}
-                    onChange={(e) => setNoteContent(e.target.value)}
-                  />
-                </div>
-              </div>
-            </section>
-          </div>
-          <footer className="workspace-dialog-footer justify-end!">
-            <Button type="button" variant="ghost" onClick={closeModal} disabled={isSourceSubmitting}>
-              Cancel
-            </Button>
-            <Button
-              type="submit"
-              variant="primary"
-              disabled={isSourceSubmitting || !noteTitle.trim() || !noteContent.trim()}
-            >
-              {isSourceSubmitting ? 'Saving…' : editingNote ? 'Save note' : 'Add note'}
-            </Button>
-          </footer>
-        </form>
-      </Modal>
-
-      {/* Add GitHub Repo Modal */}
-      <Modal
-        open={modalMode === 'github'}
-        onClose={closeModal}
-        ariaLabel="Add GitHub repository"
-        className="workspace-form-dialog"
-      >
-        <DialogHeader
-          title="Add GitHub repository"
-          icon={Github}
-          closeLabel="Close Add GitHub repository dialog"
-          onClose={closeModal}
-        />
-        <form onSubmit={submitGitHub} className="workspace-form-dialog-form">
-          <div className="workspace-form-dialog-body">
-            <p className="workspace-form-intro">
-              Search code and docs on demand. Optionally sync recent issues and pull requests.
-            </p>
-            <section className="settings-group" aria-labelledby="source-gh-repo-heading">
-              <h4 id="source-gh-repo-heading">Repository</h4>
-              <div className="settings-rows">
-                <SettingsRow
-                  title="Source"
-                  description={
-                    ghTab === 'connected'
-                      ? 'Choose a repository from your connected GitHub account.'
-                      : 'Connect a public repository by URL or owner/repo.'
-                  }
-                >
-                  <SegmentedControl
-                    ariaLabel="GitHub repository source mode"
-                    className="workspace-dialog-seg"
-                    value={ghTab}
-                    onChange={(v) => setGhTab(v === 'public' ? 'public' : 'connected')}
-                    options={[
-                      { value: 'connected', label: 'Connected GitHub' },
-                      { value: 'public', label: 'Public repo URL' },
-                    ]}
-                  />
-                </SettingsRow>
-                <div className="workspace-field-row border-t border-line">
-                  {ghTab === 'connected' ? (
-                    !githubConn ? (
-                      <div className="rounded-bench border border-dashed border-line-strong bg-canvas px-4 py-5 text-center">
-                        <p className="text-small text-muted">
-                          {appConfigured
-                            ? 'Connect your GitHub account to browse private and public repositories.'
-                            : 'GitHub App OAuth is not configured on this server. Use the Public repo URL tab to connect a public repository.'}
-                        </p>
-                        {appConfigured ? (
-                          <Button
-                            type="button"
-                            variant="primary"
-                            className="mt-3"
-                            disabled={startGhConnect.isPending}
-                            onClick={handleConnectGitHub}
-                          >
-                            <Github aria-hidden="true" />
-                            {startGhConnect.isPending ? 'Redirecting…' : 'Connect GitHub'}
-                          </Button>
-                        ) : (
-                          <Button
-                            type="button"
-                            variant="outline"
-                            className="mt-3"
-                            onClick={() => setGhTab('public')}
-                          >
-                            Use public repo URL
-                          </Button>
-                        )}
-                      </div>
-                    ) : (
-                      <div className="space-y-2">
-                        <SearchField
-                          placeholder="Filter repositories…"
-                          value={ghFilter}
-                          onChange={(e) => setGhFilter(e.target.value)}
-                        />
-                        <div className="max-h-44 divide-y divide-line overflow-y-auto rounded-bench border border-line bg-panel">
-                          {reposQuery.isLoading ? (
-                            <p className="p-3 text-small text-muted">Loading repositories…</p>
-                          ) : filteredRepos.length === 0 ? (
-                            <p className="p-3 text-small text-muted">No repositories found.</p>
-                          ) : (
-                            filteredRepos.map((r) => {
-                              const active = selectedRepo?.owner === r.owner && selectedRepo?.repo === r.repo;
-                              return (
-                                <button
-                                  key={r.full_name}
-                                  type="button"
-                                  onClick={() => {
-                                    setSelectedRepo(r);
-                                    setGhBranch(r.default_branch);
-                                  }}
-                                  className={cn(
-                                    'flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-small transition-colors hover:bg-hover',
-                                    active && 'bg-accent-tint font-medium text-accent',
-                                  )}
-                                >
-                                  <span className="flex min-w-0 items-center gap-2">
-                                    {active && <Check className="size-3.5 shrink-0" aria-hidden="true" />}
-                                    <span className="truncate">{r.full_name}</span>
-                                  </span>
-                                  <Tag tone={active ? 'strong' : 'default'}>{r.private ? 'Private' : 'Public'}</Tag>
-                                </button>
-                              );
-                            })
-                          )}
-                        </div>
-                      </div>
-                    )
-                  ) : (
-                    <>
-                      <label htmlFor="gh-public-url" className="workspace-field-label">
-                        Repository URL or owner/repo
-                      </label>
-                      <Input
-                        ref={ghPublicUrlRef}
-                        id="gh-public-url"
-                        size="lg"
-                        required={ghTab === 'public'}
-                        placeholder="https://github.com/owner/repo"
-                        value={ghPublicUrl}
-                        onChange={(e) => setGhPublicUrl(e.target.value)}
-                      />
-                    </>
-                  )}
-                </div>
-              </div>
-            </section>
-
-            {(ghTab === 'public' || selectedRepo) && (
-              <section className="settings-group" aria-labelledby="source-gh-scope-heading">
-                <h4 id="source-gh-scope-heading">Scope &amp; options</h4>
-                <div className="settings-rows">
-                  <div className="workspace-field-row">
-                    <div className="workspace-field-grid">
-                      <div>
-                        <label htmlFor="gh-branch" className="workspace-field-label">
-                          Branch <span className="workspace-field-optional">(optional)</span>
-                        </label>
-                        {branchesQuery.data?.branches?.length ? (
-                          <Select
-                            id="gh-branch"
-                            value={ghBranch}
-                            onChange={(val) => setGhBranch(String(val))}
-                            options={branchesQuery.data.branches.map((b) => ({ value: b.name, label: b.name }))}
-                          />
-                        ) : (
-                          <Input
-                            id="gh-branch"
-                            placeholder="main"
-                            value={ghBranch}
-                            onChange={(e) => setGhBranch(e.target.value)}
-                          />
-                        )}
-                      </div>
-                      <div>
-                        <label htmlFor="gh-prefix" className="workspace-field-label">
-                          Subfolder <span className="workspace-field-optional">(optional)</span>
-                        </label>
-                        <Input
-                          id="gh-prefix"
-                          placeholder="docs or backend/src"
-                          value={ghPathPrefix}
-                          onChange={(e) => setGhPathPrefix(e.target.value)}
-                        />
-                      </div>
-                    </div>
-                  </div>
-                  <div className="divide-y divide-line border-t border-line px-4 py-1">
-                    <ToggleSwitch
-                      id="gh-include-issues"
-                      checked={ghIncludeIssues}
-                      onChange={setGhIncludeIssues}
-                      label="Index recent Issues"
-                      description="Include the 30 most recently updated issues in Space search."
-                    />
-                    <ToggleSwitch
-                      id="gh-include-prs"
-                      checked={ghIncludePrs}
-                      onChange={setGhIncludePrs}
-                      label="Index recent Pull Requests"
-                      description="Include the 30 most recently updated pull requests."
-                    />
-                  </div>
-                </div>
-              </section>
-            )}
-          </div>
-
-          <footer className="workspace-dialog-footer justify-end!">
-            <Button type="button" variant="ghost" onClick={closeModal} disabled={createSource.isPending}>
-              Cancel
-            </Button>
-            <Button
-              type="submit"
-              variant="primary"
-              disabled={
-                createSource.isPending
-                || (ghTab === 'connected' ? !selectedRepo : !ghPublicUrl.trim())
-              }
-            >
-              {createSource.isPending ? 'Connecting…' : 'Add repository'}
-            </Button>
-          </footer>
-        </form>
-      </Modal>
+      {dialog?.kind === 'url' && <UrlSourceDialog {...dialogProps} />}
+      {dialog?.kind === 'note' && <NoteSourceDialog {...dialogProps} editingNote={dialog.note} />}
+      {dialog?.kind === 'github' && <GitHubSourceDialog {...dialogProps} />}
 
       <ConfirmDialog
         open={Boolean(removeTarget)}

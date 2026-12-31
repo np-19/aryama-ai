@@ -144,19 +144,21 @@ async def test_repo_sync_lazily_searches_code_without_embedding(monkeypatch, cou
     assert db.execute.await_args_list[0].args[0].is_delete
     assert db.add_all.called == with_issues
     client.get_blob_text.assert_not_awaited()
-    client.download_tarball.assert_not_awaited()
+    client.get_file_at_ref.assert_not_awaited()
+    client.search_code.assert_not_awaited()
     embed.assert_not_awaited()
 
 
 async def test_tool_scope_applies_to_declaration_and_dispatch():
     from app.orchestrator.loop_limiter import LoopLimiter
     from app.orchestrator.registry import tool_registry
+    from app.orchestrator.retrieval_policy import RetrievalPolicy
     from app.orchestrator.tool_executor import ToolExecutor
     from app.orchestrator.turn_state import TurnState
 
     turn = TurnState(mem_ctx={"memory_enabled": False})
     executor = ToolExecutor(turn, LoopLimiter(max_turns=4), "user", "chat", "space", "prompt",
-                            has_documents=True, has_github=False, strict_kb=True)
+                            RetrievalPolicy(in_space=True, space_documents=True, strict=True))
     names = {tool.name for tool in executor.declarations()}
     assert "search_knowledge_base" in names
     for name in ("search_web", "fetch_web_page", "remember_fact", "get_space_progress",
@@ -172,10 +174,11 @@ async def test_tool_scope_applies_to_declaration_and_dispatch():
 
 def test_ui_spec_budget_is_consistent_within_a_batch():
     from app.orchestrator.loop_limiter import LoopLimiter
+    from app.orchestrator.retrieval_policy import RetrievalPolicy
     from app.orchestrator.tool_executor import ToolExecutor
     from app.orchestrator.turn_state import TurnState
 
-    executor = ToolExecutor(TurnState(), LoopLimiter(), None, "session", None, None, False, False, False)
+    executor = ToolExecutor(TurnState(), LoopLimiter(), None, "session", None, None, RetrievalPolicy())
     offered = executor.declarations()
     spec = {"name": "get_ui_spec", "args": {"tier": "svg"}}
     calls = [spec, spec, {"name": "calculator", "args": {"expression": "1"}}]

@@ -1,0 +1,421 @@
+/* Two cuts only: text and measure. Mono is reserved for figures, references,
+ * timestamps and station labels, so prose never turns into code. */
+@font-face {
+  font-family: "Overpass";
+  src: url("/fonts/overpass-latin.woff2") format("woff2");
+  font-weight: 300 900;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Overpass";
+  src: url("/fonts/overpass-latin-ext.woff2") format("woff2");
+  font-weight: 300 900;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "Overpass";
+  src: url("/fonts/overpass-italic-latin.woff2") format("woff2");
+  font-weight: 300 900;
+  font-style: italic;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Overpass";
+  src: url("/fonts/overpass-italic-latin-ext.woff2") format("woff2");
+  font-weight: 300 900;
+  font-style: italic;
+  font-display: swap;
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "Overpass Mono";
+  src: url("/fonts/overpass-mono-latin.woff2") format("woff2");
+  font-weight: 300 700;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Overpass Mono";
+  src: url("/fonts/overpass-mono-latin-ext.woff2") format("woff2");
+  font-weight: 300 700;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@theme inline {
+  --default-transition-duration: var(--motion-feedback);
+  --default-transition-timing-function: var(--motion-ease);
+  --font-sans: "Overpass", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "Overpass Mono", ui-monospace, "SFMono-Regular", "Cascadia Mono", Menlo, monospace;
+
+  /*
+   * Type scale. Every size is a base px value times --fs (the Text size setting,
+   * see [data-text-size] below), so the whole UI scales together. 11px floor at Small.
+   * Technical look comes from mono + tracking, not tiny type.
+   */
+  --text-tiny: calc(10.5px * var(--fs));
+  --text-caption: calc(11px * var(--fs));
+  --text-caption--line-height: 1.45;
+  --text-block: calc(12px * var(--fs));
+  --text-small: calc(13.5px * var(--fs));
+  --text-small--line-height: 1.5;
+  --text-aside: calc(13px * var(--fs));
+  --text-field: calc(14px * var(--fs));
+  --text-body: calc(15px * var(--fs));
+  --text-body--line-height: 1.6;
+  --text-title: calc(18px * var(--fs));
+  --text-title--line-height: 1.4;
+  --text-figure: calc(22px * var(--fs));
+  --text-heading: calc(24px * var(--fs));
+  --text-heading--line-height: 1.25;
+  --text-display: calc(32px * var(--fs));
+  --text-display--line-height: 1.1;
+
+  --color-canvas: var(--canvas);
+  --color-panel: var(--panel);
+  --color-raised: var(--raised);
+  --color-surface-secondary: var(--surface-secondary);
+  --color-surface-tertiary: var(--surface-tertiary);
+  --color-ink: var(--ink);
+  --color-ink-soft: var(--ink-soft);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+  --color-note: var(--note);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-inverse: var(--inverse);
+  --color-inverse-ink: var(--inverse-ink);
+  --color-hover: var(--hover);
+  --color-active: var(--active);
+  --color-scrim: var(--scrim);
+  --color-code-bg: var(--code-bg);
+  --color-code-panel: var(--code-panel);
+  --color-code-line: var(--code-line);
+  --color-code-ink: var(--code-ink);
+  --color-code-muted: var(--code-muted);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-danger: var(--danger);
+
+  --color-accent: var(--accent);
+  --color-accent-ink: var(--accent-ink);
+  --color-accent-fill: var(--accent-fill);
+  --color-accent-fill-ink: var(--accent-fill-ink);
+  --color-accent-tint: var(--accent-tint);
+
+  --color-rail: var(--rail);
+  --color-rail-ink: var(--rail-ink);
+  --color-rail-mute: var(--rail-mute);
+  --color-rail-line: var(--rail-line);
+  --color-rail-hover: var(--rail-hover);
+  --color-flag: var(--flag);
+  --color-flag-ink: var(--flag-ink);
+
+  --radius-bench: 8px;
+  --radius-surface: 14px;
+}
+
+:root {
+  --motion-feedback: 120ms;
+  --motion-content: 160ms;
+  --motion-dock: 220ms;
+  --motion-dock-exit: 180ms;
+  --motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  /* Vertical rhythm in replies: --flow between prose (paragraphs, lists),
+     --flow-block around anything framed (blocks, code, tables, quotes, images). */
+  --flow: 0.7rem;
+  --flow-block: 1.125rem;
+  --ok: var(--success);
+  --now: var(--warning);
+  --canvas: #fcfcfc;
+  --panel: #fcfcfc;
+  --featured: #fcfcfc;
+  --raised: #fcfcfc;
+  --surface-secondary: #efefef;
+  --surface-tertiary: #e2e2e2;
+  --ink: #20242b;
+  --ink-soft: #414955;
+  --muted: #535d6b;
+  --faint: #6c7684;
+  --note: #535d6b;
+  --line: #e2e6ec;
+  --line-strong: #75808e;
+  --inverse: #20242b;
+  --inverse-ink: #fcfcfc;
+  --hover: rgb(32 36 43 / 0.05);
+  --active: rgb(32 36 43 / 0.09);
+  --scrim: rgb(25 30 38 / 0.45);
+  --code-bg: var(--raised);
+  --code-panel: var(--panel);
+  --code-line: var(--line);
+  --code-ink: var(--ink);
+  --code-muted: var(--muted);
+  --success: #226647;
+  --warning: #7d5410;
+  --danger: #a8321d;
+  --rail: #fcfcfc;
+  --rail-ink: var(--ink);
+  --rail-mute: var(--muted);
+  --rail-line: var(--line);
+  --rail-hover: var(--hover);
+  --shadow-control: inset 0 2px 6px rgb(14 21 31 / 0.12), inset 0 1px 2px rgb(14 21 31 / 0.08);
+  --shadow-control-lifted: inset 0 2px 5px rgb(14 21 31 / 0.18), inset 0 1px 2px rgb(14 21 31 / 0.12);
+  --flag: #20242b;
+  --flag-ink: #fcfcfc;
+  --genui-surface-bg: #ffffff;
+  --genui-surface-border: rgb(15 23 42 / 0.09);
+  --genui-stage-bg: #f7f8fa;
+  --genui-stage-border: rgb(15 23 42 / 0.06);
+}
+
+[data-theme="dark"] {
+  --canvas: #1a1a1a;
+  --panel: #1a1a1a;
+  --featured: #1a1a1a;
+  --raised: #1a1a1a;
+  --surface-secondary: #262626;
+  --surface-tertiary: #333333;
+  --ink: #f2f4f8;
+  --ink-soft: #dbe0e8;
+  --muted: #b8c1cf;
+  --faint: #a3adbe;
+  --note: #b8c1cf;
+  --line: #313131;
+  --line-strong: #8993a3;
+  --inverse: #f2f4f8;
+  --inverse-ink: #1a1a1a;
+  --hover: rgb(242 244 248 / 0.06);
+  --active: rgb(242 244 248 / 0.10);
+  --scrim: rgb(0 0 0 / 0.62);
+  --success: #4fb083;
+  --warning: #e0a83c;
+  --danger: #e8765c;
+  --rail: #1a1a1a;
+  --rail-ink: var(--ink);
+  --rail-mute: var(--muted);
+  --rail-line: var(--line);
+  --rail-hover: var(--hover);
+  --shadow-control: inset 0 2px 6px rgb(0 0 0 / 0.72), inset 0 -1px 2px rgb(255 255 255 / 0.13), inset 0 0 10px rgb(255 255 255 / 0.07);
+  --shadow-control-lifted: inset 0 2px 4px rgb(0 0 0 / 0.82), inset 0 -1px 2px rgb(255 255 255 / 0.20), inset 0 0 6px rgb(255 255 255 / 0.12);
+  --flag: #e4e9f2;
+  --flag-ink: #1a1a1a;
+  --genui-surface-bg: #212121;
+  --genui-surface-border: rgb(255 255 255 / 0.09);
+  --genui-stage-bg: #1a1a1a;
+  --genui-stage-border: rgb(255 255 255 / 0.06);
+}
+
+/*
+ * Code colours: one per kind of token (lib/highlight.js and the .syn-* rules below).
+ */
+:root {
+  --syn-keyword: #6f4f9c;
+  --syn-string: #2f6640;
+  --syn-number: #7a4f0e;
+  --syn-function: #35598e;
+  --syn-type: #256460;
+  --syn-tag: #983f4d;
+}
+
+[data-theme="dark"] {
+  --syn-keyword: #b3a0d6;
+  --syn-string: #86b691;
+  --syn-number: #d7b264;
+  --syn-function: #88a6d4;
+  --syn-type: #79bab4;
+  --syn-tag: #de9099;
+}
+
+.syn-comment {
+  color: var(--code-muted);
+  font-style: italic;
+}
+
+.syn-punctuation {
+  color: var(--code-muted);
+}
+
+.syn-keyword {
+  color: var(--syn-keyword);
+  font-weight: 500;
+}
+
+.syn-string {
+  color: var(--syn-string);
+}
+
+.syn-number {
+  color: var(--syn-number);
+}
+
+.syn-function {
+  color: var(--syn-function);
+}
+
+.syn-type {
+  color: var(--syn-type);
+}
+
+.syn-tag {
+  color: var(--syn-tag);
+}
+
+/*
+ * Text size setting: [data-text-size] on <html>. Small is the original scale.
+ */
+:root,
+[data-text-size="default"] {
+  --fs: 1.07;
+}
+
+[data-text-size="small"] {
+  --fs: 1;
+}
+
+[data-text-size="large"] {
+  --fs: 1.15;
+}
+
+/*
+ * App accent: links, send/primary buttons, user messages, focus rings, selected items.
+ * Two settings: the style ([data-app-palette] bw/mono/soft/rich) and the hue
+ * ([data-accent]). B&W uses pure ink and Mono uses a neutral grayscale shade with
+ * a distinct secondary tint (both ignore hue); Soft and Rich use the chosen hue.
+ * scripts/check-contrast.mjs checks every hue x style x theme.
+ */
+:root,
+[data-accent="blue"] {
+  --accent-soft: #46689b;
+  --accent-rich: #235ddd;
+}
+
+[data-accent="teal"] {
+  --accent-soft: #38716d;
+  --accent-rich: #0f746c;
+}
+
+[data-accent="green"] {
+  --accent-soft: #447143;
+  --accent-rich: #137638;
+}
+
+[data-accent="amber"] {
+  --accent-soft: #82621a;
+  --accent-rich: #92580a;
+}
+
+[data-accent="orange"] {
+  --accent-soft: #9c5528;
+  --accent-rich: #b73d0b;
+}
+
+[data-accent="rose"] {
+  --accent-soft: #a64b58;
+  --accent-rich: #be123c;
+}
+
+[data-accent="purple"] {
+  --accent-soft: #7858a3;
+  --accent-rich: #8d31e1;
+}
+
+[data-theme="dark"][data-accent="blue"],
+[data-theme="dark"] [data-accent="blue"] {
+  --accent-soft: #8aa8d6;
+  --accent-rich: #60a5fa;
+}
+
+[data-theme="dark"][data-accent="teal"],
+[data-theme="dark"] [data-accent="teal"] {
+  --accent-soft: #7fbdb7;
+  --accent-rich: #2dd4bf;
+}
+
+[data-theme="dark"][data-accent="green"],
+[data-theme="dark"] [data-accent="green"] {
+  --accent-soft: #8fba8c;
+  --accent-rich: #4ade80;
+}
+
+[data-theme="dark"][data-accent="amber"],
+[data-theme="dark"] [data-accent="amber"] {
+  --accent-soft: #d9b468;
+  --accent-rich: #fbbf24;
+}
+
+[data-theme="dark"][data-accent="orange"],
+[data-theme="dark"] [data-accent="orange"] {
+  --accent-soft: #dc9a6c;
+  --accent-rich: #fb923c;
+}
+
+[data-theme="dark"][data-accent="rose"],
+[data-theme="dark"] [data-accent="rose"] {
+  --accent-soft: #e0959c;
+  --accent-rich: #fb7185;
+}
+
+[data-theme="dark"][data-accent="purple"],
+[data-theme="dark"] [data-accent="purple"] {
+  --accent-soft: #b8a1da;
+  --accent-rich: #c084fc;
+}
+
+:root,
+[data-app-palette="bw"] {
+  --accent: var(--ink);
+  --accent-ink: var(--inverse-ink);
+  --accent-fill: var(--ink);
+  --accent-fill-ink: var(--inverse-ink);
+  --accent-tint: var(--hover);
+}
+
+[data-app-palette="mono"] {
+  --accent: var(--ink);
+  --accent-ink: var(--inverse-ink);
+  --accent-fill: var(--surface-tertiary);
+  --accent-fill-ink: var(--ink);
+  --accent-tint: var(--surface-secondary);
+}
+
+[data-app-palette="soft"] {
+  --accent: var(--accent-soft);
+  --accent-ink: #ffffff;
+  --accent-fill: var(--accent-soft);
+  --accent-fill-ink: #ffffff;
+  --accent-tint: color-mix(in srgb, var(--accent-soft) 9%, transparent);
+}
+
+[data-app-palette="rich"] {
+  --accent: var(--accent-rich);
+  --accent-ink: #ffffff;
+  --accent-fill: var(--accent-rich);
+  --accent-fill-ink: #ffffff;
+  --accent-tint: color-mix(in srgb, var(--accent-rich) 8%, transparent);
+}
+
+[data-theme="dark"][data-app-palette="soft"],
+[data-theme="dark"] [data-app-palette="soft"] {
+  --accent-ink: #171717;
+  --accent-fill-ink: #171717;
+  --accent-tint: color-mix(in srgb, var(--accent-soft) 10%, transparent);
+}
+
+[data-theme="dark"][data-app-palette="rich"],
+[data-theme="dark"] [data-app-palette="rich"] {
+  --accent-ink: #171717;
+  --accent-fill-ink: #171717;
+  --accent-tint: color-mix(in srgb, var(--accent-rich) 10%, transparent);
+}

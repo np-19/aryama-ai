@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; worker-src data: blob:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none';" />
+<title>Aryama Widget Sandbox</title>
+<script>
+(function () {
+  var PROTOCOL = 'aryama-widget-sandbox';
+  var TIMEOUT_MS = 160;
+  var worker = null;
+  var workerSupported = true;
+  var activeReq = null;
+
+  var RUNTIME_BODY = __WIDGET_EXECUTOR__;
+
+  // In-iframe fallback executor (already isolated in an opaque-origin sandboxed iframe with connect-src none).
+  var directExecutor = null;
+  function runDirect(req) {
+    try {
+      if (!directExecutor) {
+        directExecutor = new Function(RUNTIME_BODY + '\nreturn executeRequest;')();
+      }
+      var out = directExecutor(req);
+      window.parent.postMessage({
+        protocol: PROTOCOL,
+        reqId: req.reqId,
+        ok: true,
+        state: out.state,
+        initialState: out.initialState,
+        tree: out.tree,
+        handled: out.handled
+      }, '*');
+    } catch (err) {
+      window.parent.postMessage({
+        protocol: PROTOCOL,
+        reqId: req.reqId,
+        ok: false,
+        error: err && err.message ? String(err.message) : String(err)
+      }, '*');
+    }
+  }
+
+  function spawnWorker() {
+    if (!workerSupported) return false;
+    if (worker) {
+      try { worker.terminate(); } catch (_) {}
+      worker = null;
+    }
+    try {
+      // Data URL works inside opaque-origin sandboxed iframes where blob:null is blocked in Chromium.
+      worker = new Worker('data:application/javascript;charset=utf-8,' + encodeURIComponent(RUNTIME_BODY));
+    } catch (_) {
+      worker = null;
+      workerSupported = false;
+      return false;
+    }
+    worker.onmessage = function (ev) {
+      var res = ev.data;
+      if (!res || !activeReq || res.reqId !== activeReq.reqId) return;
+      clearTimeout(activeReq.timer);
+      var req = activeReq;
+      activeReq = null;
+      window.parent.postMessage({
+        protocol: PROTOCOL,
+        reqId: req.reqId,
+        ok: Boolean(res.ok),
+        state: res.state,
+        initialState: res.initialState,
+        tree: res.tree,
+        handled: res.handled,
+        error: res.error
+      }, '*');
+      drainQueue();
+    };
+    worker.onerror = function (ev) {
+      if (!activeReq) {
+        worker = null;
+        workerSupported = false;
+        return;
+      }
+      clearTimeout(activeReq.timer);
+      var req = activeReq;
+      activeReq = null;
+      // If the browser blocks Worker execution in an opaque-origin iframe, fall back cleanly in-iframe.
+      worker = null;
+      workerSupported = false;
+      runDirect(req);
+      drainQueue();
+    };
+    return true;
+  }
+
+  var queue = [];
+  function drainQueue() {
+    if (activeReq || queue.length === 0) return;
+    var req = queue.shift();
+    if (!worker && !spawnWorker()) {
+      runDirect(req);
+      drainQueue();
+      return;
+    }
+    activeReq = req;
+    req.timer = setTimeout(function () {
+      if (activeReq !== req) return;
+      activeReq = null;
+      spawnWorker();
+      window.parent.postMessage({
+        protocol: PROTOCOL,
+        reqId: req.reqId,
+        ok: false,
+        error: 'Widget execution timed out (> ' + TIMEOUT_MS + 'ms).'
+      }, '*');
+      drainQueue();
+    }, TIMEOUT_MS);
+    try {
+      worker.postMessage({
+        reqId: req.reqId,
+        source: req.source,
+        state: req.state,
+        action: req.action
+      });
+    } catch (_) {
+      clearTimeout(req.timer);
+      activeReq = null;
+      worker = null;
+      workerSupported = false;
+      runDirect(req);
+      drainQueue();
+    }
+  }
+
+  window.addEventListener('message', function (ev) {
+    var data = ev.data;
+    if (!data || data.protocol !== PROTOCOL || data.kind !== 'run' || !data.reqId) return;
+    queue.push({
+      reqId: data.reqId,
+      source: String(data.source || ''),
+      state: data.state || null,
+      action: data.action || null,
+      timer: null
+    });
+    drainQueue();
+  });
+
+  spawnWorker();
+  window.parent.postMessage({ protocol: PROTOCOL, kind: 'ready' }, '*');
+})();
+</script>
+</head>
+<body></body>
+</html>

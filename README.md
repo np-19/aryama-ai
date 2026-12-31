@@ -2,6 +2,8 @@
 
 Aryama is a personal AI workspace for chats, focused Spaces, and persistent memory. The API and background worker run on Python and FastAPI in `backend/`. The frontend uses React 19 and TypeScript in `frontend/`.
 
+See the [architecture guide](ARCHITECTURE.md) for runtime boundaries, persistence and background processing.
+
 ## What’s included
 
 - Spaces with project instructions, reference files, notes, URL sources, GitHub sources, PDF/image OCR, and Space-scoped progress tracking with revision-based rollback

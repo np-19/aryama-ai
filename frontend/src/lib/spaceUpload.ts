@@ -56,7 +56,7 @@ export const uploadSpaceFile = async (
   };
 
   try {
-    await uploadWithProgress(`${path}?upload_id=${encodedId}`, form, {
+    const result = await uploadWithProgress<{ source_id?: string }>(`${path}?upload_id=${encodedId}`, form, {
       onProgress: (progress) => {
         onTransfer(progress);
         if (progress.percent === 100 && !polling) {
@@ -65,6 +65,7 @@ export const uploadSpaceFile = async (
         }
       },
     });
+    return result?.source_id ?? null;
   } finally {
     controller.abort();
     clearTimeout(timer);

@@ -8,6 +8,7 @@ from typing import Any, Dict
 
 from pydantic import ValidationError
 
+from app.orchestrator.retrieval_policy import RetrievalPolicy
 from app.core.jobs import enqueue_memory_task
 from app.db.database import AsyncSessionLocal
 from app.orchestrator.audit import AuditLogger
@@ -45,9 +46,7 @@ class ToolExecutor:
     session_id: str
     space_id: str | None
     prompt_id: str | None
-    has_documents: bool
-    has_github: bool
-    strict_kb: bool
+    policy: RetrievalPolicy
     completed_web_requests: set = field(default_factory=set)
     free_lookups: set[tuple[str, str]] = field(default_factory=set)
     search_unavailable: bool = False
@@ -100,11 +99,11 @@ class ToolExecutor:
         enabled = bool(memory.get("memory_enabled"))
         match scope:
             case "documents":
-                return self.has_documents or bool(self.space_id)
+                return self.policy.document_tools
             case "github":
-                return self.has_github
+                return self.policy.github
             case "web":
-                return not self.strict_kb
+                return not self.policy.strict
             case "memory":
                 return enabled
             case "history":

@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const css = readFileSync(join(here, '..', 'src', 'index.css'), 'utf8');
+const css = readFileSync(join(here, '..', 'src', 'theme.css'), 'utf8');
 
 // Every rule, keyed by each selector in its list, so `:root, [data-x="mono"]` is found by either.
 const RULES = new Map();

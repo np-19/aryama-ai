@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy import delete, desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.branches import invalidate_summaries, link_chain, select_version
+from app.db.branches import position_prompt, write_reply, select_version
 from app.db.database import AsyncSessionLocal
 from app.db.models import ChatTurnLease, Document, Message, Session as DbSession
 from app.services.attachment_cleanup import clean_queued_attachments, queue_attachment_cleanup
@@ -63,7 +63,7 @@ async def discard_account_prompt(session, sid, prompt_id, restore_prompt_id=None
                            if item.get("storage_key")}
         await session.delete(newest)
         await session.flush()
-        from app.services.memory_service import refresh_branch_evidence
+        from app.services.memory_evidence import refresh_branch_evidence
         await refresh_branch_evidence(session, sid)
         # An edit that got no answer: go back to the version it replaced, or
         # the newest one left if that had no answer either.
@@ -212,17 +212,6 @@ class ChatTurnPersistence:
                     existing_user_msg = (await session.execute(user_msg_stmt.limit(1))).scalar_one_or_none()
                     if self.prompt_id and existing_user_msg is None:
                         return SaveFailure.SUPERSEDED
-                    answered = False
-                    if existing_user_msg is not None and not replacing_reply:
-                        answered = await session.scalar(
-                            select(func.count(Message.id)).where(
-                                (Message.parent_id == existing_user_msg.id) & (Message.role == "model")
-                            )
-                        ) > 0
-                        if answered and not (final_text or "").strip() and not turn_images:
-                            # A regenerate that produced nothing: the earlier reply stays.
-                            return SaveFailure.SUPERSEDED
-
                     if not existing_user_msg and not user_message_already_persisted:
                         current_turn_seq = last_seq + 1
                         all_att_metas = list(image_attachment_metas or [])
@@ -241,8 +230,7 @@ class ChatTurnPersistence:
                             content=user_prompt,
                             meta=user_meta_payload
                         )
-                        chain = await link_chain(session, sid)
-                        user_msg.parent_id = chain[-1].id if chain else None
+                        await position_prompt(session, user_msg, None)
                         session.add(user_msg)
                         await session.flush()
                         prompt_id = user_msg.id
@@ -269,50 +257,14 @@ class ChatTurnPersistence:
                         memory_access = "off"
                     elif not mem_ctx.get("allow_learning", True):
                         memory_access = "read"
-                    if replacing_reply:
-                        model_msg = await session.scalar(
-                            select(Message)
-                            .where(Message.session_id == sid, Message.is_active.is_(True))
-                            .order_by(desc(Message.created_at)).limit(1).with_for_update()
-                        )
-                        if (model_msg is None or str(model_msg.id) != self.regenerate_message_id
-                                or model_msg.parent_id != prompt_id or model_msg.role not in ("model", "assistant")):
-                            return SaveFailure.SUPERSEDED
-                        old_meta = model_msg.meta or {}
-                        model_meta_payload["regenerated_at"] = datetime.now(timezone.utc).isoformat()
-                        model_meta_payload["previous_attempts"] = [
-                            *old_meta.get("previous_attempts", []),
-                            {"model": old_meta.get("model"), "usage": old_meta.get("usage"),
-                             "content_length": len(model_msg.content or "")},
-                        ]
-                        model_msg.role = "model"
-                        model_msg.content = final_text
-                        model_msg.meta = model_meta_payload
-                        model_msg.memory_access = memory_access
-                    else:
-                        model_msg = Message(
-                            session_id=sid,
-                            user_id=uid,
-                            turn_seq=current_turn_seq,
-                            role="model",
-                            content=final_text,
-                            meta=model_meta_payload,
-                            memory_access=memory_access,
-                            parent_id=prompt_id,
-                            is_selected=not answered,
-                            is_active=not answered and (existing_user_msg is None or existing_user_msg.is_active),
-                        )
-                        session.add(model_msg)
-
-                    sess_obj = await session.get(DbSession, sid)
-                    if sess_obj:
-                        sess_obj.updated_at = datetime.now(timezone.utc)
-                        if replacing_reply:
-                            await invalidate_summaries(session, sess_obj, [model_msg])
-                        elif answered and existing_user_msg.is_active:
-                            await session.flush()
-                            await select_version(session, sess_obj, model_msg)
-
+                    draft = Message(
+                        session_id=sid, user_id=uid, turn_seq=current_turn_seq, role="model",
+                        content=final_text, meta=model_meta_payload, memory_access=memory_access,
+                        parent_id=prompt_id,
+                    )
+                    model_msg = await write_reply(session, draft, existing_user_msg, self.regenerate_message_id)
+                    if model_msg is None:
+                        return SaveFailure.SUPERSEDED
                     await session.commit()
 
                     if (

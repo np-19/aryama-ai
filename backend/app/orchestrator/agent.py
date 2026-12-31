@@ -8,6 +8,7 @@ from datetime import datetime
 from typing import AsyncGenerator, Dict, Any, List, Optional
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.orchestrator.retrieval_policy import RetrievalPolicy
 from app.orchestrator.turn_lifecycle import TurnLifecycle
 from app.core.config import settings
 from app.services.attachment_storage import load_attached_images
@@ -312,20 +313,11 @@ class AgentOrchestrator:
         self.loop_limiter.reset()
         # 1. Resolve scope before deciding whether this is a self-contained public lookup.
         scope_ctx = await self.context.load_scope()
-        space_sources = scope_ctx.get("space_sources") or []
-        has_kb_docs = bool(scope_ctx["space_files"] or scope_ctx["session_files"] or any(
-            source.get("kind") != "github_repo" for source in space_sources
-        ))
-        has_github_repos = any(
-            s.get("kind") == "github_repo" and s.get("status") != "disconnected"
-            for s in space_sources
-        )
-        always_search_kb = bool(scope_ctx.get("always_search_kb", True))
-        strict_kb_only = bool(scope_ctx.get("strict_kb_only", False))
+        policy = RetrievalPolicy.from_scope(scope_ctx, in_space=bool(self.space_id))
         is_guest = self.user_id is None
         lookup_query = None
         if (
-            not is_guest and not self.space_id and not has_kb_docs and not strict_kb_only
+            not is_guest and not policy.document_tools and not policy.strict
             and not (image_bytes or image_attachments or lifecycle.image_attachment_meta or lifecycle.image_attachment_metas)
             and self.loop_limiter.max_turns > 0
         ):
@@ -341,16 +333,16 @@ class AgentOrchestrator:
 
         self.turn.model.lookup_query = lookup_query
         passages = ""
-        if self.user_id and has_kb_docs and always_search_kb and not KnowledgeRetrieval.is_trivial_chitchat(user_prompt):
+        if self.user_id and policy.prefetch and not KnowledgeRetrieval.is_trivial_chitchat(user_prompt):
             retrieval = KnowledgeRetrieval(self.session_id, self.user_id, self.space_id)
             async for event in retrieval.prefetch(
-                user_prompt, chat_history, scope_ctx, strict_kb_only, tool_log=self.turn.tools,
+                user_prompt, chat_history, scope_ctx, policy.strict, tool_log=self.turn.tools,
             ):
                 yield event
             passages = retrieval.passages
         mode = "guest" if is_guest else "normal"
         system_instruction, turn_context = build_prompts(
-            mode=mode, space_block=space_context(scope_ctx, has_github_repos), memory_block=memory_block,
+            mode=mode, space_block=space_context(scope_ctx, policy), memory_block=memory_block,
             mem_ctx=mem_ctx, in_space=bool(self.space_id), client_timezone=self.client_timezone,
             user_prompt=user_prompt, prefetched_passages_block=passages, lookup_query=lookup_query,
         )
@@ -362,7 +354,7 @@ class AgentOrchestrator:
             yield event
 
         executor = ToolExecutor(self.turn, self.loop_limiter, self.user_id, self.session_id,
-                                self.space_id, self.prompt_id, has_kb_docs, has_github_repos, strict_kb_only)
+                                self.space_id, self.prompt_id, policy)
 
         if lookup_query:
             async for event in self._lookup(lookup_query, executor, lifecycle):

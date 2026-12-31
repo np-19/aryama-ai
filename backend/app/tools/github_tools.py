@@ -1,5 +1,4 @@
 """Read-only live GitHub agent tools scoped strictly to attached Space repositories."""
-import asyncio
 from typing import Any, Dict, Literal, Optional
 from urllib.parse import quote
 import uuid
@@ -10,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.models import SpaceSource
 from app.orchestrator.registry import tool_registry
 from app.services.github_client import GitHubClient, GitHubApiError
-from app.services.github_search import in_scope, search, snapshots
+from app.services.github_search import RepositoryContext, in_scope, search
 from app.services.github_config import read_github_config
 from app.services.github_connections import resolve_github_access_token
 
@@ -103,15 +102,10 @@ async def _resolve_space_github_repo(
 
     return {
         "ok": True,
-        "data": {
-            "scope": (uid, sid, str(target.id)),
-            "client": gh_client,
-            "owner": owner,
-            "repo": repo,
-            "branch": branch,
-            "path_prefix": str(cfg.get("path_prefix") or "").strip("/"),
-            "token": token,
-        },
+        "data": RepositoryContext(
+            client=gh_client, owner=owner, repo=repo, branch=branch, token=token,
+            path_prefix=str(cfg.get("path_prefix") or "").strip("/"),
+        ),
     }
 
 
@@ -125,7 +119,7 @@ class GitHubSearchInput(BaseModel):
 @tool_registry.register(
     name="github_search_code",
     scope="github",
-    description="Find literal text case-insensitively in attached repository code and docs. Returns paths, lines and commit links. Read relevant sections with github_read_file.",
+    description="Find code using GitHub Code Search and verify literal matches at the selected commit. Live fallback is partial. Follow up with github_list_tree and github_read_file.",
     parameters_model=GitHubSearchInput,
     timeout_seconds=60,
 )
@@ -136,21 +130,17 @@ async def github_search_code(query: str, repo=None, path=None, limit=12, db=None
     resolved = await _resolve_space_github_repo(db, user_id, space_id, repo, github_client=github_client)
     if not resolved["ok"]:
         return resolved["error"]
-    d = resolved["data"]
-    sub = (path or "").strip("/") or d["path_prefix"]
-    if sub and not in_scope(sub, d["path_prefix"]):
+    context: RepositoryContext = resolved["data"]
+    sub = (path or "").strip("/") or context.path_prefix
+    if sub and not in_scope(sub, context.path_prefix):
         return {"error": "Invalid repository file path."}
     try:
-        sha = await d["client"].get_branch_head_sha(d["owner"], d["repo"], d["branch"], token=d["token"])
-        snapshot = await snapshots.get(d, sha)
-        result = await asyncio.to_thread(
-            search, snapshot, f"{d['owner']}/{d['repo']}", sha, sub, query, min(30, max(1, limit))
-        )
-        return {**result, "branch": d["branch"]}
+        sha = await context.client.get_branch_head_sha(context.owner, context.repo, context.branch, token=context.token)
+        return await search(context, sha, sub, query, min(30, max(1, limit)))
     except (GitHubApiError, ValueError) as exc:
         return {"error": str(exc)}
     except Exception:
-        return {"error": "Could not search this snapshot. Use github_list_tree and github_read_file."}
+        return {"error": "Could not search this repository. Use github_list_tree and github_read_file."}
 
 
 class GitHubListTreeInput(BaseModel):
@@ -180,22 +170,22 @@ async def github_list_tree(
     resolved = await _resolve_space_github_repo(db, user_id, space_id, repo, github_client=github_client)
     if not resolved["ok"]:
         return resolved["error"]
-    d = resolved["data"]
+    context: RepositoryContext = resolved["data"]
     try:
-        sha = await d["client"].get_branch_head_sha(d["owner"], d["repo"], d["branch"], token=d["token"])
-        tree_res = await d["client"].get_recursive_tree(d["owner"], d["repo"], sha, token=d["token"])
+        sha = await context.client.get_branch_head_sha(context.owner, context.repo, context.branch, token=context.token)
+        tree_res = await context.client.get_recursive_tree(context.owner, context.repo, sha, token=context.token)
         sub = (path or "").strip().strip("/")
-        if sub and not in_scope(sub, d["path_prefix"]):
+        if sub and not in_scope(sub, context.path_prefix):
             return {"error": "Invalid repository file path."}
-        filter_prefix = sub or d["path_prefix"]
+        filter_prefix = sub or context.path_prefix
         limit = min(200, max(1, int(max_entries or 120)))
         matched = [
             e for e in tree_res["tree"]
             if not filter_prefix or e["path"] == filter_prefix or e["path"].startswith(f"{filter_prefix}/")
         ]
         return {
-            "repo": f"{d['owner']}/{d['repo']}",
-            "branch": d["branch"],
+            "repo": f"{context.owner}/{context.repo}",
+            "branch": context.branch,
             "commit_sha": sha,
             "path": filter_prefix or "/",
             "total_matching": len(matched),
@@ -238,13 +228,13 @@ async def github_read_file(
     resolved = await _resolve_space_github_repo(db, user_id, space_id, repo, github_client=github_client)
     if not resolved["ok"]:
         return resolved["error"]
-    d = resolved["data"]
+    context: RepositoryContext = resolved["data"]
     file_path = (path or "").strip().lstrip("/")
-    if not in_scope(file_path, d["path_prefix"]):
+    if not in_scope(file_path, context.path_prefix):
         return {"error": "Invalid repository file path."}
 
     try:
-        raw = await d["client"].get_file_at_ref(d["owner"], d["repo"], file_path, d["branch"], token=d["token"])
+        raw = await context.client.get_file_at_ref(context.owner, context.repo, file_path, context.branch, token=context.token)
         lines = raw.replace("\r\n", "\n").replace("\r", "\n").split("\n")
         total_lines = len(lines)
         s_line = max(1, int(start_line or 1))
@@ -253,10 +243,10 @@ async def github_read_file(
         content = "\n".join(lines[s_line - 1 : e_line])
         if len(content) > 12_000:
             content = content[:12_000] + "\n... (truncated)"
-        url = f"https://github.com/{d['owner']}/{d['repo']}/blob/{quote(d['branch'], safe='')}/{file_path}#L{s_line}-L{e_line}"
+        url = f"https://github.com/{context.owner}/{context.repo}/blob/{quote(context.branch, safe='')}/{file_path}#L{s_line}-L{e_line}"
         return {
-            "repo": f"{d['owner']}/{d['repo']}",
-            "branch": d["branch"],
+            "repo": f"{context.owner}/{context.repo}",
+            "branch": context.branch,
             "path": file_path,
             "start_line": s_line,
             "end_line": e_line,
@@ -295,17 +285,17 @@ async def github_list_commits(
     resolved = await _resolve_space_github_repo(db, user_id, space_id, repo, github_client=github_client)
     if not resolved["ok"]:
         return resolved["error"]
-    d = resolved["data"]
+    context: RepositoryContext = resolved["data"]
     clean_path = (path or "").strip().lstrip("/") or None
-    if clean_path and not in_scope(clean_path, d["path_prefix"]):
+    if clean_path and not in_scope(clean_path, context.path_prefix):
         return {"error": "Invalid repository file path."}
-    clean_path = clean_path or d["path_prefix"] or None
+    clean_path = clean_path or context.path_prefix or None
     clamped = min(20, max(1, int(limit or 10)))
     try:
-        commits = await d["client"].list_commits(
-            d["owner"], d["repo"], ref=d["branch"], path=clean_path, limit=clamped, token=d["token"],
+        commits = await context.client.list_commits(
+            context.owner, context.repo, ref=context.branch, path=clean_path, limit=clamped, token=context.token,
         )
-        return {"repo": f"{d['owner']}/{d['repo']}", "branch": d["branch"], "commits": commits}
+        return {"repo": f"{context.owner}/{context.repo}", "branch": context.branch, "commits": commits}
     except Exception as exc:
         return {"error": str(exc)}
 
@@ -341,14 +331,14 @@ async def github_get_pr_or_issue(
     resolved = await _resolve_space_github_repo(db, user_id, space_id, repo, github_client=github_client)
     if not resolved["ok"]:
         return resolved["error"]
-    d = resolved["data"]
+    context: RepositoryContext = resolved["data"]
     try:
         if number is not None and int(number) > 0:
-            item = await d["client"].get_issue_or_pr(d["owner"], d["repo"], int(number), token=d["token"])
+            item = await context.client.get_issue_or_pr(context.owner, context.repo, int(number), token=context.token)
             files = []
             if item["kind"] == "pr":
                 try:
-                    files = await d["client"].get_pull_request_files(d["owner"], d["repo"], int(number), token=d["token"])
+                    files = await context.client.get_pull_request_files(context.owner, context.repo, int(number), token=context.token)
                 except Exception:
                     files = []
             diff_budget = 10_000
@@ -366,7 +356,7 @@ async def github_get_pr_or_issue(
                     **({"patch": patch} if patch else {}),
                 })
             out = {
-                "repo": f"{d['owner']}/{d['repo']}",
+                "repo": f"{context.owner}/{context.repo}",
                 **item,
                 "body": str(item.get("body") or "")[:4000],
             }
@@ -375,11 +365,11 @@ async def github_get_pr_or_issue(
             return out
 
         clamped = min(15, max(1, int(limit or 10)))
-        items = await d["client"].list_issues_and_prs(
-            d["owner"], d["repo"], kind=kind, state=state, limit=clamped, token=d["token"],
+        items = await context.client.list_issues_and_prs(
+            context.owner, context.repo, kind=kind, state=state, limit=clamped, token=context.token,
         )
         return {
-            "repo": f"{d['owner']}/{d['repo']}",
+            "repo": f"{context.owner}/{context.repo}",
             "items": [
                 {
                     "number": it["number"],

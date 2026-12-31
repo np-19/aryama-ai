@@ -1,6 +1,7 @@
 """Render the stable system prompt and the request-specific context separately."""
 from datetime import datetime, timezone
 
+from app.orchestrator.retrieval_policy import RetrievalPolicy
 from app.presentation.ui_specs import UI_ROUTING_PROMPT, visual_intent_hint
 from app.tools.clock import resolve_timezone
 
@@ -136,10 +137,8 @@ def memory_context(mem_ctx: dict, in_space: bool) -> str:
     return memory_block
 
 
-def space_context(scope_ctx: dict, has_github_repos: bool) -> str:
+def space_context(scope_ctx: dict, policy: RetrievalPolicy) -> str:
     space_sources = scope_ctx.get("space_sources") or []
-    always_search_kb = scope_ctx.get("always_search_kb", True)
-    strict_kb_only = scope_ctx.get("strict_kb_only", False)
     space_block = ""
     if scope_ctx["space_name"]:
         sources_list = space_sources
@@ -167,30 +166,30 @@ def space_context(scope_ctx: dict, has_github_repos: bool) -> str:
             space_block += "Space Sources:\n" + "\n".join(manifest_lines) + "\n"
             if len(sources_list) > 20:
                 space_block += f"... and {len(sources_list) - 20} more sources.\n"
-            if has_github_repos:
+            if policy.github:
                 space_block += (
                     "For GitHub questions, use github_search_code with short literal identifiers or phrases, "
                     "github_list_tree for paths, and github_read_file to verify surrounding lines. "
                     "Use the source ID as repo to select a specific attachment. Follow imports and callers as needed. "
                     "Use github_list_commits and github_get_pr_or_issue for history and discussions. "
                     "Repository code is excluded from document search. Cite commit links with line numbers. "
-                    "Search excludes binary, generated and oversized files. Narrow truncated results by path.\n"
+                    "Code search uses the default branch index or checks a few live files. When fallback or truncated, follow up with github_list_tree and github_read_file before drawing conclusions. Never infer absence from partial results.\n"
                 )
         else:
             space_block += f"Space Knowledge Base Files: {files_list}\n"
+        if policy.discussions:
+            space_block += "Search synced GitHub issues and pull requests with search_knowledge_base.\n"
         if scope_ctx["space_files"] or sources_list:
-            if strict_kb_only:
+            if policy.strict:
                 space_block += (
                     "STRICT KB-ONLY MODE: You MUST answer EXCLUSIVELY using the Space Knowledge Base sources "
                     "(from <PreRetrievedKnowledgeBasePassages>, 'search_knowledge_base', 'read_space_source', or attached GitHub repo tools). "
                     "Do NOT use outside/pretraining knowledge or general web sources. If the attached sources do not cover the "
                     "user's question, explicitly state: 'Not covered in the Space's attached sources.' and cite the source for all claims.\n"
                 )
-            elif has_github_repos and not scope_ctx["space_files"] and all(
-                source.get("kind") == "github_repo" for source in sources_list
-            ):
+            elif policy.github_first:
                 space_block += "Use attached GitHub tools first for repository questions.\n"
-            elif always_search_kb:
+            elif policy.automatic:
                 space_block += (
                     "MANDATORY KNOWLEDGE BASE DIRECTIVE: Ground your answer in the Space Knowledge Base sources first "
                     "(using GitHub tools for repositories, <PreRetrievedKnowledgeBasePassages>, additional 'search_knowledge_base' calls, or 'read_space_source' "

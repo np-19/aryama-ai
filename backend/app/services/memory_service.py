@@ -1,11 +1,8 @@
-import hashlib
-from app.services.hybrid_search import topic_query
 import logging
 import uuid
 from datetime import datetime, timezone, timedelta
 from typing import Optional, List, Dict, Any, Union
-from sqlalchemy import select, update, delete, func, case, desc, or_
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import select, update, delete, func, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import (
@@ -21,33 +18,10 @@ from app.db.models import (
 from app.core.embeddings import get_embedding
 from app.orchestrator.arbiter import arbitrate_fact_relations_batch
 
-logger = logging.getLogger("memory_service")
+from app.services.memory_matching import fact_hash, is_tombstoned, _find_similar_memories
+from app.services.memory_evidence import record_session_evidence, sync_active_flag
+from app.services.memory_profiles import mark_profile_dirty, refresh_space_profile
 
-# Default tombstone lifetime: 365 days. After this, the user can re-learn the fact.
-TOMBSTONE_TTL_DAYS = 365
-
-
-async def _record_session_evidence(
-    db: AsyncSession,
-    memory_id: uuid.UUID,
-    session_id: uuid.UUID,
-    message_ids=(),
-) -> bool:
-    """Insert a provenance link idempotently while keeping the outer transaction usable."""
-    try:
-        async with db.begin_nested():
-            db.add(MemorySessionEvidence(memory_id=memory_id, session_id=session_id, message_ids=list(message_ids)))
-            await db.flush()
-        return True
-    except IntegrityError as exc:
-        original = exc.orig
-        sqlstate = getattr(original, "sqlstate", None) or getattr(original, "pgcode", None)
-        if sqlstate == "23505":
-            if message_ids:
-                evidence = await db.get(MemorySessionEvidence, (memory_id, session_id), with_for_update=True)
-                evidence.message_ids = sorted(set(evidence.message_ids).union(message_ids))
-            return False
-        raise
 
 def _to_uuid(val: Optional[Union[str, uuid.UUID]]) -> Optional[uuid.UUID]:
     if val is None:
@@ -59,130 +33,10 @@ def _to_uuid(val: Optional[Union[str, uuid.UUID]]) -> Optional[uuid.UUID]:
     except ValueError:
         return None
 
-def _sync_active_flag(mem: UserMemory) -> None:
-    """
-    Fix #11: Keep is_active strictly in sync with status.
-    Call this whenever status changes on a UserMemory object.
-    """
-    mem.is_active = (mem.status == "active")
+logger = logging.getLogger("memory_service")
 
-
-def fact_hash(text: str) -> str:
-    """Tombstone key for a fact: SHA-256 of the trimmed, lowercased text. The text itself is not kept."""
-    return "sha256:" + hashlib.sha256(text.strip().lower().encode("utf-8")).hexdigest()
-
-
-async def is_tombstoned(
-    db: AsyncSession,
-    user_id: uuid.UUID,
-    fact_emb: Optional[List[float]],
-    space_id: Optional[uuid.UUID] = None,
-    fact_text: Optional[str] = None
-) -> bool:
-    """
-    Checks whether a fact matches any active tombstone for this user.
-
-    Ordinary deletion is scope-strict. Forget across chats applies to every scope.
-
-    Fix #10: Expired tombstones are ignored.
-    """
-    try:
-        now = datetime.now(timezone.utc)
-        # Scope-strict filter: only tombstones that match the target scope exactly.
-        if space_id:
-            scope_filter = (MemoryTombstone.space_id == space_id)
-        else:
-            scope_filter = MemoryTombstone.space_id.is_(None)
-
-        # Also exclude expired tombstones
-        active_tombstone_filter = (
-            (MemoryTombstone.user_id == user_id) &
-            (scope_filter | MemoryTombstone.all_scopes.is_(True)) &
-            (
-                (MemoryTombstone.expires_at.is_(None)) |
-                (MemoryTombstone.expires_at > now)
-            )
-        )
-
-        if fact_text and fact_text.strip():
-            clean_pat = fact_text.strip().lower()
-            # Hash match; plain-text rows from before hashing still match too.
-            exact_stmt = (
-                select(MemoryTombstone.id)
-                .where(
-                    active_tombstone_filter &
-                    (
-                        (MemoryTombstone.fact_pattern == fact_hash(clean_pat)) |
-                        (func.lower(MemoryTombstone.fact_pattern) == clean_pat)
-                    )
-                )
-                .limit(1)
-            )
-            if (await db.execute(exact_stmt)).scalar_one_or_none() is not None:
-                return True
-
-        if not fact_emb:
-            return False
-
-        stmt = (
-            select(MemoryTombstone.id)
-            .where(
-                active_tombstone_filter &
-                (MemoryTombstone.embedding.isnot(None)) &
-                (MemoryTombstone.embedding.cosine_distance(fact_emb) < 0.22)
-            )
-            .limit(1)
-        )
-        res = await db.execute(stmt)
-        return res.scalar_one_or_none() is not None
-    except Exception as e:
-        logger.warning("Memory suppression check failed (%s)", type(e).__name__)
-        raise
-
-async def _find_similar_memories(
-    db: AsyncSession,
-    uid: uuid.UUID,
-    sp_id: Optional[uuid.UUID],
-    clean_fact: str,
-    category: str,
-    fact_emb: Optional[List[float]],
-    now: datetime,
-    exclude_id: Optional[uuid.UUID] = None,
-) -> List[UserMemory]:
-    scope_clause = (UserMemory.space_id == sp_id) if sp_id else UserMemory.space_id.is_(None)
-    active = select(UserMemory).where(
-        UserMemory.user_id == uid,
-        scope_clause,
-        UserMemory.status == "active",
-        UserMemory.is_active.is_(True),
-        (UserMemory.expires_at.is_(None)) | (UserMemory.expires_at > now),
-    )
-    if exclude_id is not None:
-        active = active.where(UserMemory.id != exclude_id)
-
-    exact = await db.scalar(active.where(func.lower(func.trim(UserMemory.fact_content)) == clean_fact.lower()).limit(1))
-    if exact:
-        return [exact]
-    similar: List[UserMemory] = []
-    if fact_emb is not None:
-        distance = UserMemory.embedding.cosine_distance(fact_emb)
-        stmt = active.where(UserMemory.embedding.isnot(None), distance < 0.28).order_by(distance).limit(3)
-        similar = list((await db.execute(stmt)).scalars().all())
-
-    if (sp_id and category == "project") or fact_emb is None:
-        query = topic_query(clean_fact)
-        if query is not None:
-            stmt = active.where(
-                UserMemory.category == category,
-                UserMemory.search_vector.op("@@")(query),
-            ).order_by(
-                func.ts_rank_cd(UserMemory.search_vector, query).desc(),
-                UserMemory.updated_at.desc(),
-            ).limit(2)
-            for match in (await db.execute(stmt)).scalars():
-                if match not in similar:
-                    similar.append(match)
-    return similar
+# Default tombstone lifetime: 365 days. After this, the user can re-learn the fact.
+TOMBSTONE_TTL_DAYS = 365
 
 
 async def _bump_duplicate(
@@ -203,9 +57,9 @@ async def _bump_duplicate(
     # Inference cannot shorten a permanent fact or extend temporary consent.
     if is_locked and expires_at is not None:
         dup_mem.expires_at = expires_at
-    if not sid or await _record_session_evidence(db, dup_mem.id, sid, message_ids):
+    if not sid or await record_session_evidence(db, dup_mem.id, sid, message_ids):
         dup_mem.evidence_count += 1
-    await _mark_profile_dirty(db, uid, sp_id)
+    await mark_profile_dirty(db, uid, sp_id)
     return {
         "status": "DUPLICATE_BUMPED",
         "memory_id": str(dup_mem.id),
@@ -297,7 +151,7 @@ async def save_fact_fast(
     db.add(new_mem)
     await db.flush()
     if sid:
-        await _record_session_evidence(db, new_mem.id, sid, message_ids)
+        await record_session_evidence(db, new_mem.id, sid, message_ids)
     return {
         "status": "PENDING", "memory_id": str(new_mem.id), "fact": clean_fact,
         "category": category, "space_id": str(sp_id) if sp_id else None,
@@ -354,7 +208,7 @@ async def reconcile_saved_memory(
 
     if source_type != "explicit" and await is_tombstoned(db, uid, mem.embedding, space_id=sp_id, fact_text=clean_fact):
         await db.delete(mem)
-        await _mark_profile_dirty(db, uid, sp_id)
+        await mark_profile_dirty(db, uid, sp_id)
         return {"status": "SKIPPED_TOMBSTONE", "memory_id": str(mid)}
 
     if mem.embedding is None and source_type != "explicit" and await db.scalar(
@@ -370,9 +224,9 @@ async def reconcile_saved_memory(
     )
     if conflicts:
         mem.status = "superseded"
-        _sync_active_flag(mem)
+        sync_active_flag(mem)
         await db.flush()
-        await _mark_profile_dirty(db, uid, sp_id)
+        await mark_profile_dirty(db, uid, sp_id)
         return {"status": "CONFLICT_PENDING", "conflict_id": str(conflicts[0].id)}
     if dup_mem:
         await db.delete(mem)
@@ -381,12 +235,12 @@ async def reconcile_saved_memory(
     superseded_ids = []
     for old_mem in to_supersede:
         old_mem.status = "superseded"
-        _sync_active_flag(old_mem)
+        sync_active_flag(old_mem)
         old_mem.superseded_by_id = mem.id
         superseded_ids.append(str(old_mem.id))
     mem.status = "active"
-    _sync_active_flag(mem)
-    await _mark_profile_dirty(db, uid, sp_id)
+    sync_active_flag(mem)
+    await mark_profile_dirty(db, uid, sp_id)
     return {"status": "RECONCILED", "memory_id": str(mid), "superseded_memories": superseded_ids}
 
 
@@ -449,7 +303,7 @@ async def save_fact_with_arbitration(
 
     if created_conflicts:
         await db.flush()
-        await _mark_profile_dirty(db, uid, sp_id)
+        await mark_profile_dirty(db, uid, sp_id)
         return {
             "status": "CONFLICT_PENDING",
             "conflict_id": str(created_conflicts[0].id),
@@ -482,18 +336,18 @@ async def save_fact_with_arbitration(
 
     # Link session evidence
     if sid:
-        await _record_session_evidence(db, new_mem.id, sid, message_ids)
+        await record_session_evidence(db, new_mem.id, sid, message_ids)
 
     # 7. Apply supersession — Fix #11: use helper to keep both fields in sync
     superseded_ids = []
     for old_mem in to_supersede:
         old_mem.status = "superseded"
-        _sync_active_flag(old_mem)          # keeps is_active = False
+        sync_active_flag(old_mem)          # keeps is_active = False
         old_mem.superseded_by_id = new_mem.id
         superseded_ids.append(str(old_mem.id))
 
 
-    await _mark_profile_dirty(db, uid, sp_id)
+    await mark_profile_dirty(db, uid, sp_id)
 
     return {
         "status": "SAVED",
@@ -570,7 +424,7 @@ async def delete_memory_with_tombstone(
         for copy in copies:
             if copy.id != mid:
                 await db.delete(copy)
-                await _mark_profile_dirty(db, uid, copy.space_id)
+                await mark_profile_dirty(db, uid, copy.space_id)
         await db.execute(delete(MemoryConflict).where(
             MemoryConflict.user_id == uid,
             True if forget_everywhere else MemoryConflict.proposed_space_id == mem.space_id,
@@ -602,7 +456,7 @@ async def delete_memory_with_tombstone(
     ))
     await db.delete(mem)
     await db.flush()
-    await _mark_profile_dirty(db, uid, space_id)
+    await mark_profile_dirty(db, uid, space_id)
     return True
 
 async def cleanup_session_memories(
@@ -649,9 +503,9 @@ async def cleanup_session_memories(
         # Nothing to clean up — just wipe summaries
         await db.execute(delete(EpisodeSummary).where(EpisodeSummary.session_id == sid))
         sum_del = await db.execute(delete(SessionSummary).where(SessionSummary.session_id == sid))
-        await _mark_profile_dirty(db, uid)
+        await mark_profile_dirty(db, uid)
         for affected_sp in affected_spaces:
-            await _refresh_space_profile(db, uid, affected_sp)
+            await refresh_space_profile(db, uid, affected_sp)
         return {"deleted_memories": 0, "preserved_memories": 0, "deleted_summaries": sum_del.rowcount or 0}
 
     # 2. Remove this session's evidence links first
@@ -709,83 +563,11 @@ async def cleanup_session_memories(
     sum_del = await db.execute(delete(SessionSummary).where(SessionSummary.session_id == sid))
     deleted_summaries = sum_del.rowcount or 0
 
-    await _mark_profile_dirty(db, uid)
+    await mark_profile_dirty(db, uid)
     for affected_sp in affected_spaces:
-        await _refresh_space_profile(db, uid, affected_sp)
+        await refresh_space_profile(db, uid, affected_sp)
     return {
         "deleted_memories": deleted_count,
         "preserved_memories": preserved_count,
         "deleted_summaries": deleted_summaries
     }
-
-
-async def _refresh_space_profile(db: AsyncSession, user_id: uuid.UUID, space_id: uuid.UUID) -> None:
-    """Rebuilds a Space's compiled_space_profile immediately after session cleanup."""
-    try:
-        now = datetime.now(timezone.utc)
-        mems_stmt = (
-            select(UserMemory)
-            .where(
-                (UserMemory.user_id == user_id) &
-                (UserMemory.space_id == space_id) &
-                (UserMemory.status == "active") &
-                (UserMemory.is_active == True) &
-                ((UserMemory.expires_at.is_(None)) | (UserMemory.expires_at > now))
-            )
-            .order_by(desc(UserMemory.is_locked), desc(UserMemory.evidence_count), desc(UserMemory.last_confirmed_at))
-            .limit(30)
-        )
-        active_mems = (await db.execute(mems_stmt)).scalars().all()
-        lines = [
-            f"- {'[Pinned] ' if m.is_locked else ''}{m.fact_content}"
-            for m in active_mems
-        ]
-        compiled = "\n".join(lines)[:2000]
-        await db.execute(
-            update(Space)
-            .where((Space.id == space_id) & (Space.user_id == user_id))
-            .values(compiled_space_profile=compiled, profile_dirty=False)
-        )
-    except Exception as e:
-        logger.debug(f"Failed to refresh Space profile inline, marking dirty: {e}")
-        await _mark_profile_dirty(db, user_id, space_id)
-
-async def _mark_profile_dirty(db: AsyncSession, user_id: uuid.UUID, space_id: Optional[uuid.UUID] = None) -> None:
-    """Invalidate legacy snapshots. Chat context is always ranked from live facts."""
-    try:
-        await db.execute(
-            update(User).where(User.id == user_id).values(profile_dirty=True, compiled_memory_profile="")
-        )
-        if space_id:
-            await db.execute(
-                update(Space).where(Space.id == space_id).values(profile_dirty=True, compiled_space_profile="", updated_at=Space.updated_at)
-            )
-    except Exception as e:
-        logger.debug(f"Failed to set profile_dirty: {e}")
-
-
-async def refresh_branch_evidence(db, session_id):
-    """Retain provenance so reselecting a branch can restore its supported facts."""
-    ids = select(MemorySessionEvidence.memory_id).where(
-        MemorySessionEvidence.session_id == session_id)
-    facts = (await db.scalars(select(UserMemory).where(
-        UserMemory.id.in_(ids), UserMemory.status.in_(("active", "inactive_branch")),
-        UserMemory.is_locked.is_(False)
-    ).with_for_update())).all()
-    if not facts:
-        return
-    links = (await db.scalars(select(MemorySessionEvidence).where(
-        MemorySessionEvidence.memory_id.in_([m.id for m in facts])
-    ))).all()
-    messages = {uuid.UUID(i) for link in links for i in link.message_ids}
-    active = set((await db.scalars(select(Message.id).where(
-        Message.id.in_(messages), Message.is_active.is_(True)
-    ))).all())
-    for fact in facts:
-        count = sum(1 for link in links if link.memory_id == fact.id and (
-            not link.message_ids or any(uuid.UUID(i) in active for i in link.message_ids)
-        ))
-        fact.evidence_count = count
-        fact.status = "active" if count else "inactive_branch"
-        _sync_active_flag(fact)
-        await _mark_profile_dirty(db, fact.user_id, fact.space_id)

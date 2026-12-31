@@ -31,8 +31,8 @@ from app.services.memory_service import (
     reconcile_saved_memory,
     save_fact_fast,
     cleanup_session_memories,
-    _mark_profile_dirty
 )
+from app.services.memory_profiles import mark_profile_dirty
 from app.services.space_progress import (
     VALID_PROGRESS_LEVELS,
     list_space_progress,
@@ -462,7 +462,7 @@ async def run_periodic_maintenance() -> None:
             if expired_rows:
                 logger.info(f"Expired {len(expired_rows)} TTL memory facts.")
                 for uid, sp_id in set(expired_rows):
-                    await _mark_profile_dirty(db, uid, sp_id)
+                    await mark_profile_dirty(db, uid, sp_id)
 
             from app.db.models import GuestSessionDeletion
             await db.execute(delete(GuestSessionDeletion).where(GuestSessionDeletion.expires_at <= now))

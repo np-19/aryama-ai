@@ -2,10 +2,8 @@
 import asyncio
 from datetime import datetime, timezone
 import hashlib
-import io
 import logging
-import tarfile
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Dict, List, Optional
 import uuid
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -25,9 +23,7 @@ from app.services.url_fetch import crawl_url_source
 
 logger = logging.getLogger(__name__)
 
-MAX_REPO_FILES = 20_000
 MAX_REPO_FILE_BYTES = 1024 * 1024
-MAX_REPO_TOTAL_BYTES = 64 * 1024 * 1024
 
 IGNORED_DIRS = frozenset({
     "node_modules", ".git", "dist", "build", ".next", ".nuxt", "vendor",
@@ -70,33 +66,6 @@ def should_index_repo_path(file_path: str, size: int = 0, path_prefix: str = "")
 
 def _sha256(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
-
-
-def extract_tar_gz_entries(
-    tar_gz_bytes: bytes,
-    predicate: Callable[[str, int], bool],
-) -> Dict[str, bytes]:
-    extracted: Dict[str, bytes] = {}
-    total = 0
-    with tarfile.open(fileobj=io.BytesIO(tar_gz_bytes), mode="r|gz") as tf:
-        for index, member in enumerate(tf):
-            if index >= 100_000 or tf.offset > 256 * 1024 * 1024:
-                raise ValueError("Archive exceeds expansion limit. Use live tree and file tools.")
-            if not member.isfile():
-                continue
-            _, _, rel_path = member.name.partition("/")
-            if any(part in {"", ".", ".."} for part in rel_path.split("/")):
-                continue
-            if not predicate(rel_path, member.size):
-                continue
-            total += member.size
-            if len(extracted) >= MAX_REPO_FILES or total > MAX_REPO_TOTAL_BYTES:
-                raise ValueError("Search snapshot too large. Narrow the attached path or use live tree and file tools.")
-            f = tf.extractfile(member)
-            if f is None:
-                continue
-            extracted[rel_path] = f.read()
-    return extracted
 
 
 async def _sync_note_source(db: AsyncSession, source: SpaceSource) -> None:
@@ -381,6 +350,7 @@ async def sync_space_source(
     github_config: Optional[GitHubConfig] = None,
     github_client: Optional[GitHubClient] = None,
     crawl_fn=crawl_url_source,
+    retry_pending: bool = False,
 ) -> None:
     try:
         sid = uuid.UUID(str(source_id))
@@ -430,12 +400,13 @@ async def sync_space_source(
         if await db.scalar(claim) is None:
             await db.rollback()
             return
+        permanent = isinstance(exc, GitHubApiError) and not exc.retryable
         fresh = await db.get(SpaceSource, sid)
         if fresh:
-            fresh.status = "error"
+            fresh.status = "queued" if retry_pending and not permanent else "error"
             fresh.error_message = str(exc)[:500]
             await db.commit()
-        if isinstance(exc, GitHubApiError) and not exc.retryable:
+        if permanent:
             return
         raise
 

@@ -16,9 +16,10 @@ The active messages are always one chain in time order, so a message stored with
 parent (older chats, imports) belongs after the active message before it.
 """
 import uuid
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, desc, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import EpisodeSummary, Message, Session as DbSession, SessionSummary
@@ -100,7 +101,7 @@ async def invalidate_summaries(db: AsyncSession, session: DbSession, changed) ->
         session.context_summary = ""
         session.context_summary_until = None
 
-    from app.services.memory_service import refresh_branch_evidence
+    from app.services.memory_evidence import refresh_branch_evidence
     await refresh_branch_evidence(db, session.id)
     # What memory knows about this chat (the worker summarizes turns after the cursor).
     first = min(r.turn_seq or 0 for r in changed)
@@ -156,3 +157,81 @@ async def conversation(db: AsyncSession, session_id) -> List[Dict[str, Any]]:
         for m in chain
         if m.role in ("user", "model", "assistant")
     ]
+
+
+async def position_prompt(db: AsyncSession, prompt: Message, edited: Message | None) -> None:
+    if edited is None:
+        chain = await link_chain(db, prompt.session_id)
+        prompt.parent_id = chain[-1].id if chain else None
+        prompt.turn_seq = max((m.turn_seq or 0 for m in chain), default=0) + 1
+    else:
+        prompt.parent_id = edited.parent_id
+        prompt.turn_seq = edited.turn_seq or (await db.scalar(
+            select(func.max(Message.turn_seq)).where(
+                Message.session_id == prompt.session_id, Message.is_active.is_(True)
+            )
+        ) or 0) + 1
+    prompt.is_active = prompt.is_selected = edited is None
+
+
+async def latest_reply_id(db: AsyncSession, session_id, prompt_id) -> str | None:
+    chain = await link_chain(db, session_id)
+    latest = chain[-1] if chain else None
+    if latest and latest.role in ("model", "assistant") and latest.parent_id == prompt_id:
+        return str(latest.id)
+    return None
+
+
+async def write_reply(
+    session: AsyncSession, draft: Message, prompt: Message | None, regenerate_message_id: str | None,
+) -> Message | None:
+    """Recheck the active branch at write time. The lease owner commits."""
+    sid = draft.session_id
+    replacing_reply = regenerate_message_id is not None
+    answered = False
+    if prompt is not None and not replacing_reply:
+        answered = await session.scalar(
+            select(func.count(Message.id)).where(
+                (Message.parent_id == prompt.id) & (Message.role == "model")
+            )
+        ) > 0
+        if answered and not (draft.content or "").strip() and not draft.meta.get("images"):
+            # A regenerate that produced nothing: the earlier reply stays.
+            return None
+
+    if replacing_reply:
+        model_msg = await session.scalar(
+            select(Message)
+            .where(Message.session_id == sid, Message.is_active.is_(True))
+            .order_by(desc(Message.created_at)).limit(1).with_for_update()
+        )
+        if (model_msg is None or str(model_msg.id) != regenerate_message_id
+                or model_msg.parent_id != draft.parent_id or model_msg.role not in ("model", "assistant")):
+            return None
+        old_meta = model_msg.meta or {}
+        draft.meta["regenerated_at"] = datetime.now(timezone.utc).isoformat()
+        draft.meta["previous_attempts"] = [
+            *old_meta.get("previous_attempts", []),
+            {"model": old_meta.get("model"), "usage": old_meta.get("usage"),
+             "content_length": len(model_msg.content or "")},
+        ]
+        model_msg.role = "model"
+        model_msg.content = draft.content
+        model_msg.meta = draft.meta
+        model_msg.memory_access = draft.memory_access
+    else:
+        model_msg = draft
+        model_msg.is_selected = not answered
+        model_msg.is_active = not answered and (prompt is None or prompt.is_active)
+        session.add(model_msg)
+
+    sess_obj = await session.get(DbSession, sid)
+    if sess_obj:
+        sess_obj.updated_at = datetime.now(timezone.utc)
+        if replacing_reply:
+            await invalidate_summaries(session, sess_obj, [model_msg])
+        elif answered and prompt.is_active:
+            await session.flush()
+            await select_version(session, sess_obj, model_msg)
+
+    return model_msg

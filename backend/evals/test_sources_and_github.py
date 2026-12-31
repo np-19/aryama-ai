@@ -2,9 +2,7 @@
 import base64
 import hashlib
 import hmac
-import io
 import json
-import tarfile
 from unittest.mock import patch
 import httpx
 import jwt
@@ -24,7 +22,7 @@ from app.services.github_connections import (
     decrypt_token,
     encrypt_token,
 )
-from app.services.source_sync import extract_tar_gz_entries, should_index_repo_path
+from app.services.source_sync import should_index_repo_path
 from app.services.url_fetch import crawl_url_source
 from app.tools.github_tools import GITHUB_TOOL_NAMES
 
@@ -81,21 +79,12 @@ def test_credential_encryption_roundtrip_and_aad_format():
         assert dec == "ghs_secret_token"
 
 
-def test_should_index_repo_path_and_tarball_extract():
+def test_should_index_repo_path():
     assert should_index_repo_path("src/app.ts", 1024, "src") is True
     assert should_index_repo_path("node_modules/pkg/index.js", 100) is False
     assert should_index_repo_path("package-lock.json", 100) is False
     assert should_index_repo_path("assets/logo.png", 100) is False
     assert should_index_repo_path("docs/guide.md", 100, "src") is False
-
-    buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
-        data = b"console.log('hi');\n"
-        info = tarfile.TarInfo("owner-repo-sha/src/index.ts")
-        info.size = len(data)
-        tf.addfile(info, io.BytesIO(data))
-    extracted = extract_tar_gz_entries(buf.getvalue(), lambda p, s: p == "src/index.ts")
-    assert extracted == {"src/index.ts": b"console.log('hi');\n"}
 
 
 def test_chunk_code_or_markdown_preserves_line_ranges():
@@ -320,7 +309,7 @@ async def test_create_space_source_invalid_json_returns_400():
     fake_req = AsyncMock()
     fake_req.json = AsyncMock(side_effect=ValueError("bad json"))
 
-    with patch("app.api.spaces._get_owned_space", AsyncMock(return_value=SimpleNamespace(id=sid))):
+    with patch("app.api.space_sources._get_owned_space", AsyncMock(return_value=SimpleNamespace(id=sid))):
         with pytest.raises(HTTPException) as exc_info:
             await create_space_source(
                 space_id=str(sid),
@@ -338,7 +327,7 @@ async def test_file_upload_progress_is_scoped_to_the_owner_and_cleared(monkeypat
     from types import SimpleNamespace
     from unittest.mock import AsyncMock, Mock
     from fastapi import FastAPI, Request
-    from app.api import spaces
+    from app.api import space_files, spaces
 
     owner, stranger, space_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
     upload_id = str(uuid.uuid4())
@@ -355,14 +344,14 @@ async def test_file_upload_progress_is_scoped_to_the_owner_and_cleared(monkeypat
     async def get_user(request: Request):
         return SimpleNamespace(id=stranger if request.headers.get("x-test-user") == "stranger" else owner)
 
-    monkeypatch.setattr(spaces, "_get_owned_space", AsyncMock(return_value=SimpleNamespace(id=space_id)))
-    monkeypatch.setattr(spaces, "stage_space_file", fake_stage)
+    monkeypatch.setattr(space_files, "_get_owned_space", AsyncMock(return_value=SimpleNamespace(id=space_id)))
+    monkeypatch.setattr(space_files, "stage_space_file", fake_stage)
     async def queued(*args):
         assert args == (source_id, str(owner))
         db.commit.assert_awaited_once()
         return True
     enqueue = AsyncMock(side_effect=queued)
-    monkeypatch.setattr(spaces, "enqueue_file_index", enqueue)
+    monkeypatch.setattr(space_files, "enqueue_file_index", enqueue)
     app = FastAPI()
     app.include_router(spaces.router, prefix="/api")
     app.dependency_overrides[spaces.get_current_user] = get_user

@@ -13,9 +13,9 @@ from app.core.embeddings import get_embedding
 from app.services.memory_service import (
     save_fact_with_arbitration,
     delete_memory_with_tombstone,
-    _mark_profile_dirty,
-    _sync_active_flag,
 )
+from app.services.memory_profiles import mark_profile_dirty
+from app.services.memory_evidence import sync_active_flag
 from app.services.space_progress import (
     clear_space_progress,
     list_space_progress,
@@ -263,10 +263,10 @@ async def update_memory(
 
     mem.updated_at = datetime.now(timezone.utc)
     # Fix #11: ensure is_active always reflects status (guards against prior drift)
-    _sync_active_flag(mem)
-    await _mark_profile_dirty(db, current_user.id, old_space_id)
+    sync_active_flag(mem)
+    await mark_profile_dirty(db, current_user.id, old_space_id)
     if mem.space_id:
-        await _mark_profile_dirty(db, current_user.id, mem.space_id)
+        await mark_profile_dirty(db, current_user.id, mem.space_id)
 
     await db.commit()
     return {

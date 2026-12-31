@@ -1,72 +1,28 @@
-"""Short-lived, in-memory code snapshots. No archive paths are written to disk."""
+"""Use GitHub's index for discovery and verify lines against the attached branch."""
 import asyncio
-from bisect import bisect_right
-from collections import OrderedDict
-from dataclasses import dataclass
-import weakref
-import shutil
-import subprocess
+from dataclasses import dataclass, field
+from heapq import nsmallest
+import re
 from urllib.parse import quote
 
-from app.services.source_sync import extract_tar_gz_entries, should_index_repo_path
+import httpx
 
-MAX_CACHE_BYTES = 96 * 1024 * 1024
-MAX_ENTRIES = 8
-CACHE_SECONDS = 300
+from app.services.github_client import GitHubApiError, GitHubClient
+from app.services.source_sync import MAX_REPO_FILE_BYTES, should_index_repo_path
 
-
-@dataclass
-class Snapshot:
-    files: dict[str, bytes]
-    size: int
+MAX_CANDIDATES = 5
+MAX_FALLBACK_FILES = 3
+API_ERRORS = (GitHubApiError, httpx.HTTPError, ValueError, TimeoutError)
 
 
-def _snapshot(archive: bytes, prefix: str) -> Snapshot:
-    files = extract_tar_gz_entries(
-        archive, lambda path, size: should_index_repo_path(path, size, prefix)
-    )
-    text = {}
-    for path, raw in files.items():
-        if not raw or b"\x00" in raw:
-            continue
-        data = raw.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
-        text[path] = data if data.endswith(b"\n") else data + b"\n"
-    return Snapshot(text, sum(map(len, text.values())))
-
-
-class SnapshotCache:
-    def __init__(self):
-        self.items = OrderedDict()
-        self.locks = [asyncio.Lock() for _ in range(16)]
-        # Bound transient archive and decompression buffers per worker.
-        self.download_slots = asyncio.Semaphore(2)
-
-    def _expire(self, key, snapshot):
-        if snapshot is not None and self.items.get(key) is snapshot:
-            self.items.pop(key)
-
-    async def get(self, data, sha):
-        # Authorization and branch resolution run before every cache lookup.
-        key = (data["scope"], data["owner"], data["repo"], data["path_prefix"], sha)
-        async with self.locks[hash(key) % len(self.locks)]:
-            if key in self.items:
-                self.items.move_to_end(key)
-                return self.items[key]
-            async with self.download_slots:
-                archive = await data["client"].download_tarball(
-                    data["owner"], data["repo"], sha, token=data["token"]
-                )
-                snapshot = await asyncio.to_thread(_snapshot, archive, data["path_prefix"])
-            self.items[key] = snapshot
-            while len(self.items) > MAX_ENTRIES or sum(s.size for s in self.items.values()) > MAX_CACHE_BYTES:
-                self.items.popitem(last=False)
-            # Do not keep evicted snapshots alive through timer callbacks.
-            ref = weakref.ref(snapshot)
-            asyncio.get_running_loop().call_later(CACHE_SECONDS, lambda: self._expire(key, ref()))
-            return snapshot
-
-
-snapshots = SnapshotCache()
+@dataclass(frozen=True)
+class RepositoryContext:
+    client: GitHubClient
+    owner: str
+    repo: str
+    branch: str
+    path_prefix: str
+    token: str | None = field(repr=False)
 
 
 def in_scope(path: str, prefix: str) -> bool:
@@ -74,52 +30,139 @@ def in_scope(path: str, prefix: str) -> bool:
             and (not prefix or path == prefix or path.startswith(prefix + "/")))
 
 
-def _matches(content: bytes, query: str, limit: int):
-    rg = shutil.which("rg")
-    if rg:
-        # Literal search over stdin only. No shell, file paths or regex from the model.
-        result = subprocess.run(
-            [rg, "--no-config", "--color=never", "-n", "-i", "-F", "-m", str(limit),
-             "--", query, "-"], input=content, capture_output=True, timeout=8,
-        )
-        if result.returncode not in (0, 1):
-            raise ValueError("Repository search failed.")
-        for row in result.stdout.split(b"\n"):
-            if row:
-                number, _, line = row.partition(b":")
-                yield int(number), line
-    else:
-        from io import BytesIO
-        needle = query.casefold()
-        for number, line in enumerate(BytesIO(content), 1):
-            if needle in line.decode("utf-8", "replace").casefold():
-                yield number, line.rstrip(b"\n")
-                limit -= 1
-                if not limit:
-                    break
+def _eligible(name: str, path: str, size: int = 0) -> bool:
+    return in_scope(name, path) and should_index_repo_path(name, size)
 
 
-def search(snapshot: Snapshot, repo: str, sha: str, path: str, query: str, limit: int):
-    # One rg invocation. Map its line numbers back to the original files.
-    paths, starts, parts = [], [], []
-    start = 1
-    for name, data in snapshot.files.items():
-        if path and not in_scope(name, path):
+async def _candidates(data: RepositoryContext, path: str, query: str) -> tuple[list[str], bool, str | None]:
+    client, owner, repo, token = data.client, data.owner, data.repo, data.token
+    if not token:
+        return [], True, "Code search requires a connected GitHub account."
+    try:
+        async with asyncio.timeout(12):
+            meta = await client.get_repo(owner, repo, token=token)
+            if meta["default_branch"] != data.branch:
+                return [], True, "GitHub indexes only the default branch."
+            result = await client.search_code(owner, repo, query, path=path, token=token, limit=MAX_CANDIDATES)
+    except API_ERRORS as exc:
+        status = getattr(exc, "status", None)
+        return [], True, f"GitHub code search unavailable ({status})." if status else "GitHub code search unavailable."
+
+    paths = []
+    for item in result["items"][:MAX_CANDIDATES]:
+        if not isinstance(item, dict):
             continue
-        paths.append(name)
-        starts.append(start)
-        parts.append(data)
-        start += data.count(b"\n")
-    hits = []
-    for number, raw in _matches(b"".join(parts), query, limit + 1):
-        index = bisect_right(starts, number) - 1
-        name = paths[index]
-        line = number - starts[index] + 1
-        text = raw.decode("utf-8", "replace")
-        offset = max(0, text.casefold().find(query.casefold()) - 100)
-        hits.append({
-            "path": name, "line": line, "text": text[offset:offset + 400],
-            "url": f"https://github.com/{repo}/blob/{sha}/{quote(name)}#L{line}",
-        })
-    return {"repo": repo, "commit": sha, "files_searched": len(paths),
-            "matches": hits[:limit], "truncated": len(hits) > limit}
+        repository = item.get("repository") or {}
+        name = item.get("path")
+        if (isinstance(repository, dict) and str(repository.get("full_name")).lower() == f"{owner}/{repo}".lower()
+                and isinstance(name, str) and _eligible(name, path) and name not in paths):
+            paths.append(name)
+    partial = (bool(result.get("incomplete_results")) or len(result["items"]) > len(paths)
+               or result.get("total_count", 0) > len(paths))
+    return paths, partial, None
+
+
+async def _live_paths(data: RepositoryContext, sha: str, path: str, query: str, checked: set[str]) -> list[str]:
+    tree = await data.client.get_recursive_tree(data.owner, data.repo, sha, token=data.token)
+    terms = set(re.findall(r"\w{2,}", query.casefold()))
+
+    def rank(name):
+        lower = name.casefold()
+        return (-sum(term in lower for term in terms), not lower.startswith("readme"), name.count("/"), name)
+
+    names = (
+        e["path"] for e in tree["tree"]
+        if e.get("type") == "blob" and e.get("mode") != "120000" and e["path"] not in checked
+        and _eligible(e["path"], path, e.get("size") or 0)
+    )
+    return nsmallest(MAX_FALLBACK_FILES, names, key=rank)
+
+
+async def _read_candidate(repo: RepositoryContext, sha: str, name: str) -> str | None:
+    try:
+        async with asyncio.timeout(8):
+            raw = await repo.client.get_file_at_ref(
+                repo.owner, repo.repo, name, sha, token=repo.token, max_bytes=MAX_REPO_FILE_BYTES,
+            )
+    except API_ERRORS:
+        return None
+    if "\x00" in raw:
+        return None
+    return raw.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _snippet(line: str, needle: str) -> str | None:
+    folded = line.casefold()
+    pos = folded.find(needle)
+    if pos < 0:
+        return None
+    # A single source character can occupy several case-folded positions.
+    if len(folded) != len(line):
+        offset = 0
+        for index, char in enumerate(line):
+            offset += len(char.casefold())
+            if offset > pos:
+                pos = index
+                break
+    start = max(0, pos - 100)
+    return line[start:start + 400]
+
+
+@dataclass
+class SearchBatch:
+    matches: list[dict] = field(default_factory=list)
+    files_searched: int = 0
+    truncated: bool = False
+
+
+async def _verify(repo: RepositoryContext, sha: str, paths: list[str], query: str, limit: int) -> SearchBatch:
+    texts = await asyncio.gather(*(_read_candidate(repo, sha, name) for name in paths))
+    batch = SearchBatch()
+    needle = query.casefold()
+    for name, text in zip(paths, texts):
+        if text is None:
+            batch.truncated = True
+            continue
+        batch.files_searched += 1
+        for number, line in enumerate(text.split("\n"), 1):
+            snippet = _snippet(line, needle)
+            if snippet is None:
+                continue
+            if len(batch.matches) == limit:
+                batch.truncated = True
+                return batch
+            batch.matches.append({
+                "path": name, "line": number, "text": snippet,
+                "url": f"https://github.com/{repo.owner}/{repo.repo}/blob/{sha}/{quote(name)}#L{number}",
+            })
+    return batch
+
+
+def _result(repo: RepositoryContext, sha: str, batch: SearchBatch, reason: str | None) -> dict:
+    result = {
+        "repo": f"{repo.owner}/{repo.repo}", "branch": repo.branch, "commit": sha,
+        "files_searched": batch.files_searched, "matches": batch.matches,
+        "truncated": batch.truncated, "method": "live" if reason else "github_search",
+    }
+    if reason:
+        result["fallback"] = reason
+    if batch.truncated:
+        result["next_step"] = "Partial results. Use github_list_tree and github_read_file to check other paths."
+    return result
+
+
+async def search(repo: RepositoryContext, sha: str, path: str, query: str, limit: int) -> dict:
+    paths, partial, reason = await _candidates(repo, path, query)
+    indexed = await _verify(repo, sha, paths, query, limit)
+    if indexed.matches:
+        indexed.truncated |= partial
+        return _result(repo, sha, indexed, None)
+
+    try:
+        live_paths = await _live_paths(repo, sha, path, query, set(paths))
+    except API_ERRORS:
+        return {"error": "Live tree unavailable. Try github_read_file with a known path."}
+    live = await _verify(repo, sha, live_paths, query, limit)
+    live.files_searched += indexed.files_searched
+    live.truncated = True
+    return _result(repo, sha, live, reason or "No indexed matches verified at this commit.")

@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "check:sizes": "node scripts/check-source-sizes.mjs",
     "dev": "./dev.sh",
     "prod": "./prod.sh",
     "start": "./prod.sh",
