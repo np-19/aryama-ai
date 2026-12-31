@@ -230,24 +230,11 @@ class Settings(BaseSettings):
     E2B_TEMPLATE: str = "code-interpreter"
     E2B_TIMEOUT_SECONDS: int = Field(default=60, ge=15, le=300)
 
-    # Office Preview & Remote LibreOffice (Gotenberg)
+    # Office Preview
     OFFICE_PREVIEW_MODE: Literal["sandbox", "direct"] = "sandbox"
-    GOTENBERG_URL: str = ""
-    GOTENBERG_USERNAME: str = ""
-    GOTENBERG_PASSWORD: SecretStr = SecretStr("")
-    GOTENBERG_TIMEOUT_SECONDS: float = Field(default=30.0, gt=0, le=120)
 
     @model_validator(mode="after")
     def validate_cloud_backends(self):
-        if self.GOTENBERG_URL:
-            url = urlsplit(self.GOTENBERG_URL)
-            if (url.scheme not in {"http", "https"} or not url.hostname or url.port == 0
-                    or url.username is not None or url.query or url.fragment
-                    or any(c.isspace() for c in self.GOTENBERG_URL)):
-                raise ValueError("GOTENBERG_URL must be an HTTP(S) URL without credentials, query or fragment.")
-            self.GOTENBERG_URL = self.GOTENBERG_URL.rstrip("/")
-        if bool(self.GOTENBERG_USERNAME) != bool(self.GOTENBERG_PASSWORD.get_secret_value()):
-            raise ValueError("Set GOTENBERG_USERNAME and GOTENBERG_PASSWORD together, or leave both empty.")
         if self.CODE_EXEC_BACKEND == "e2b" and not self.E2B_API_KEY.get_secret_value().strip():
             raise ValueError("CODE_EXEC_BACKEND=e2b requires E2B_API_KEY.")
         return self

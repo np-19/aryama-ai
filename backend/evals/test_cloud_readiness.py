@@ -2,7 +2,6 @@ from io import BytesIO
 from pathlib import Path
 import sys
 from types import ModuleType, SimpleNamespace
-import zipfile
 
 import asyncpg.connect_utils as pg_connect_utils
 from fastapi import Response
@@ -100,7 +99,7 @@ def test_cookie_and_cors_settings_and_auth_cookie_helpers(monkeypatch):
     assert "httponly" in clear_header
 
 
-def test_office_preview_direct_and_gotenberg(monkeypatch):
+def test_office_preview_direct_and_sandbox_render(monkeypatch):
     wb = Workbook()
     wb.active.append(["quarter", "revenue"])
     wb.active.append(["Q1", 1200])
@@ -117,11 +116,8 @@ def test_office_preview_direct_and_gotenberg(monkeypatch):
         _env_file=None,
         GEMINI_API_KEY="test",
         OFFICE_PREVIEW_MODE="direct",
-        GOTENBERG_URL="https://gotenberg.example.com/",
-        GOTENBERG_USERNAME="admin",
-        GOTENBERG_PASSWORD="secret",
     )
-    assert cfg.GOTENBERG_URL == "https://gotenberg.example.com"
+    assert not hasattr(cfg, "GOTENBERG_URL")
     monkeypatch.setattr(office_preview, "settings", cfg)
     monkeypatch.setattr(
         office_preview,
@@ -134,38 +130,74 @@ def test_office_preview_direct_and_gotenberg(monkeypatch):
     pptx_pages = office_preview.office_data(pptx_buf.getvalue(), "pptx")
     assert "Quarterly Review" in pptx_pages[0]
 
-    calls = []
+    assert "ARYAMA_OUTPUT_DIR" in office_preview._RENDER
+    assert 'shutil.which("libreoffice")' in office_preview._RENDER
 
-    def fake_post(url, *, files, auth, timeout):
-        calls.append((url, auth, timeout, files["files"][0]))
-        return SimpleNamespace(status_code=200, content=b"%PDF-1.7\n%mock")
+    from app.tools import sandbox_backends
 
-    monkeypatch.setattr(office_preview.httpx, "post", fake_post)
-    assert office_preview.office_data(pptx_buf.getvalue(), "pptx", render=True) == b"%PDF-1.7\n%mock"
-    assert calls == [("https://gotenberg.example.com/forms/libreoffice/convert", ("admin", "secret"), 30.0, "input.pptx")]
-
-    zip_buf = BytesIO()
-    with zipfile.ZipFile(zip_buf, "w") as zf:
-        zf.writestr("input.pdf", b"%PDF-1.4\n%zipped")
-    monkeypatch.setattr(
-        office_preview.httpx,
-        "post",
-        lambda *_a, **_kw: SimpleNamespace(status_code=200, content=zip_buf.getvalue()),
+    e2b_cfg = Settings(
+        _env_file=None,
+        GEMINI_API_KEY="test",
+        OFFICE_PREVIEW_MODE="direct",
+        CODE_EXEC_BACKEND="e2b",
+        E2B_API_KEY="e2b_test_key",
+        E2B_TEMPLATE="aryama-office",
     )
-    assert office_preview.office_data(pptx_buf.getvalue(), "pptx", render=True) == b"%PDF-1.4\n%zipped"
+    monkeypatch.setattr(office_preview, "settings", e2b_cfg)
+    monkeypatch.setattr(code_executor, "settings", e2b_cfg)
+    monkeypatch.setattr(sandbox_backends, "settings", e2b_cfg)
+    monkeypatch.undo()
 
-    monkeypatch.setattr(
-        office_preview.httpx,
-        "post",
-        lambda *_a, **_kw: SimpleNamespace(status_code=500, content=b"error"),
-    )
-    with pytest.raises(ValueError, match="Gotenberg"):
-        office_preview.office_data(pptx_buf.getvalue(), "pptx", render=True)
+    # Re-apply targeted settings patches cleanly for E2B render verification.
+    monkeypatch.setattr(office_preview, "settings", e2b_cfg)
+    monkeypatch.setattr(code_executor, "settings", e2b_cfg)
+    monkeypatch.setattr(sandbox_backends, "settings", e2b_cfg)
 
-    with pytest.raises(ValidationError):
-        Settings(_env_file=None, GEMINI_API_KEY="test", GOTENBERG_URL="ftp://bad.example.com")
-    with pytest.raises(ValidationError):
-        Settings(_env_file=None, GEMINI_API_KEY="test", GOTENBERG_USERNAME="only-user")
+    written: dict[str, bytes] = {}
+    seen_envs: dict[str, str] = {}
+
+    class FakeFiles:
+        def write(self, path, data):
+            written[path] = data.encode("utf-8") if isinstance(data, str) else bytes(data)
+
+        def list(self, directory):
+            if directory == "/tmp/aryama/output":
+                return [SimpleNamespace(name="0.pdf", path="/tmp/aryama/output/0.pdf", is_dir=False)]
+            return []
+
+        def read(self, path, format="text"):
+            if path == "/tmp/aryama/output/0.pdf":
+                return b"%PDF-1.7\n%e2b-libreoffice"
+            raise FileNotFoundError(path)
+
+    class FakeCommands:
+        def run(self, cmd, **kwargs):
+            if "mkdir -p" in cmd:
+                return SimpleNamespace(exit_code=0, stdout="", stderr="")
+            seen_envs.update(kwargs["envs"])
+            return SimpleNamespace(exit_code=0, stdout="", stderr="")
+
+    class FakeSandbox:
+        files = FakeFiles()
+        commands = FakeCommands()
+
+        @classmethod
+        def create(cls, **kwargs):
+            assert kwargs["template"] == "aryama-office"
+            return cls()
+
+        def kill(self):
+            pass
+
+    fake_mod = ModuleType("e2b")
+    fake_mod.Sandbox = FakeSandbox
+    monkeypatch.setitem(sys.modules, "e2b", fake_mod)
+
+    rendered = office_preview.office_data(pptx_buf.getvalue(), "pptx", render=True)
+    assert rendered == b"%PDF-1.7\n%e2b-libreoffice"
+    assert "/tmp/aryama/input/0.pptx" in written
+    assert seen_envs["ARYAMA_OUTPUT_DIR"] == "/tmp/aryama/output"
+    assert b"ARYAMA_OUTPUT_DIR" in written["/tmp/aryama/work/script.py"]
 
 
 def test_e2b_settings_and_mocked_execution(monkeypatch):

@@ -2,24 +2,25 @@
 
 Aryama AI can run across a split free-tier stack without a credit card while keeping all features (chat, SSE streaming, Spaces, RAG/pgvector, memory, OCR, PDF visual inspection, Office previews/visuals, and isolated Python execution).
 
-> **Why E2B / Gotenberg / Direct Mode are used in the cloud:** Managed container PaaS hosts (Render, Railway, ClawCloud Run) block nested Linux user/mount namespaces (`CLONE_NEWUSER`) at the host kernel/seccomp layer, so `bwrap --unshare-all` cannot run inside those containers. Setting `CODE_EXEC_BACKEND=e2b`, `OFFICE_PREVIEW_MODE=direct`, and `GOTENBERG_URL` routes Python execution and Office rendering to cloud-compatible backends while keeping local `bwrap` as the default for local Linux or full VM hosts.
+> **Why E2B and Direct Mode are used in the cloud:** Managed container PaaS hosts (Render, Railway, ClawCloud Run) block nested Linux user/mount namespaces (`CLONE_NEWUSER`) at the host kernel/seccomp layer, so `bwrap --unshare-all` cannot run inside those containers. Setting `CODE_EXEC_BACKEND=e2b` and `OFFICE_PREVIEW_MODE=direct` routes Python execution and LibreOffice visual rendering (`mode="visual"`) to E2B Firecracker microVMs while keeping local `bwrap` as the default for local Linux or full VM hosts.
 
 ## Architecture
 
 | Role | Provider | Container / Target |
 | --- | --- | --- |
 | Frontend SPA | Cloudflare Pages | `frontend/` (`npm run build`, output `dist`) |
-| FastAPI API + Poppler | Render Free Web Service | `backend/Dockerfile.api` |
-| Background Worker | Railway Free Plan (1 service) | `backend/Dockerfile.worker` |
-| LibreOffice Visuals | ClawCloud Run | `gotenberg/gotenberg:8` |
-| Python Code Sandbox | E2B Hobby | `CODE_EXEC_BACKEND=e2b` |
+| FastAPI API + Poppler | Render Free Web Service (or ClawCloud Run) | `backend/Dockerfile.api` |
+| Background Worker | ClawCloud Run | `backend/Dockerfile.worker` |
+| Python Sandbox + LibreOffice Visuals | E2B Hobby (custom template) | `CODE_EXEC_BACKEND=e2b` |
 | PostgreSQL + pgvector | Neon Free | `DATABASE_URL` |
 | Redis / BullMQ | Aiven for Valkey Free | `REDIS_URL` |
-| Private File Storage | Backblaze B2 (10 GB free) | `STORAGE_DRIVER=s3` |
+| Private File Storage | Railway Storage Buckets | `STORAGE_DRIVER=s3` |
 | Embeddings | Cloudflare Workers AI | `CLOUDFLARE_ACCOUNT_ID` + `CLOUDFLARE_API_TOKEN` |
 | Primary LLM | Google AI Studio (Gemini) | `GEMINI_API_KEY` |
 
-Provision **Aiven for Valkey** first (its free tier assigns a region automatically), then pick the closest region on Neon, Render, Railway, and ClawCloud Run.
+Provision **Aiven for Valkey** first (its free tier assigns a region automatically), then pick the closest region on Neon, Railway, Render, and ClawCloud Run.
+
+> **Railway Free plan note:** Railway gives a one-time \$5 trial credit for 30 days, then drops to **\$1/month** on the ongoing Free plan. That \$1/month easily covers Railway Storage Buckets (\$0.015/GB-month, free API ops, free egress, up to 10 GB on Free), so keep your always-on Background Worker on **ClawCloud Run** instead of the same Railway Free account.
 
 > **Plugging in another Python sandbox SDK:** All sandbox staging, output/size validation, and plot routing live in [code_executor.py](backend/app/tools/code_executor.py), while provider drivers live in [sandbox_backends.py](backend/app/tools/sandbox_backends.py). Implement `SandboxDriver` and register it with `register_sandbox_driver(...)` to add Vercel Sandbox, Daytona, Blaxel, or Modal without duplicating guardrails.
 
@@ -28,9 +29,9 @@ Provision **Aiven for Valkey** first (its free tier assigns a region automatical
 ### 1. Frontend (Cloudflare Pages)
 - Build command: `npm ci && npm run build` (root directory: `frontend`)
 - Output directory: `dist`
-- `VITE_API_BASE_URL=https://<your-render-api>.onrender.com`
+- `VITE_API_BASE_URL=https://<your-api-host>`
 
-### 2. API Service (Render Free · `backend/Dockerfile.api`)
+### 2. API Service (Render Free or ClawCloud Run · `backend/Dockerfile.api`)
 Set Root Directory to `backend` and Dockerfile Path to `Dockerfile.api`.
 - `ENV=production`
 - `FRONTEND_URL=https://<your-site>.pages.dev`
@@ -43,31 +44,39 @@ Set Root Directory to `backend` and Dockerfile Path to `Dockerfile.api`.
 - `DB_MAX_OVERFLOW=5`
 - `REDIS_URL=<Aiven Valkey rediss://...>`
 - `STORAGE_DRIVER=s3`
-- `S3_ENDPOINT_URL=https://s3.<region>.backblazeb2.com`
-- `S3_REGION=<b2-region>`
-- `S3_BUCKET=<bucket-name>`
-- `S3_ACCESS_KEY_ID=<b2-key-id>`
-- `S3_SECRET_ACCESS_KEY=<b2-app-key>`
-- `S3_ADDRESSING_STYLE=path`
+- `S3_ENDPOINT_URL=https://t3.storageapi.dev`
+- `S3_REGION=auto`
+- `S3_BUCKET=<railway-bucket-name>`
+- `S3_ACCESS_KEY_ID=<railway-bucket-access-key>`
+- `S3_SECRET_ACCESS_KEY=<railway-bucket-secret-key>`
+- `S3_ADDRESSING_STYLE=virtual`
 - `OFFICE_PREVIEW_MODE=direct`
-- `GOTENBERG_URL=https://<your-gotenberg>.clawcloudrun.com`
-- `GOTENBERG_USERNAME=<username>` (if basic auth enabled)
-- `GOTENBERG_PASSWORD=<password>`
 - `CODE_EXEC_BACKEND=e2b`
 - `E2B_API_KEY=<e2b-api-key>`
-- `E2B_TEMPLATE=code-interpreter`
+- `E2B_TEMPLATE=aryama-office`
 - `GEMINI_API_KEY=<gemini-api-key>`
 - `CLOUDFLARE_ACCOUNT_ID=<cf-account-id>`
 - `CLOUDFLARE_API_TOKEN=<cf-api-token>`
 
-### 3. Background Worker (Railway Free · `backend/Dockerfile.worker`)
+### 3. Background Worker (ClawCloud Run · `backend/Dockerfile.worker`)
 Set Root Directory to `backend` and Dockerfile Path to `Dockerfile.worker`.
 Share the same `DATABASE_URL`, `DB_POOL_SIZE=3`, `DB_MAX_OVERFLOW=5`, `REDIS_URL`, `STORAGE_DRIVER` / `S3_*`, `OFFICE_PREVIEW_MODE=direct`, `GEMINI_API_KEY`, `CLOUDFLARE_*`, `JWT_SECRET`, and `INTEGRATIONS_ENCRYPTION_KEY` as the API service, plus:
 - `ENV=production`
 - `SPACE_FILE_INDEX_CONCURRENCY=1`
 
-### 4. Gotenberg / LibreOffice (ClawCloud Run)
-Deploy image `gotenberg/gotenberg:8` (~0.5 vCPU, 1 GB RAM) on port `3000` with:
-- `GOTENBERG_API_ENABLE_BASIC_AUTH=true`
-- `GOTENBERG_API_BASIC_AUTH_USERNAME=<username>`
-- `GOTENBERG_API_BASIC_AUTH_PASSWORD=<password>`
+### 4. E2B Custom Template (Python + LibreOffice Visuals)
+To support `read_space_source(mode="visual")` on `.docx`, `.xlsx`, and `.pptx` files inside E2B, build a custom template once using the E2B Python SDK (`pip install e2b` locally with `E2B_API_KEY` set):
+
+```python
+from e2b import Template
+
+template = (
+    Template()
+    .from_template("code-interpreter-v1")
+    .run_cmd("apt-get update && apt-get install -y --no-install-recommends libreoffice-nogui fonts-dejavu fonts-liberation && rm -rf /var/lib/apt/lists/*")
+)
+
+Template.build(template, alias="aryama-office", cpu_count=2, memory_mb=2048)
+```
+
+Then set `E2B_TEMPLATE=aryama-office` on the API service.

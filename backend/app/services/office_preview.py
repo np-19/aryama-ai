@@ -1,15 +1,10 @@
-"""Bounded Office text previews and visual conversion (local Bubblewrap or remote Gotenberg)."""
+"""Bounded Office text previews and visual conversion via local or remote Python sandboxes."""
 from io import BytesIO
 from itertools import islice
 import json
-import zipfile
-
-import httpx
 
 from app.core.config import settings
 from app.tools.code_executor import execute_python_code
-
-_MAX_OFFICE_PDF_BYTES = 50 * 1024 * 1024
 
 _PREVIEW = """
 import json, aryama
@@ -43,10 +38,12 @@ aryama.write("pages.json", json.dumps(pages))
 """
 
 _RENDER = """
-import aryama, subprocess
-subprocess.run(["/usr/bin/libreoffice", "-env:UserInstallation=file:///tmp/office",
-                "--headless", "--convert-to", "pdf", "--outdir", "/output",
-                aryama.files()[0]["path"]], check=True, timeout=10)
+import aryama, os, shutil, subprocess
+office_bin = shutil.which("libreoffice") or shutil.which("soffice") or "/usr/bin/libreoffice"
+out_dir = os.environ.get("ARYAMA_OUTPUT_DIR", "/output")
+subprocess.run([office_bin, "-env:UserInstallation=file:///tmp/office",
+                "--headless", "--convert-to", "pdf", "--outdir", out_dir,
+                aryama.files()[0]["path"]], check=True, timeout=12)
 """
 
 
@@ -90,51 +87,10 @@ def _extract_office_pages_direct(data: bytes, extension: str) -> list[str]:
     return pages
 
 
-def _extract_pdf_bytes(content: bytes) -> bytes:
-    if len(content) > _MAX_OFFICE_PDF_BYTES:
-        raise ValueError("Converted PDF exceeds size limit.")
-    if content.startswith(b"%PDF-"):
-        return content
-    if content.startswith(b"PK"):
-        with zipfile.ZipFile(BytesIO(content)) as archive:
-            for info in archive.infolist():
-                if info.is_dir() or not info.filename.lower().endswith(".pdf"):
-                    continue
-                if info.file_size > _MAX_OFFICE_PDF_BYTES:
-                    raise ValueError("Converted PDF exceeds size limit.")
-                pdf_bytes = archive.read(info.filename)
-                if len(pdf_bytes) <= _MAX_OFFICE_PDF_BYTES and pdf_bytes.startswith(b"%PDF-"):
-                    return pdf_bytes
-    raise ValueError("Expected PDF output from Gotenberg.")
-
-
-def _render_via_gotenberg(data: bytes, extension: str) -> bytes:
-    auth = (
-        (settings.GOTENBERG_USERNAME, settings.GOTENBERG_PASSWORD.get_secret_value())
-        if settings.GOTENBERG_USERNAME
-        else None
-    )
-    try:
-        response = httpx.post(
-            f"{settings.GOTENBERG_URL}/forms/libreoffice/convert",
-            files={"files": (f"input.{extension}", data, "application/octet-stream")},
-            auth=auth,
-            timeout=settings.GOTENBERG_TIMEOUT_SECONDS,
-        )
-        if response.status_code != 200:
-            raise ValueError(f"Gotenberg returned HTTP {response.status_code}")
-        return _extract_pdf_bytes(response.content)
-    except (httpx.HTTPError, zipfile.BadZipFile, ValueError) as exc:
-        raise ValueError("Office visual conversion failed. Check the Gotenberg service configuration.") from exc
-
-
 def office_data(data, extension, *, render=False):
     if extension not in {"xlsx", "pptx", "docx"}:
         raise ValueError("Unsupported office type")
-    if render:
-        if settings.GOTENBERG_URL:
-            return _render_via_gotenberg(data, extension)
-    elif settings.OFFICE_PREVIEW_MODE == "direct":
+    if not render and settings.OFFICE_PREVIEW_MODE == "direct":
         return _extract_office_pages_direct(data, extension)
 
     outputs = {}
