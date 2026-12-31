@@ -13,7 +13,12 @@ GUEST_ALLOWED_TOOLS = frozenset({
 ToolScope = Literal["public", "web", "documents", "github", "memory", "history", "progress", "results", "ui"]
 
 
+WorkspaceAccess = Literal["none", "staged", "runtime"]
+
+
 class ToolDefinition(BaseModel):
+    workspace: WorkspaceAccess = "none"
+    direct: bool = True
     name: str
     description: str
     parameters_schema: Dict[str, Any]
@@ -38,6 +43,8 @@ class ToolRegistry:
         timeout_seconds: float = 10.0,
         scope: ToolScope = "public",
         free_once_by: str | None = None,
+        workspace: WorkspaceAccess = "none",
+        direct: bool = True,
         format_result: Callable[[Any], Any] | None = None,
     ):
         """Decorator to register a function as an agent tool with Pydantic parameter schema."""
@@ -74,6 +81,8 @@ class ToolRegistry:
             self._definitions[name] = ToolDefinition(
                 name=name,
                 scope=scope,
+                workspace=workspace,
+                direct=direct,
                 description=description,
                 parameters_schema=clean_schema,
                 parameters_model=parameters_model,
@@ -101,6 +110,8 @@ class ToolRegistry:
         """Exports tools in Gemini FunctionDeclaration format."""
         declarations = []
         for defn in self.definitions(for_guest):
+            if not defn.direct:
+                continue
             declarations.append({
                 "name": defn.name,
                 "description": defn.description,

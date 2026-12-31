@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import selectors
 import site
+import socket
 import stat
 import subprocess
 import sys
@@ -12,6 +13,7 @@ import time
 from typing import Protocol
 
 from app.core.config import BASE_DIR, settings
+from app.tools.e2b_reads import run_interactive
 
 _ARYAMA_HELPER = BASE_DIR / "sandbox/python/aryama.py"
 _MAX_IMAGE_FILE_BYTES = 50 * 1024 * 1024
@@ -28,6 +30,7 @@ class SandboxRequest:
     collect_images: bool
     collect_images_on_error: bool
     image_extensions: frozenset[str]
+    channel: socket.socket | None = None
 
 
 @dataclass
@@ -154,7 +157,7 @@ class BwrapSandboxDriver:
 
                 with subprocess.Popen(
                     self._command(work, request.prefix),
-                    stdin=subprocess.DEVNULL,
+                    stdin=request.channel if request.channel is not None else subprocess.DEVNULL,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
                     env={},
@@ -222,6 +225,7 @@ class E2BSandboxDriver:
                 api_key=settings.E2B_API_KEY.get_secret_value(),
                 timeout=settings.E2B_TIMEOUT_SECONDS,
                 allow_internet_access=False,
+                network={"allow_public_traffic": False},
             )
             sandbox.commands.run(
                 f"mkdir -p {self._work} {self.input_dir} {self.output_dir} "
@@ -242,12 +246,12 @@ class E2BSandboxDriver:
                 "PYTHONPATH": self._work,
             }
             try:
-                cmd = sandbox.commands.run(
-                    f"python3 {self._work}/_runner.py",
-                    cwd=self._work,
-                    envs=envs,
-                    timeout=request.timeout_seconds,
-                )
+                command = f"python3 {self._work}/_runner.py"
+                options = dict(cwd=self._work, envs=envs, timeout=request.timeout_seconds)
+                if request.channel is not None:
+                    cmd = run_interactive(sandbox.commands, command, request, **options)
+                else:
+                    cmd = sandbox.commands.run(command, **options)
                 exit_code = int(getattr(cmd, "exit_code", 0))
                 stdout = getattr(cmd, "stdout", "")
                 stderr = getattr(cmd, "stderr", "")

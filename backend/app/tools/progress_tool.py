@@ -170,6 +170,7 @@ async def update_space_progress(
 
 @tool_registry.register(
     name="get_space_progress",
+    workspace="runtime",
     scope="progress",
     description="Read the current Space's tracked topics, statuses, notes, and next steps.",
     parameters_model=GetSpaceProgressInput,

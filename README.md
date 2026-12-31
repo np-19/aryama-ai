@@ -13,26 +13,23 @@ See the [architecture guide](ARCHITECTURE.md) for runtime boundaries, persistenc
 
 ## Local setup
 
-You need Python 3.12+, Node.js 24+, npm, Docker Compose, and a Gemini API key. The Python execution tool requires Linux and `bwrap` (bubblewrap). Install Poppler for PDF page inspection and headless LibreOffice for Office visual previews. See the [code workspace](ARCHITECTURE.md#7-hybrid-code-execution-and-file-inspection) for staged inputs and private downloads.
+You need Docker with Compose, cloud PostgreSQL (with `pgvector`), Redis/Valkey, S3-compatible storage, and a Gemini API key (see [DEPLOYMENT.md](DEPLOYMENT.md) for the free-tier cloud setup).
 
 From the repository root:
 
 ```bash
-npm --prefix frontend ci
-python3 -m venv backend/.venv
-backend/.venv/bin/python -m pip install -r backend/requirements.txt
 cp -n backend/.env.example backend/.env
 ```
 
-Set `GEMINI_API_KEY` and a private `JWT_SECRET` in `backend/.env`. The sample database connection matches the Compose services. Uploads default to local disk. See [private storage setup](backend/README.md#private-upload-storage) for S3-compatible buckets and migration steps.
+Configure `DATABASE_URL`, `REDIS_URL`, `STORAGE_DRIVER=s3` (with `S3_*`), `GEMINI_API_KEY`, and `JWT_SECRET` in `backend/.env`. Then start the full stack locally with one command:
 
 ```bash
-npm run dev
+docker compose up --build
 ```
 
-The launcher starts PostgreSQL with pgvector and Redis, then runs FastAPI with reload, the worker for memory, source sync, file indexing and embedding recovery, and the Vite frontend. Open [the workspace](http://localhost:5173) or [the API docs](http://localhost:8000/docs).
+Use `docker compose up` on subsequent runs when no dependencies or source files changed. Root [docker-compose.yml](docker-compose.yml) builds three production-like containers (`api`, `worker`, `frontend`), connects them to your cloud DB/Redis/S3 from `backend/.env`, and overrides `CODE_EXEC_BACKEND=bwrap` locally (with Bubblewrap, Poppler, and headless LibreOffice baked into [backend/Dockerfile.local](backend/Dockerfile.local)).
 
-`npm start` builds and serves the frontend and runs FastAPI in production mode. The individual `dev:backend`, `dev:worker`, and `dev:frontend` scripts run each process separately. Start the infrastructure first when using the individual scripts. `npm run db:migrate` applies the same PostgreSQL migrations that run on API startup.
+Open [the workspace](http://localhost:5173) or [the API docs](http://localhost:8000/docs). For cloud hosting on Render + E2B, see [DEPLOYMENT.md](DEPLOYMENT.md).
 
 ## Checks
 

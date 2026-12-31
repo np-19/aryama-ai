@@ -39,6 +39,7 @@ class FileSearchInput(BaseModel):
 
 @tool_registry.register(
     name="search_knowledge_base",
+    workspace="runtime",
     scope="documents",
     description=(
         "Search sources attached to this Space or chat (files, notes, web URLs, and synced GitHub issues/PRs). For code use github_search_code."
@@ -57,6 +58,7 @@ async def search_knowledge_base(
     user_id: Optional[str] = None,
     session_id: Optional[str] = None,
     space_id: Optional[str] = None,
+    local_only: bool = False,
     **kwargs
 ) -> List[Dict[str, Any]]:
     if not db:
@@ -76,7 +78,7 @@ async def search_knowledge_base(
         query_vector = None
         if source_kind == "github_file":
             return [{"message": "Search repository files with github_search_code."}]
-        if clean_q and not (source_kind or "").startswith("github"):
+        if not local_only and clean_q and not (source_kind or "").startswith("github"):
             try:
                 query_vector = await asyncio.wait_for(get_embedding(clean_q), timeout=2.5)
             except Exception as emb_err:
@@ -124,7 +126,7 @@ async def search_knowledge_base(
                     for row in (await db.execute(vec_stmt)).fetchall():
                         vec_rows.append(_row_to_hit(row, round(max(0.0, 1.0 - float(row.distance)), 4)))
             except Exception as vec_err:
-                logger.warning("Vector KB search failed (%s): %s", type(vec_err).__name__, vec_err)
+                logger.warning("Vector KB search failed (%s)", type(vec_err).__name__)
 
         # 2. Full-Text Search (strict websearch_to_tsquery, then relaxed OR query)
         kw_terms = _extract_keyword_terms(clean_q) if clean_q else []
@@ -167,7 +169,7 @@ async def search_knowledge_base(
                         seen_fts_ids.add(hit["id"])
                         fts_rows.append(hit)
             except Exception as fts_err:
-                logger.warning("Strict FTS KB search failed (%s): %s", type(fts_err).__name__, fts_err)
+                logger.warning("Strict FTS KB search failed (%s)", type(fts_err).__name__)
 
             if len(fts_rows) < top_k and kw_terms:
                 or_terms = [re.sub(r"[^A-Za-z0-9_+#.-]", "", t) for t in kw_terms]
@@ -213,7 +215,7 @@ async def search_knowledge_base(
                                     seen_fts_ids.add(hit["id"])
                                     fts_rows.append(hit)
                     except Exception as rel_err:
-                        logger.warning("Relaxed OR FTS KB search failed (%s): %s", type(rel_err).__name__, rel_err)
+                        logger.warning("Relaxed OR FTS KB search failed (%s)", type(rel_err).__name__)
 
         # 3. Ranked ILIKE fallback when FTS returns fewer than top_k hits
         if len(fts_rows) < top_k and clean_q and kw_terms:
@@ -253,7 +255,7 @@ async def search_knowledge_base(
                             seen_fts_ids.add(hit["id"])
                             fts_rows.append(hit)
             except Exception as ilike_err:
-                logger.warning("ILIKE KB fallback failed (%s): %s", type(ilike_err).__name__, ilike_err)
+                logger.warning("ILIKE KB fallback failed (%s)", type(ilike_err).__name__)
 
         # Fuse via RRF
         is_sym = is_symbol_heavy_query(clean_q)
@@ -275,7 +277,7 @@ async def search_knowledge_base(
 
         return merged[:top_k]
     except Exception as e:
-        logger.warning("Document search error (%s): %s", type(e).__name__, e)
+        logger.warning("Document search error (%s)", type(e).__name__)
         return [{"error": f"Document search error: {str(e)}"}]
 
 
@@ -420,6 +422,7 @@ class ReadSpaceSourceInput(BaseModel):
 
 @tool_registry.register(
     name="read_space_source",
+    workspace="runtime",
     scope="documents",
     description=(
         "Read ordered passages or specific pages from a Space/session file, note, or URL source (best for summaries, overviews, and reading sections sequentially)."
@@ -552,5 +555,5 @@ async def read_space_source(
             "passages": passages,
         }
     except Exception as exc:
-        logger.warning("read_space_source error (%s): %s", type(exc).__name__, exc)
+        logger.warning("read_space_source error (%s)", type(exc).__name__)
         return {"error": f"Could not read source: {str(exc)}"}

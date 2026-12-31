@@ -118,6 +118,7 @@ class GitHubSearchInput(BaseModel):
 
 @tool_registry.register(
     name="github_search_code",
+    workspace="staged",
     scope="github",
     description="Find code using GitHub Code Search and verify literal matches at the selected commit. Live fallback is partial. Follow up with github_list_tree and github_read_file.",
     parameters_model=GitHubSearchInput,
@@ -151,6 +152,8 @@ class GitHubListTreeInput(BaseModel):
 
 @tool_registry.register(
     name="github_list_tree",
+    workspace="staged",
+    direct=False,
     scope="github",
     description="List files and directories in a GitHub repository attached to this Space.",
     parameters_model=GitHubListTreeInput,
@@ -208,6 +211,7 @@ class GitHubReadFileInput(BaseModel):
 
 @tool_registry.register(
     name="github_read_file",
+    workspace="staged",
     scope="github",
     description="Read exact file contents (with optional line range) from a GitHub repository attached to this Space.",
     parameters_model=GitHubReadFileInput,
@@ -266,6 +270,8 @@ class GitHubListCommitsInput(BaseModel):
 
 @tool_registry.register(
     name="github_list_commits",
+    workspace="staged",
+    direct=False,
     scope="github",
     description="List recent commits in a GitHub repository attached to this Space.",
     parameters_model=GitHubListCommitsInput,
@@ -310,6 +316,8 @@ class GitHubGetPrOrIssueInput(BaseModel):
 
 @tool_registry.register(
     name="github_get_pr_or_issue",
+    workspace="staged",
+    direct=False,
     scope="github",
     description="List recent issues/PRs or inspect a specific issue or pull request (including changed files and diff) in an attached GitHub repo.",
     parameters_model=GitHubGetPrOrIssueInput,

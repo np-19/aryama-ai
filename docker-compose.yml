@@ -1,0 +1,67 @@
+name: aryama-ai
+
+services:
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.local
+    env_file:
+      - ./backend/.env
+    environment:
+      CODE_EXEC_BACKEND: bwrap
+      WORKER_WAKE_URL: ""
+    security_opt:
+      - seccomp=unconfined
+      - label=disable
+      - systempaths=unconfined
+    volumes:
+      - aryama_media:/app/media
+      - ${HOME}/.config/aryama-ai:${HOME}/.config/aryama-ai:ro
+    ports:
+      - "8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+    restart: unless-stopped
+
+  worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.worker
+    env_file:
+      - ./backend/.env
+    environment:
+      WORKER_HEALTH_SERVER: "true"
+      WORKER_WAKE_URL: ""
+    security_opt:
+      - label=disable
+    volumes:
+      - aryama_media:/app/media
+      - ${HOME}/.config/aryama-ai:${HOME}/.config/aryama-ai:ro
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    ports:
+      - "5173:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  aryama_media:

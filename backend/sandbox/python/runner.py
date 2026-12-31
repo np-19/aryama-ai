@@ -2,8 +2,18 @@ from importlib.abc import MetaPathFinder
 from importlib.machinery import PathFinder
 import os
 import resource
+import stat
 import sys
 import traceback
+
+# Keep standard input at EOF for scripts and libraries. The channel is private to
+# this interpreter and is not inherited by programs it launches.
+if os.environ.get("ARYAMA_STREAM_READS") == "1" or (
+    "ARYAMA_INPUT_DIR" not in os.environ and stat.S_ISSOCK(os.fstat(0).st_mode)
+):
+    os.environ["ARYAMA_READ_FD"] = str(os.dup(0))
+    with open(os.devnull, "rb") as empty:
+        os.dup2(empty.fileno(), 0)
 
 max_as_mb = max(4096, int(os.environ.get("CODE_EXEC_MEMORY_LIMIT_MB", "4096")))
 resource.setrlimit(resource.RLIMIT_CPU, (10, 12))

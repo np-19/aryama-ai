@@ -243,7 +243,14 @@ async def delete_stored_attachments(storage_keys) -> set[str]:
     removed = set()
     for storage_key in {key for key in storage_keys if key}:
         try:
-            backend, key = split_storage_key(storage_key)
+            # Legacy paths are accepted for deletion only, never for download.
+            legacy = re.fullmatch(r"(local|s3|r2):((?:chat|documents)/[a-f0-9]{32})", storage_key)
+            if legacy:
+                backend, key = legacy.groups()
+                if backend == "r2":
+                    backend = "s3"
+            else:
+                backend, key = split_storage_key(storage_key)
             if backend == "s3":
                 await asyncio.to_thread(_call_s3, "delete_object", Bucket=settings.S3_BUCKET, Key=key)
             else:
@@ -373,10 +380,14 @@ async def list_stored_keys(prefix: str = "") -> set[str]:
 
 async def delete_user_prefix(user_id) -> int:
     prefix = f"users/{uuid.UUID(str(user_id)).hex}/"
-    keys = await list_stored_keys(prefix)
-    if not keys:
-        return 0
-    removed = await delete_stored_attachments(keys)
+    keys = await asyncio.to_thread(_list_local_keys, prefix)
+    if settings.STORAGE_DRIVER == "s3":
+        keys.update(await list_stored_keys(prefix))
+    owned = {k for k in keys if k.partition(":")[2].startswith(prefix)
+             and _KEY.fullmatch(k.partition(":")[2])}
+    removed = await delete_stored_attachments(owned)
+    if removed != owned:
+        raise AttachmentStorageError("User file cleanup incomplete")
     return len(removed)
 
 

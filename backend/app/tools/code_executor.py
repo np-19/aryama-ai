@@ -107,12 +107,12 @@ def _format_exit_error(exit_code: int, stderr: str) -> str:
 
 @tool_registry.register(
     name="execute_python_code",
-    description="Python sandbox. Empty code discovers SDK. Stage files by ID. import aryama; aryama.path(name), aryama.output(name), aryama.result(index). No direct network.",
+    description="Python sandbox. Empty code lists staged and runtime reads. Use aryama.call(tool, **args) for runtime reads. Stage files by ID. import aryama; aryama.path(name), aryama.output(name), aryama.result(index). No direct network.",
     parameters_model=CodeExecutionInput,
     is_safe=False,
     timeout_seconds=15.0,
 )
-def execute_python_code(code: str, *, staged=(), responses=(), exports=None) -> dict:
+def execute_python_code(code: str, *, staged=(), responses=(), exports=None, channel=None) -> dict:
     prefix = f"plot_{uuid.uuid4().hex}"
     result = {"stdout": "", "stderr": "", "exit_code": -1, "images": []}
     try:
@@ -132,7 +132,7 @@ def execute_python_code(code: str, *, staged=(), responses=(), exports=None) -> 
             "aryama.py": RUNNER.with_name("aryama.py").read_bytes(),
         }
 
-        private_plots = exports if (exports is not None and (staged or responses or settings.STORAGE_DRIVER == "s3")) else None
+        private_plots = exports if (exports is not None and (staged or responses or channel is not None or settings.STORAGE_DRIVER == "s3")) else None
         collect_images_on_error = not (staged or responses) and private_plots is None
         collect_images = collect_images_on_error or exports is not None
         if private_plots is None and collect_images:
@@ -142,6 +142,7 @@ def execute_python_code(code: str, *, staged=(), responses=(), exports=None) -> 
             input_files=input_files,
             work_files=work_files,
             prefix=prefix,
+            channel=channel,
             timeout_seconds=TIMEOUT_SECONDS,
             output_limit=OUTPUT_LIMIT,
             collect_exports=exports is not None,

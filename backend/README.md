@@ -4,26 +4,21 @@ Aryama’s backend is a FastAPI application with asynchronous SQLAlchemy persist
 
 ## Requirements
 
-- Python 3.12+
-- Docker Compose, or compatible PostgreSQL with pgvector and Redis services
+- Docker with Compose (or Python 3.12+ with Linux `bubblewrap`, Poppler, and LibreOffice if running outside Docker)
+- PostgreSQL with `pgvector` and Redis/Valkey (cloud-hosted via `DATABASE_URL` and `REDIS_URL`)
 - A Gemini API key for the required default provider configuration
-- Linux with bubblewrap for the isolated Python execution tool
 
 ## Local setup
 
 From the repository root:
 
 ```bash
-cd backend
-python -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env
+cp -n backend/.env.example backend/.env
 ```
 
-Set `GEMINI_API_KEY` and a private `JWT_SECRET` in `backend/.env`. The example `DATABASE_URL` matches the local Postgres credentials in `docker-compose.yml`.
+Configure `DATABASE_URL`, `REDIS_URL`, `GEMINI_API_KEY`, and `JWT_SECRET` in `backend/.env`, then start the full stack from the repository root with `docker compose up --build` (or `docker compose up`).
 
-Start the full development stack from the repository root with `npm run dev`. It starts the database containers, API, memory worker, and frontend. To run backend processes separately after the services are available:
+If you want to run backend processes directly on the host for debugging or evals (using `backend/.venv`):
 
 ```bash
 cd backend

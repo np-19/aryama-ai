@@ -9,7 +9,7 @@ from typing import Any, Dict
 from pydantic import ValidationError
 
 from app.orchestrator.retrieval_policy import RetrievalPolicy
-from app.orchestrator.code_workspace import SDK_ONLY, run_workspace
+from app.orchestrator.code_workspace import run_workspace
 from app.services.file_workspace import inspect_file
 from app.core.jobs import enqueue_memory_task
 from app.db.database import AsyncSessionLocal
@@ -126,12 +126,15 @@ class ToolExecutor:
         return [
             LLMToolDeclaration(name=tool.name, description=tool.description, parameters=tool.parameters_schema)
             for tool in tool_registry.definitions(for_guest=self.user_id is None)
-            if tool.name not in SDK_ONLY and (self.allowed(tool.scope) or (tool.name == "read_space_source" and self.user_id))
+            if tool.direct and (self.allowed(tool.scope) or (tool.name == "read_space_source" and self.user_id))
         ]
 
-    async def invoke(self, definition: ToolDefinition, args: dict):
+    async def invoke(self, definition: ToolDefinition, args: dict, *, runtime=False):
         name = definition.name
         scope = definition.scope
+        if runtime and (not self.user_id or not definition.is_safe or definition.workspace != "runtime"
+                        or (name == "read_space_source" and args.get("mode", "text") != "text")):
+            raise ValueError("Runtime read unavailable")
         if name == "read_space_source" and args.get("mode") in ("list", "visual") and self.user_id:
             if args["mode"] == "visual" and (not self.turn.model.vision or self.visual_count >= 4):
                 return {"error": "Visual inspection unavailable. Use text mode."}
@@ -142,6 +145,9 @@ class ToolExecutor:
         if name == "execute_python_code":
             return await asyncio.wait_for(run_workspace(self, args), 60)
         kwargs = args.copy()
+        if runtime and name == "search_knowledge_base":
+            # Sandbox-derived queries must never reach an embedding provider.
+            kwargs["local_only"] = True
 
         async def run():
             return await TimeoutSentinel.execute_with_timeout(

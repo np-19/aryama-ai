@@ -6,7 +6,7 @@ from sqlalchemy import delete
 
 from app.db.database import AsyncSessionLocal
 from app.db.models import User, Session, Message
-from app.orchestrator.code_workspace import run_workspace, SDK_ONLY
+from app.orchestrator.code_workspace import run_workspace
 from app.orchestrator.retrieval_policy import RetrievalPolicy
 from app.orchestrator.tool_executor import ToolExecutor
 from app.orchestrator.turn_state import TurnState
@@ -24,7 +24,7 @@ def context():
 async def test_sdk_permissions_and_schemas():
     ctx = context()
     names = {d.name: d for d in ctx.declarations()}
-    assert not SDK_ONLY.intersection(names)
+    assert not {"github_list_tree", "github_list_commits", "github_get_pr_or_issue"}.intersection(names)
     python = names["execute_python_code"]
     assert python.to_openai_schema()["function"]["parameters"]["properties"]["files"]["items"]["type"] == "string"
     assert python.to_gemini_schema()["parameters"]["properties"]["files"]["items"]["type"] == "STRING"
@@ -144,3 +144,123 @@ async def test_visual_observation_not_serialized(monkeypatch):
     events = [event async for event in ctx.execute([call], set())]
     assert events[-1]["result"] == {"visual": 1}
     assert ctx.turn.model.messages[-1].attachments[0]["bytes"] == b"demo"
+
+
+async def test_runtime_dependent_reads():
+    ctx = context()
+    ctx.record_tool_audit = AsyncMock()
+    ctx.turn.model.tool_index = {
+        "t1": {"name": "clock", "result": "t2"},
+        "t2": {"name": "calculator", "result": "42"},
+    }
+    result = await run_workspace(ctx, {"code": """
+import aryama
+first = aryama.call("get_tool_result", id="t1")
+if first["result"]:
+    print(aryama.call("get_tool_result", id=first["result"])["result"])
+"""})
+    assert result["stdout"].strip() == "42", result
+    assert ctx.sdk_reads == len(result["activity"]) == ctx.record_tool_audit.await_count == 2
+    assert "t1" not in str(ctx.record_tool_audit.await_args_list)
+
+
+async def test_runtime_denials_and_shared_budget():
+    ctx = context()
+    ctx.policy = RetrievalPolicy(in_space=True, github=True)
+    ctx.sdk_reads = 1
+    ctx.invoke = AsyncMock()
+    ctx.record_tool_audit = AsyncMock()
+    result = await run_workspace(ctx, {"code": """
+import aryama
+for name, args in [
+    ("search_web", {"query":"private"}),
+    ("github_list_tree", {}),
+    ("remember_fact", {}),
+    ("execute_python_code", {"code":"pass"}),
+    ("read_space_source", {"mode":"visual"}),
+    ("search_knowledge_base", {"query":"test","user_id":"other"}),
+    ("search_knowledge_base", {"query":"test","top_k":99}),
+    ("read_space_source", {}),
+]:
+    try:
+        aryama.call(name, **args)
+    except RuntimeError:
+        print("denied")
+"""})
+    assert result["stdout"].count("denied") == 8, result
+    assert ctx.sdk_reads == 8
+    ctx.invoke.assert_not_called()
+
+
+async def test_runtime_local_only(monkeypatch):
+    from uuid import UUID
+    from app.db.models import Document, DocumentChunk
+    from app.tools import file_search
+
+    ctx = context()
+    ctx.policy = RetrievalPolicy(session_documents=True)
+    uid, sid = UUID(ctx.user_id), UUID(ctx.session_id)
+    embed = AsyncMock()
+    monkeypatch.setattr(file_search, "get_embedding", embed)
+    async with AsyncSessionLocal.begin() as db:
+        db.add(User(id=uid, email=f"{uid}@example.com", password_hash="test"))
+        await db.flush()
+        for chat, name in ((sid, "allowed.txt"), (uuid4(), "outside.txt")):
+            db.add(Session(id=chat, user_id=uid))
+            await db.flush()
+            doc = Document(user_id=uid, session_id=chat, filename=name, file_type="text")
+            doc.chunks.append(DocumentChunk(chunk_text="Zircon protocol uses port 9443."))
+            db.add(doc)
+    try:
+        from app.orchestrator.registry import tool_registry
+        result = await ctx.invoke(tool_registry.get_definition("execute_python_code"), {"code": """
+import aryama
+hits = aryama.call("search_knowledge_base", query="Zircon")
+for hit in hits:
+    source = aryama.call("read_space_source", document_name=hit["document"])
+    print(source["document"], source["passages"][0]["content"])
+"""})
+        assert result["stdout"].strip() == "allowed.txt Zircon protocol uses port 9443.", result
+        assert ctx.sdk_reads == 2
+        embed.assert_not_called()
+    finally:
+        async with AsyncSessionLocal.begin() as db:
+            await db.execute(delete(User).where(User.id == uid))
+
+
+async def test_runtime_capabilities(monkeypatch):
+    from app.core.config import settings
+    from app.orchestrator.workspace_reads import capabilities
+    ctx = context()
+    assert not capabilities(ctx, runtime=True)
+    ctx.policy = RetrievalPolicy(in_space=True, github=True)
+    assert set(capabilities(ctx, runtime=True)) == {"search_knowledge_base", "read_space_source"}
+    monkeypatch.setattr(settings, "CODE_EXEC_BACKEND", "e2b")
+    assert set(capabilities(ctx, runtime=True)) == {"search_knowledge_base", "read_space_source"}
+    assert "github_list_tree" in capabilities(ctx)
+    ctx.user_id = None
+    assert not capabilities(ctx)
+
+
+async def test_runtime_error_privacy_and_limits():
+    ctx = context()
+    ctx.policy = RetrievalPolicy(in_space=True)
+    ctx.record_tool_audit = AsyncMock()
+    ctx.invoke = AsyncMock(side_effect=[
+        RuntimeError("private failure"),
+        [{"error": "private error"}],
+        {"value": "private" * 80000},
+        {"value": "ok"},
+    ])
+    result = await run_workspace(ctx, {"code": """
+import aryama
+for i in range(4):
+    try:
+        print(aryama.call("read_space_source", chunk_offset=i))
+    except RuntimeError as exc:
+        print(exc)
+"""})
+    assert "private" not in str(result)
+    assert "ok" in result["stdout"], result
+    assert [item["failed"] for item in result["activity"]] == [True, True, True, False]
+    assert "private" not in str(ctx.record_tool_audit.await_args_list)

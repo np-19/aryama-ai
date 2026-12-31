@@ -1,15 +1,18 @@
 """Persist cleanup with the deletion so the worker can retry a failed object removal."""
 
 import logging
+import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.dialects.postgresql import insert
 
 from app.db.database import AsyncSessionLocal
 from app.db.models import AttachmentCleanupJob, Document, SpaceFileUpload
-from app.services.attachment_storage import delete_stored_attachments, space_upload_key
+from app.services.attachment_storage import (
+    AttachmentStorageError, delete_stored_attachments, delete_user_prefix, space_upload_key,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -51,7 +54,7 @@ async def clean_queued_attachments(keys=None):
                 query = query.where(AttachmentCleanupJob.storage_key.in_(keys))
             jobs = (await db.scalars(query.limit(50).with_for_update(skip_locked=True))).all()
             if jobs:
-                removed = await delete_stored_attachments(jobs)
+                removed = await _remove_cleanup_jobs(db, jobs)
                 if removed:
                     await db.execute(delete(AttachmentCleanupJob).where(AttachmentCleanupJob.storage_key.in_(removed)))
                 failed = set(jobs) - removed
@@ -62,3 +65,33 @@ async def clean_queued_attachments(keys=None):
                     ).values(created_at=func.now()))
     except SQLAlchemyError as error:
         logger.warning("Attachment cleanup will retry (%s)", type(error).__name__)
+
+
+async def _remove_cleanup_jobs(db, jobs):
+    removed = set()
+    files = set()
+    for key in jobs:
+        if key.startswith("user-prefix:"):
+            try:
+                await delete_user_prefix(uuid.UUID(key.split(":", 1)[1]))
+            except (OSError, AttachmentStorageError, ValueError):
+                logger.warning("Account storage cleanup will retry")
+                continue
+            removed.add(key)
+        elif key.partition(":")[2].startswith(("documents/", "chat/")):
+            # Legacy files may still be referenced by a surviving account.
+            shared = await db.scalar(text('''
+                SELECT EXISTS (SELECT FROM documents WHERE storage_key = :key)
+                    OR EXISTS (SELECT FROM stored_files WHERE storage_key = :key)
+                    OR EXISTS (SELECT FROM messages WHERE
+                        metadata->'attachment'->>'storage_key' = :key OR
+                        metadata->'attachments' @> jsonb_build_array(
+                            jsonb_build_object('storage_key', CAST(:key AS text))))
+            '''), {"key": key})
+            if shared:
+                removed.add(key)
+            else:
+                files.add(key)
+        else:
+            files.add(key)
+    return removed | await delete_stored_attachments(files)

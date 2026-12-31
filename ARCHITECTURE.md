@@ -1,6 +1,6 @@
 # Aryama AI architecture
 
-The [root scripts](package.json) start three processes. React 19 and TypeScript run in the browser via Vite. FastAPI handles HTTP and streams chat events over SSE. A separate Python worker handles background jobs through Redis and BullMQ.
+Root [docker-compose.yml](docker-compose.yml) starts three containers (`frontend`, `api`, `worker`). React 19 and TypeScript are served via Nginx (`frontend/Dockerfile`). FastAPI handles HTTP and streams chat events over SSE (`backend/Dockerfile.local` locally, `backend/Dockerfile.api` in cloud). A separate Python worker handles background jobs through Redis and BullMQ (`backend/Dockerfile.worker`).
 
 ```text
 Browser ── HTTP / SSE ── FastAPI ── PostgreSQL + pgvector (accounts, guests, branches, Spaces, memory)
@@ -68,7 +68,7 @@ The worker skips existing vectors, expired or superseded facts, disabled memory 
 
 [Quota handling](backend/app/core/embedding_quota.py) shares a confirmed daily allowance error across processes using an account-specific Redis key expiring at midnight UTC. Other failures use exponential backoff with jitter capped at 30 minutes for queued retries. Empty input stays in the failed set for inspection. A cold start with a large backlog can require many provider requests because recovery processes one row per job.
 
-Run `npm run dev:worker` with PostgreSQL, Redis and the configured Cloudflare account available. No separate queue service or schema migration is required. Inspect prioritized, active, delayed and failed counts together. A zero waiting count alone does not establish that recovery is complete.
+Run `docker compose up` with PostgreSQL, Redis and the configured Cloudflare account available. No separate queue service or schema migration is required. Inspect prioritized, active, delayed and failed counts together. A zero waiting count alone does not establish that recovery is complete.
 
 ## 7. Hybrid code execution and file inspection
 
@@ -90,7 +90,22 @@ The persistent unit is a file. Save it under /output or its /workspace alias. Su
 
 ### 2. SDK discovery and execution
 
-Calling `execute_python_code` with empty code lists authorized operations, configured datasets and available attachments. Use `discover` with an operation name for its parameter schema. The [workspace broker](backend/app/orchestrator/code_workspace.py) validates the optional `requests_json` array before execution. Each entry contains a tool name and arguments. The backend stages the results in order. Python reads them with `aryama.result(index)`. A dependent network request needs another execution. The limit is four operations per execution and eight brokered reads per turn including datasets.
+Calling `execute_python_code` with empty code lists authorized operations, configured datasets and available attachments. Use `discover` with an operation name for its parameter schema. The [workspace broker](backend/app/orchestrator/code_workspace.py) validates the optional `requests_json` array before execution. Each entry contains a tool name and arguments. The backend stages the results in order. Python reads them with `aryama.result(index)`. A dependent network request needs another execution. The limit is four staged requests per execution and eight brokered reads per turn including datasets and runtime attempts.
+
+Bubblewrap and E2B scripts can use synchronous `aryama.call` for operations listed under `runtime`. For example, when both document tools are available, one script can choose the next read from a search hit.
+
+```python
+import aryama
+
+hits = aryama.call("search_knowledge_base", query="retry policy")
+for hit in hits:
+    if hit.get("document"):
+        source = aryama.call("read_space_source", document_name=hit["document"], max_chunks=2)
+        print(source)
+        break
+```
+
+The [runtime broker](backend/app/orchestrator/workspace_reads.py) checks the registry, scope, schema and budget for every call over a private socket pair. Only indexed text, local lexical search, Space progress and previous chat tool results can be enabled. Runtime reads are sequential and share the script deadline. The broker records status and timing without copying private arguments or results into nested audit records. Script output remains visible to the model. For E2B the host relays framed command stderr to the broker and sends replies over command stdin. E2B receives the requested data inside the remote VM. Internet access and public ingress are disabled. No callback server or host credentials are exposed to sandbox code. Network operations including embedding requests cannot be initiated through the runtime channel.
 
 The [sandbox helpers](backend/sandbox/python/aryama.py) expose file metadata, paths, bounded text reads, generated files and images. For example, after staging a spreadsheet ID in the files argument, the model can run
 
