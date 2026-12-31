@@ -10,9 +10,33 @@ import pytest
 from app.tools import memory_tool
 from app.workers import memory_worker
 from app.orchestrator import agent
+from app.orchestrator.prompts import build_prompts
 from app.services import memory_context
 from app.db.database import AsyncSessionLocal
 from app.db.models import User, Session, Space, Message, UserMemory
+
+
+@pytest.mark.parametrize("in_space,enabled,learning,history,sharing", [
+    (False, False, False, False, False),
+    (False, True, True, True, False),
+    (True, False, True, True, True),
+    (True, True, False, False, False),
+    (True, True, True, True, True),
+])
+def test_memory_prompt_follows_settings(in_space, enabled, learning, history, sharing):
+    system, _ = build_prompts(
+        mode="normal", space_block="", memory_block="", in_space=in_space,
+        mem_ctx=dict(memory_enabled=enabled, allow_learning=learning,
+                     allow_history=history, allow_share=sharing),
+        client_timezone=None, user_prompt="Continue", prefetched_passages_block="", lookup_query=None,
+    )
+    assert ("remember_fact" in system) == enabled
+    assert ("user_asked=false" in system) == (enabled and learning)
+    assert ("search_past_conversations" in system) == (enabled and history)
+    assert ("scope=global" in system) == (enabled and in_space and sharing)
+    assert ("update_space_progress" in system) == (enabled and in_space)
+    if enabled and in_space:
+        assert "independent only for demonstrated unaided work" in system
 
 
 @pytest.mark.parametrize("scope,category,universal", [
@@ -64,6 +88,22 @@ async def test_episode_summary_extracts_global_facts_in_one_call(sharing):
             if sharing:
                 assert save_global.await_args.kwargs["space_id"] is None
                 assert save_global.await_args.kwargs["fact"] == "User lives in Agra"
+        db.add_all([
+            Message(session_id=sid, role="user", content="Correction: I moved.", turn_seq=2, memory_access="share"),
+            Message(session_id=sid, role="model", content="Understood.", turn_seq=2),
+        ])
+        await db.flush()
+        correction = json.dumps({"summary": "User moved.", "progress": [], "global_facts": []})
+        with patch.object(memory_worker, "generate_with_gemini_fallback",
+                          side_effect=[correction, "User moved from Agra."]) as llm, \
+             patch.object(memory_worker, "get_embedding", return_value=None):
+            assert await memory_worker.summarize_episode_block(str(sid), str(uid), True, db) == "User moved."
+        episode, rollup = llm.await_args_list
+        assert "Turns through 1 are prior context" in episode.kwargs["system_instruction"]
+        assert "User shared their location." in rollup.kwargs["contents"]
+        assert "User moved." in rollup.kwargs["contents"]
+        for call in (episode, rollup):
+            assert "Apply later corrections" in call.kwargs["system_instruction"]
         await db.delete(await db.get(User, uid))
         await db.commit()
 

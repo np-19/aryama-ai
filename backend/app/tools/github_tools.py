@@ -153,7 +153,6 @@ class GitHubListTreeInput(BaseModel):
 @tool_registry.register(
     name="github_list_tree",
     workspace="staged",
-    direct=False,
     scope="github",
     description="List files and directories in a GitHub repository attached to this Space.",
     parameters_model=GitHubListTreeInput,

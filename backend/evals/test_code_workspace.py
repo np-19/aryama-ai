@@ -24,7 +24,8 @@ def context():
 async def test_sdk_permissions_and_schemas():
     ctx = context()
     names = {d.name: d for d in ctx.declarations()}
-    assert not {"github_list_tree", "github_list_commits", "github_get_pr_or_issue"}.intersection(names)
+    assert "github_list_tree" in names
+    assert not {"github_list_commits", "github_get_pr_or_issue"}.intersection(names)
     python = names["execute_python_code"]
     assert python.to_openai_schema()["function"]["parameters"]["properties"]["files"]["items"]["type"] == "string"
     assert python.to_gemini_schema()["parameters"]["properties"]["files"]["items"]["type"] == "STRING"
@@ -264,3 +265,24 @@ for i in range(4):
     assert "ok" in result["stdout"], result
     assert [item["failed"] for item in result["activity"]] == [True, True, True, False]
     assert "private" not in str(ctx.record_tool_audit.await_args_list)
+
+
+async def test_repository_tree_is_directly_callable_in_github_spaces():
+    ctx = context()
+    calls = [{"name": "github_list_tree", "args": {}}]
+    batch = ctx.validate_batch(calls, ctx.declarations(), 4, "nvidia-nemotron-3-ultra-550b")
+    assert not batch.recovery and not batch.error
+    assert [call.original for call in batch.calls] == calls
+
+
+@pytest.mark.parametrize("args, reason", [
+    ({"max_entries": 201}, "github_list_tree.max_entries"),
+    ({"raw_arguments": "private content"}, "requires a JSON object"),
+])
+async def test_tree_retry_describes_invalid_input_without_echoing_values(args, reason, caplog):
+    ctx = context()
+    batch = ctx.validate_batch([{"name": "github_list_tree", "args": args}], ctx.declarations(), 4, "test")
+    assert not batch.calls
+    assert reason in batch.recovery
+    assert "github_read_file" in batch.recovery
+    assert "private content" not in batch.recovery + caplog.text

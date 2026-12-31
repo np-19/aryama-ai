@@ -62,14 +62,24 @@ class ToolExecutor:
         names = {tool.name for tool in offered or []}
         accepted = []
         free = set()
+        problems = []
         for call in calls:
             name, args = call.get("name"), call.get("args")
             definition = tool_registry.get_definition(name) if isinstance(name, str) and name in names else None
-            if definition is None or not isinstance(args, dict):
+            if definition is None:
+                problems.append("unavailable tool")
+                continue
+            if not isinstance(args, dict) or "raw_arguments" in args:
+                problems.append(f"{name} requires a JSON object")
                 continue
             try:
                 inputs = definition.parameters_model.model_validate(args)
-            except ValidationError:
+            except ValidationError as exc:
+                fields = definition.parameters_model.model_fields
+                for error in exc.errors(include_input=False, include_url=False)[:3]:
+                    field = next(iter(error["loc"]), None)
+                    label = field if field in fields else "arguments"
+                    problems.append(f"{name}.{label} ({error['type']})")
                 continue
             values = inputs.model_dump(exclude_unset=True)
             accepted.append(ValidatedCall(definition, call, values))
@@ -85,7 +95,8 @@ class ToolExecutor:
         if len(accepted) == len(calls):
             self.free_lookups.update(free)
             return ToolBatch(calls=accepted)
-        logger.warning("Rejected unavailable or malformed tool request from %s", model)
+        detail = ", ".join(problems[:4])
+        logger.warning("Rejected tool request from %s: %s", model, detail)
         if self.recovery_attempted:
             return ToolBatch(error="invalid_tool", message="The model requested an invalid or unavailable tool again.")
         self.recovery_attempted = True
@@ -95,7 +106,8 @@ class ToolExecutor:
         else:
             self.free_lookups.update(free)
         return ToolBatch(calls=accepted, recovery=(
-            "A tool request used an invalid or unavailable tool or arguments. "
+            f"Rejected tool request: {detail}. "
+            f"Available tools: {', '.join(sorted(names)) or 'none'}. "
             "Use only the tools offered for this reply or answer with the available information."
         ))
 

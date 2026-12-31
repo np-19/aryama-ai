@@ -13,6 +13,7 @@ stable again until the next compaction.
 
 from typing import Any, Dict, List, Optional, Tuple
 
+from app.orchestrator.memory_prompts import SUMMARY_EVIDENCE
 from app.presentation.compact import estimate_tokens
 from app.providers import LLMChunkType, LLMMessage, Role
 
@@ -23,15 +24,14 @@ KEEP_RECENT_SHARE = 0.25
 SUMMARY_WORDS = 800
 SUMMARY_MAX_CHARS = 8000
 
-SUMMARY_SYSTEM = f"""You compress the earlier part of a chat so it can continue without the full transcript.
-Write a summary of at most {SUMMARY_WORDS} words that keeps:
-- what the user is trying to do, and their requests in order
-- decisions made, with the reason when one was given
-- facts, numbers, names, versions, file and code identifiers the user gave or the assistant produced
-- the user's answers to questions, including picks from choices and forms
-- what the assistant delivered (one line each) and anything it promised to do
-- open questions and next steps
-Use short headed bullet lists. Keep the user's own wording for requirements. Only include what is in the transcript. If a previous summary is given, merge it in; don't summarize it separately. Reply with the summary only."""
+SUMMARY_SYSTEM = f"""Compress the earlier chat into a continuation summary of at most {SUMMARY_WORDS} words.
+{SUMMARY_EVIDENCE}
+Merge <PreviousSummary> with <Transcript> into short headed bullet lists. Omit empty sections.
+- User goal and constraints: preserve requests in order, exact requirements, form answers and choices.
+- Decisions: record what was agreed, by whom and why. Mark replaced decisions as superseded if still relevant.
+- Evidence and deliveries: preserve key numbers, versions, filenames, identifiers, errors and results. Retain relevant <tool_history> IDs with what their snippets actually show. Label incomplete checks and assistant-reported outcomes.
+- Open work: list unresolved questions, untested hypotheses, promises and agreed next steps.
+Reply with the summary only."""
 
 
 def split_for_compaction(
@@ -117,7 +117,7 @@ def summary_block(summary: str) -> str:
         return ""
     return (
         "\n<EarlierInThisChat>\n"
-        "Summary of this chat's older messages, which are not shown below:\n"
+        "Historical summary of earlier messages. Prefer later corrections and preserve uncertainty:\n"
         f"{summary.strip()}\n"
         "</EarlierInThisChat>\n"
     )

@@ -21,6 +21,7 @@ from app.core.embeddings import close_embeddings_client, get_embedding
 from app.core.jobs import MEMORY_JOBS, close_job_queues, enqueue_memory_task, import_legacy_jobs, run_job_worker
 from app.core.queue import close_redis
 from app.db.guest_sessions import expire_guest_sessions
+from app.orchestrator.memory_prompts import PROGRESS_CRITERIA, SUMMARY_EVIDENCE
 from app.services.memory_service import reconcile_saved_memory, save_fact_fast, cleanup_session_memories
 from app.services.memory_profiles import mark_profile_dirty
 from app.services.space_progress import VALID_PROGRESS_LEVELS, list_space_progress, upsert_space_progress
@@ -28,26 +29,23 @@ from app.services.space_progress import VALID_PROGRESS_LEVELS, list_space_progre
 configure_console_logging(sql_logging=settings.SQL_LOGGING)
 logger = logging.getLogger("memory_worker")
 
-EPISODE_SUMMARY_PROMPT = """You are an Episodic Memory Summarizer for an autonomous AI assistant.
-Summarize the key events, topics explored, problems diagnosed, and decisions finalized in this slice of conversation, AND extract any clearly universal, cross-space personal facts about the user.
-Guidelines:
-1. `summary`: 3 to 4 concise, high-density plain sentences (no markdown headers or bullets). Highlight specific languages, tools, filenames, error codes, and technical decisions agreed upon. For learning, lead with the stopping point, what the learner demonstrated, open questions and next exercise if agreed.
-2. `global_facts`: ONLY durable personal facts/preferences/identity/background/constraints about the user that clearly apply across unrelated Spaces (e.g. location, name, role, general coding style, dietary preference). NEVER include space-specific subjects, projects, goals, or one-off questions. A stated repeatable preference for future reports, tools, or answer formats qualifies even if it applies to only one kind of task. Return an empty array if none.
-
-3. Only extract facts explicitly stated by the user. Never infer from assistant replies. Do not extract local-only, sensitive, forgotten or temporary facts. Cite the user turn number for each fact.
-4. For learning, return progress only for demonstrated or covered work. Distinguish planned, introduced, practicing, covered and independent. Include a next step only if agreed. If <ExistingSpaceProgress> is provided, reuse those exact topic titles when updating an existing topic rather than creating near-duplicate topic names.
-Return STRICT JSON only:
-{"summary": "...", "progress": [{"topic":"...", "level":"practicing","next":"..."}], "global_facts": [{"turn":1, "fact": "...", "category": "preference|background|constraint|identity", "ttl_days": null}]}
+EPISODE_SUMMARY_PROMPT = f"""Summarize this conversation excerpt for future recall.
+{SUMMARY_EVIDENCE}
+- summary: Write 3–4 concise plain sentences about key topics, decisions and outcomes. Keep specific tools, filenames and error codes. For learning, lead with the stopping point, demonstrated skills, open questions and agreed next exercise.
+- progress: {PROGRESS_CRITERIA}
+Reuse exact topic titles from <ExistingSpaceProgress>. Include next only when agreed.
+- global_facts: Extract only durable personal facts or repeatable preferences explicitly stated by the user that apply across unrelated Spaces. A recurring format preference may apply to a particular type of task. Exclude project details, local goals, one-off requests, sensitive, forgotten, superseded and temporary facts. Cite the original user turn number. Choose one category from preference, background, constraint or identity.
+Return only JSON. Use empty arrays when nothing qualifies. Limit each array to five items.
+{{"summary": "...", "progress": [{{"topic":"...", "level":"practicing","next":"..."}}], "global_facts": [{{"turn":1, "fact":"...", "category":"preference", "ttl_days":null}}]}}
 """
 
-SESSION_ROLLUP_PROMPT = """You are a Session Index Summarizer for an autonomous AI assistant.
-You are given a previous digest and a new episode. Update the digest, giving newer corrections priority.
-Write a single 2-3 sentence digest that captures the ENTIRE session scope — including early topics, 
-key decisions, and final outcomes. This digest is used for semantic search, so include specific 
-keywords, tools, filenames, and technologies mentioned anywhere in the session.
+SESSION_ROLLUP_PROMPT = f"""Merge the previous digest and new episode into one searchable session digest.
+{SUMMARY_EVIDENCE}
+Keep distinctive early topics, key decisions, outcomes, tools, filenames and technologies. Avoid repeating overlapping events.
 For learning, lead with the latest meaningful stopping point and unresolved gaps, even if a side question came later.
-Output ONLY plain text. No markdown, no bullets.
+Output only 2–3 plain sentences without Markdown or bullets.
 """
+
 
 async def summarize_episode_block(
     session_id: str,
@@ -122,9 +120,15 @@ async def summarize_episode_block(
                 )
                 dialogue = f"<ExistingSpaceProgress>\n{existing_lines}\n</ExistingSpaceProgress>\n\n{dialogue}"
 
+        episode_prompt = EPISODE_SUMMARY_PROMPT
+        if cursor:
+            episode_prompt += (
+                f"Turns through {cursor} are prior context. Extract progress and global_facts "
+                "only from later turns. Use the overlap to resolve references and corrections.\n"
+            )
         raw_summary = await generate_with_gemini_fallback(
             contents=dialogue,
-            system_instruction=EPISODE_SUMMARY_PROMPT,
+            system_instruction=episode_prompt,
             temperature=0.2,
             response_mime_type="application/json",
         )

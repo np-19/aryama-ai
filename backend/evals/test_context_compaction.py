@@ -130,7 +130,8 @@ async def test_compacts_at_the_limit_and_keeps_recent_turns():
     # Flash Lite's window is 1M tokens. Size the test against the system prompt
     # the turn actually receives.
     history = turn(0, 4000) + turn(1, 4000) + turn(2, 40)
-    share = (len(build_system_instruction("normal")) // 4 + 2000) / 1_048_576
+    system = build_system_instruction("normal", mem_ctx=EMPTY_MEMORY)
+    share = (len(system) // 4 + 2000) / 1_048_576
     provider, saved, events = await run(history, window_share=share)
 
     assert [c["summary"] for c in provider.calls] == [True, False]
