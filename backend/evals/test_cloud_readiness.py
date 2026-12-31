@@ -184,6 +184,7 @@ def test_office_preview_direct_and_sandbox_render(monkeypatch):
         @classmethod
         def create(cls, **kwargs):
             assert kwargs["template"] == "aryama-office"
+            assert kwargs["allow_internet_access"] is False
             return cls()
 
         def kill(self):
@@ -258,6 +259,7 @@ def test_e2b_settings_and_mocked_execution(monkeypatch):
         @classmethod
         def create(cls, **kwargs):
             assert kwargs["api_key"] == "e2b_test_key"
+            assert kwargs["allow_internet_access"] is False
             return cls()
 
         def kill(self):

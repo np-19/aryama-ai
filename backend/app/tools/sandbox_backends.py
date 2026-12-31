@@ -221,6 +221,7 @@ class E2BSandboxDriver:
                 template=settings.E2B_TEMPLATE,
                 api_key=settings.E2B_API_KEY.get_secret_value(),
                 timeout=settings.E2B_TIMEOUT_SECONDS,
+                allow_internet_access=False,
             )
             sandbox.commands.run(
                 f"mkdir -p {self._work} {self.input_dir} {self.output_dir} "
