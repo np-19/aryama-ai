@@ -40,11 +40,11 @@ def test_preflight_rejects_whole_batch_before_open(entries):
 
 def test_remote_rejects_links_and_size_changes():
     api = Mock()
-    api.list.return_value = [SimpleNamespace(name="x", path="/output/x", type="symlink", size=1)]
+    api.listdir.return_value = [SimpleNamespace(path="/output/x", kind="symlink")]
     with pytest.raises(ValueError):
         list(outputs.remote_files(api, "/output"))
-    api.read.assert_not_called()
-    api.read.return_value = nullcontext([b"a", b"b"])
+    api.read_bytes.assert_not_called()
+    api.read_bytes.return_value = b"ab"
     with pytest.raises(ValueError):
         outputs.remote_read(api, "/output/x", 1)
 

@@ -2,7 +2,7 @@
 
 Aryama AI can run across a split free-tier stack without a credit card while keeping all features (chat, SSE streaming, Spaces, RAG/pgvector, memory, OCR, PDF visual inspection, Office previews/visuals, and isolated Python execution).
 
-> **Why E2B and Direct Mode are used in the cloud:** Managed container PaaS hosts (Render, Railway) block nested Linux user/mount namespaces (`CLONE_NEWUSER`) at the host kernel/seccomp layer, so `bwrap --unshare-all` cannot run inside those containers. Setting `CODE_EXEC_BACKEND=e2b` and `OFFICE_PREVIEW_MODE=direct` routes Python execution and LibreOffice visual rendering (`mode="visual"`) to E2B Firecracker microVMs while keeping local `bwrap` as the default for local Linux or full VM hosts.
+> **Why Vercel Sandbox and Direct Mode are used in the cloud:** Managed container PaaS hosts (Render, Railway) block nested Linux user/mount namespaces (`CLONE_NEWUSER`) at the host kernel/seccomp layer, so `bwrap --unshare-all` cannot run inside those containers. Setting `CODE_EXEC_BACKEND=vercel` and `OFFICE_PREVIEW_MODE=direct` routes Python execution and LibreOffice visual rendering (`mode="visual"`) to Vercel Sandbox microVMs while keeping local `bwrap` as the default for local Linux or full VM hosts.
 
 ## Architecture
 
@@ -11,7 +11,7 @@ Aryama AI can run across a split free-tier stack without a credit card while kee
 | Frontend SPA | Cloudflare Pages | `frontend/` (`npm run build`, output `dist`) |
 | FastAPI API + Poppler | Render Free Web Service | `backend/Dockerfile.api` |
 | Background Worker | Render Free Web Service (2nd service, wake-on-enqueue) | `backend/Dockerfile.worker` |
-| Python Sandbox + LibreOffice Visuals | E2B Hobby (custom template) | `CODE_EXEC_BACKEND=e2b` |
+| Python Sandbox + LibreOffice Visuals | Vercel Sandbox Hobby (custom snapshot) | `CODE_EXEC_BACKEND=vercel` |
 | PostgreSQL + pgvector | Neon Free | `DATABASE_URL` |
 | Redis / BullMQ | Aiven for Valkey Free | `REDIS_URL` |
 | Private File Storage | Railway Storage Buckets | `STORAGE_DRIVER=s3` |
@@ -24,7 +24,7 @@ Provision **Aiven for Valkey** first (its free tier assigns a region automatical
 
 > **Railway Free plan note:** Railway gives a one-time \$5 trial credit for 30 days, then drops to **\$1/month** on the ongoing Free plan. That \$1/month easily covers Railway Storage Buckets (\$0.015/GB-month, free API ops, free egress, up to 10 GB on Free), so keep your Railway Free account reserved for storage.
 
-> **Plugging in another Python sandbox SDK:** All sandbox staging, output/size validation, and plot routing live in [code_executor.py](backend/app/tools/code_executor.py), while provider drivers live in [sandbox_backends.py](backend/app/tools/sandbox_backends.py). Implement `SandboxDriver` and register it with `register_sandbox_driver(...)` to add Vercel Sandbox, Daytona, Blaxel, or Modal without duplicating guardrails.
+> **Plugging in another Python sandbox SDK:** All sandbox staging, output/size validation, and plot routing live in [code_executor.py](backend/app/tools/code_executor.py), while provider drivers live in [sandbox_backends.py](backend/app/tools/sandbox_backends.py). Implement `SandboxDriver` and register it with `register_sandbox_driver(...)` to add another provider without duplicating guardrails.
 
 ## Environment Variables
 
@@ -55,9 +55,12 @@ Set Root Directory to `backend`, Dockerfile Path to `Dockerfile.api`, and Health
 - `DEFAULT_USER_STORAGE_QUOTA_MB=500`
 - `DEFAULT_USER_MAX_FILES=500`
 - `OFFICE_PREVIEW_MODE=direct`
-- `CODE_EXEC_BACKEND=e2b`
-- `E2B_API_KEY=<e2b-api-key>`
-- `E2B_TEMPLATE=aryama-office`
+- `CODE_EXEC_BACKEND=vercel`
+- `VERCEL_TOKEN=<vercel-access-token>` (or `VERCEL_OIDC_TOKEN`)
+- `VERCEL_TEAM_ID=<vercel-team-id>`
+- `VERCEL_PROJECT_ID=<vercel-project-id>`
+- `VERCEL_SANDBOX_REGION=bom1` (Mumbai) or `sin1` (Singapore)
+- `VERCEL_SANDBOX_SNAPSHOT=<snapshot-id>`
 - `GEMINI_API_KEY=<gemini-api-key>`
 - `CLOUDFLARE_ACCOUNT_ID=<cf-account-id>`
 - `CLOUDFLARE_API_TOKEN=<cf-api-token>`
@@ -70,19 +73,11 @@ Share the same `DATABASE_URL`, `DB_POOL_SIZE=3`, `DB_MAX_OVERFLOW=5`, `REDIS_URL
 - `WORKER_HEALTH_SERVER=true`
 - `SPACE_FILE_INDEX_CONCURRENCY=1`
 
-### 4. E2B Custom Template (Python + LibreOffice Visuals)
-To support `read_space_source(mode="visual")` on `.docx`, `.xlsx`, and `.pptx` files inside E2B, build a custom template once using the E2B Python SDK (`pip install e2b` locally with `E2B_API_KEY` set):
+### 4. Vercel Sandbox Custom Snapshot (Python + LibreOffice Visuals)
+To support `read_space_source(mode="visual")` on `.docx`, `.xlsx`, and `.pptx` files inside Vercel Sandbox, build a custom snapshot once using [build_vercel_snapshot.py](backend/scripts/build_vercel_snapshot.py) with your Vercel credentials set in `backend/.env`:
 
-```python
-from e2b import Template
-
-template = (
-    Template()
-    .from_template("code-interpreter-v1")
-    .run_cmd("apt-get update && apt-get install -y --no-install-recommends libreoffice-nogui fonts-dejavu fonts-liberation && rm -rf /var/lib/apt/lists/*")
-)
-
-Template.build(template, alias="aryama-office", cpu_count=2, memory_mb=2048)
+```bash
+cd backend && PYTHONPATH=. .venv/bin/python scripts/build_vercel_snapshot.py
 ```
 
-Then set `E2B_TEMPLATE=aryama-office` on the API service.
+Then set `VERCEL_SANDBOX_SNAPSHOT=<snapshot-id>` on the API service.

@@ -236,7 +236,7 @@ async def test_runtime_capabilities(monkeypatch):
     assert not capabilities(ctx, runtime=True)
     ctx.policy = RetrievalPolicy(in_space=True, github=True)
     assert set(capabilities(ctx, runtime=True)) == {"search_knowledge_base", "read_space_source"}
-    monkeypatch.setattr(settings, "CODE_EXEC_BACKEND", "e2b")
+    monkeypatch.setattr(settings, "CODE_EXEC_BACKEND", "vercel")
     assert set(capabilities(ctx, runtime=True)) == {"search_knowledge_base", "read_space_source"}
     assert "github_list_tree" in capabilities(ctx)
     ctx.user_id = None

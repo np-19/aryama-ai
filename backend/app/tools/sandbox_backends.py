@@ -1,4 +1,4 @@
-"""Pluggable Python sandbox drivers (local Bubblewrap, E2B microVMs, and custom SDKs)."""
+"""Pluggable Python sandbox drivers (local Bubblewrap, Vercel Sandbox microVMs, and custom SDKs)."""
 from dataclasses import dataclass, field
 from functools import partial
 from itertools import chain
@@ -16,8 +16,8 @@ from typing import Protocol
 
 from app.core.config import BASE_DIR, settings
 from app.tools import sandbox_outputs as outputs_policy
-from app.tools.e2b_reads import run_command
 from app.tools.sandbox_control import ExecutionControl
+from app.tools.vercel_reads import run_command as run_vercel_command
 
 logger = logging.getLogger(__name__)
 _ARYAMA_HELPER = BASE_DIR / "sandbox/python/aryama.py"
@@ -207,8 +207,8 @@ class BwrapSandboxDriver:
             return SandboxExecution(error="Python sandbox is unavailable. Check bubblewrap and the Python interpreter.")
 
 
-class E2BSandboxDriver:
-    """Remote Firecracker microVM driver backed by the E2B Python SDK."""
+class VercelSandboxDriver:
+    """Remote isolated microVM driver backed by the Vercel Sandbox Python SDK."""
 
     _root = "/tmp/aryama"
     _work = "/tmp/aryama/work"
@@ -217,43 +217,57 @@ class E2BSandboxDriver:
 
     def run(self, request: SandboxRequest) -> SandboxExecution:
         try:
-            from e2b import Sandbox
+            from vercel.sandbox.sync import NetworkPolicy, SandboxResources, SnapshotSource, create_sandbox
         except ImportError:
-            return SandboxExecution(error="E2B Python sandbox requires the 'e2b' package.")
+            return SandboxExecution(error="Vercel Sandbox requires the 'vercel-sandbox' package.")
 
         sandbox = None
         control = request.control or ExecutionControl()
         try:
-            sandbox = Sandbox.create(
-                template=settings.E2B_TEMPLATE,
-                api_key=settings.E2B_API_KEY.get_secret_value(),
-                timeout=settings.E2B_TIMEOUT_SECONDS,
-                allow_internet_access=False,
-                network={"allow_public_traffic": False},
+            if control.cancelled:
+                return SandboxExecution(error="Execution cancelled.")
+            for k, v in (
+                ("VERCEL_OIDC_TOKEN", settings.VERCEL_OIDC_TOKEN.get_secret_value().strip()),
+                ("VERCEL_TOKEN", settings.VERCEL_TOKEN.get_secret_value().strip()),
+                ("VERCEL_TEAM_ID", settings.VERCEL_TEAM_ID.strip()),
+                ("VERCEL_PROJECT_ID", settings.VERCEL_PROJECT_ID.strip()),
+            ):
+                if v and not os.environ.get(k):
+                    os.environ[k] = v
+
+            opts: dict[str, object] = {
+                "network_policy": NetworkPolicy.deny_all(),
+                "resources": SandboxResources(vcpus=2, memory=4096),
+                "execution_time_limit": settings.VERCEL_SANDBOX_TIMEOUT_SECONDS,
+                "destroy": True,
+            }
+            if snap := settings.VERCEL_SANDBOX_SNAPSHOT.strip():
+                opts["source"] = SnapshotSource(snapshot_id=snap)
+            if region := settings.VERCEL_SANDBOX_REGION.strip():
+                opts["region"] = region
+
+            sandbox = create_sandbox(**opts)
+            control.attach(sandbox.destroy)
+            sandbox.run_command(
+                "sh", ["-c", f"mkdir -p {self._work}/_auto_plots {self._work}/.mpl_config {self.input_dir} {self.output_dir} && ln -sfn {self.output_dir} {self._root}/workspace"],
+                kill_after=15, check=True,
             )
-            control.attach(sandbox.kill)
-            sandbox.commands.run(
-                f"mkdir -p {self._work}/_auto_plots {self.input_dir} {self.output_dir} "
-                f"&& ln -sfn {self.output_dir} {self._root}/workspace"
-            )
-            for name, data in request.input_files.items():
-                sandbox.files.write(f"{self.input_dir}/{name}", data)
-            for name, data in request.work_files.items():
-                sandbox.files.write(f"{self._work}/{name}", data.decode("utf-8"))
+            with sandbox.fs.batch() as batch:
+                for name, data in request.input_files.items():
+                    batch.write_bytes(f"{self.input_dir}/{name}", data)
+                for name, data in request.work_files.items():
+                    batch.write_bytes(f"{self._work}/{name}", data)
 
             envs = {
-                "MPLCONFIGDIR": f"{self._work}/.mpl_config",
-                "OPENBLAS_NUM_THREADS": "1",
-                "PLOT_PREFIX": request.prefix,
-                "CODE_EXEC_MEMORY_LIMIT_MB": str(settings.CODE_EXEC_MEMORY_LIMIT_MB),
-                "ARYAMA_INPUT_DIR": self.input_dir,
-                "ARYAMA_OUTPUT_DIR": self.output_dir,
-                "PYTHONPATH": self._work,
+                "MPLCONFIGDIR": f"{self._work}/.mpl_config", "OPENBLAS_NUM_THREADS": "1",
+                "PLOT_PREFIX": request.prefix, "CODE_EXEC_MEMORY_LIMIT_MB": str(settings.CODE_EXEC_MEMORY_LIMIT_MB),
+                "ARYAMA_INPUT_DIR": self.input_dir, "ARYAMA_OUTPUT_DIR": self.output_dir, "PYTHONPATH": self._work,
             }
             try:
-                command = f"python3 {self._work}/_runner.py"
-                options = dict(cwd=self._work, envs=envs, timeout=request.timeout_seconds)
-                cmd = run_command(sandbox.commands, command, request, **options)
+                cmd = run_vercel_command(
+                    sandbox, "python3", [f"{self._work}/_runner.py"], request,
+                    cwd=self._work, envs=envs, timeout=float(request.timeout_seconds),
+                )
                 exit_code, stdout, stderr = cmd.exit_code, cmd.stdout, cmd.stderr
             except Exception as exc:
                 if "timeout" in type(exc).__name__.lower() or "timed out" in str(exc).lower():
@@ -261,32 +275,30 @@ class E2BSandboxDriver:
                 raise
 
             raw_exports, raw_images = [], []
-            read = partial(outputs_policy.remote_read, sandbox.files)
+            read = partial(outputs_policy.remote_read, sandbox.fs)
             if request.collect_exports and exit_code == 0:
-                raw_exports = outputs_policy.collect(outputs_policy.remote_files(sandbox.files, self.output_dir), read)
+                raw_exports = outputs_policy.collect(outputs_policy.remote_files(sandbox.fs, self.output_dir), read)
             if request.collect_images and exit_code == 0:
                 images = chain.from_iterable(
-                    outputs_policy.remote_files(sandbox.files, directory, request.image_extensions)
-                    for directory in (self._work, f"{self._work}/_auto_plots"))
+                    outputs_policy.remote_files(sandbox.fs, d, request.image_extensions)
+                    for d in (self._work, f"{self._work}/_auto_plots"))
                 raw_images = outputs_policy.collect(images, read, images=True)
 
-            return SandboxExecution(
-                stdout=stdout,
-                stderr=stderr,
-                exit_code=exit_code,
-                raw_exports=raw_exports,
-                raw_images=raw_images,
-            )
-        except ValueError:
-            return SandboxExecution(error="Invalid sandbox output or output limit exceeded.")
+            return SandboxExecution(stdout=stdout, stderr=stderr, exit_code=exit_code,
+                                    raw_exports=raw_exports, raw_images=raw_images)
+        except ValueError as exc:
+            if control.cancelled:
+                return SandboxExecution(error="Execution cancelled.")
+            return SandboxExecution(error=str(exc) or "Invalid sandbox output or output limit exceeded.")
         except Exception:
-            return SandboxExecution(error="E2B Python sandbox execution failed.")
+            logger.exception("Vercel Python sandbox execution failed")
+            return SandboxExecution(error="Vercel Python sandbox execution failed.")
         finally:
             if sandbox is not None:
                 try:
                     control.cancel()
                 except Exception:
-                    logger.warning("E2B shutdown failed. VM expiry remains active.")
+                    logger.warning("Vercel sandbox destruction failed. Execution time limit remains active.")
 
 
 SANDBOX_DRIVERS: dict[str, SandboxDriver] = {}
@@ -304,4 +316,4 @@ def get_sandbox_driver(name: str) -> SandboxDriver:
 
 
 register_sandbox_driver("bwrap", BwrapSandboxDriver())
-register_sandbox_driver("e2b", E2BSandboxDriver())
+register_sandbox_driver("vercel", VercelSandboxDriver())

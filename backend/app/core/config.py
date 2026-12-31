@@ -203,10 +203,14 @@ class Settings(BaseSettings):
     TOOL_TIMEOUT_SECONDS: float = 15.0
     CODE_EXEC_MEMORY_LIMIT_MB: int = Field(default=4096, ge=128, le=16384)
     PYTHON_SANDBOX_BIN: str | None = None
-    CODE_EXEC_BACKEND: Literal["bwrap", "e2b"] = "bwrap"
-    E2B_API_KEY: SecretStr = SecretStr("")
-    E2B_TEMPLATE: str = "code-interpreter"
-    E2B_TIMEOUT_SECONDS: int = Field(default=60, ge=15, le=300)
+    CODE_EXEC_BACKEND: Literal["bwrap", "vercel"] = "bwrap"
+    VERCEL_OIDC_TOKEN: SecretStr = SecretStr("")
+    VERCEL_TOKEN: SecretStr = SecretStr("")
+    VERCEL_TEAM_ID: str = ""
+    VERCEL_PROJECT_ID: str = ""
+    VERCEL_SANDBOX_REGION: str = ""
+    VERCEL_SANDBOX_SNAPSHOT: str = ""
+    VERCEL_SANDBOX_TIMEOUT_SECONDS: int = Field(default=60, ge=15, le=300)
 
     # Office Preview
     OFFICE_PREVIEW_MODE: Literal["sandbox", "direct"] = "sandbox"
@@ -218,8 +222,11 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_cloud_backends(self):
-        if self.CODE_EXEC_BACKEND == "e2b" and not self.E2B_API_KEY.get_secret_value().strip():
-            raise ValueError("CODE_EXEC_BACKEND=e2b requires E2B_API_KEY.")
+        if self.CODE_EXEC_BACKEND == "vercel" and not (
+            self.VERCEL_OIDC_TOKEN.get_secret_value().strip()
+            or (self.VERCEL_TOKEN.get_secret_value().strip() and self.VERCEL_TEAM_ID.strip() and self.VERCEL_PROJECT_ID.strip())
+        ):
+            raise ValueError("CODE_EXEC_BACKEND=vercel requires VERCEL_OIDC_TOKEN or VERCEL_TOKEN/VERCEL_TEAM_ID/VERCEL_PROJECT_ID.")
         wake_url = self.WORKER_WAKE_URL.strip()
         if wake_url:
             url = urlsplit(wake_url)

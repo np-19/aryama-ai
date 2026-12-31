@@ -86,22 +86,25 @@ def local_read(path, size):
         return stream.read(size + 1)
 
 
-def remote_files(files, directory, extensions=None):
-    for entry in files.list(directory):
-        name = entry.name
-        kind = getattr(entry.type, "value", entry.type)
-        if extensions and (name.startswith(".") or Path(name).suffix.lower() not in extensions):
-            continue
-        if kind != "file" or entry.path != f"{directory}/{name}" or getattr(entry, "symlink_target", None):
+def remote_files(fs, directory, extensions=None):
+    base = directory.rstrip("/")
+    for entry in fs.listdir(directory):
+        path = entry.path if entry.path.startswith("/") else f"{base}/{entry.path}"
+        name = Path(path).name
+        kind = entry.kind
+        if extensions:
+            if kind != "file" or name.startswith(".") or Path(name).suffix.lower() not in extensions:
+                continue
+        elif kind != "file" or path != f"{base}/{name}":
             raise ValueError("Invalid output file")
-        yield name, entry.path, entry.size
+        size = getattr(entry, "size", None)
+        if size is None:
+            size = len(fs.read_bytes(path))
+        yield name, path, size
 
 
-def remote_read(files, path, size):
-    data = bytearray()
-    with files.read(path, format="stream", request_timeout=10) as stream:
-        for chunk in stream:
-            if len(data) + len(chunk) > size:
-                raise ValueError("Output size changed")
-            data.extend(chunk)
+def remote_read(fs, path, size):
+    data = fs.read_bytes(path)
+    if len(data) != size:
+        raise ValueError("Output size changed")
     return bytes(data)

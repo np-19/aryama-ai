@@ -45,7 +45,7 @@ print(sum(int(row["result"]) for row in rows))
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--exercise", action="store_true", help="Run synthetic data in the configured sandbox (may bill E2B)")
+    parser.add_argument("--exercise", action="store_true", help="Run synthetic data in the configured sandbox (may bill Vercel Sandbox)")
     options = parser.parse_args()
     turn = TurnState(mem_ctx={"memory_enabled": True})
     turn.model.tool_index = {"t1.1": {}}

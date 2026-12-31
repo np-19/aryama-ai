@@ -135,90 +135,90 @@ def test_office_preview_direct_and_sandbox_render(monkeypatch):
 
     from app.tools import sandbox_backends
 
-    e2b_cfg = Settings(
+    vercel_cfg = Settings(
         _env_file=None,
         GEMINI_API_KEY="test",
         OFFICE_PREVIEW_MODE="direct",
-        CODE_EXEC_BACKEND="e2b",
-        E2B_API_KEY="e2b_test_key",
-        E2B_TEMPLATE="aryama-office",
+        CODE_EXEC_BACKEND="vercel",
+        VERCEL_OIDC_TOKEN="vercel_test_token",
+        VERCEL_SANDBOX_SNAPSHOT="snap_office",
+        VERCEL_SANDBOX_REGION="bom1",
     )
-    monkeypatch.setattr(office_preview, "settings", e2b_cfg)
-    monkeypatch.setattr(code_executor, "settings", e2b_cfg)
-    monkeypatch.setattr(sandbox_backends, "settings", e2b_cfg)
+    monkeypatch.setattr(office_preview, "settings", vercel_cfg)
+    monkeypatch.setattr(code_executor, "settings", vercel_cfg)
+    monkeypatch.setattr(sandbox_backends, "settings", vercel_cfg)
     monkeypatch.undo()
 
-    # Re-apply targeted settings patches cleanly for E2B render verification.
-    monkeypatch.setattr(office_preview, "settings", e2b_cfg)
-    monkeypatch.setattr(code_executor, "settings", e2b_cfg)
-    monkeypatch.setattr(sandbox_backends, "settings", e2b_cfg)
+    # Re-apply targeted settings patches cleanly for Vercel Sandbox render verification.
+    monkeypatch.setattr(office_preview, "settings", vercel_cfg)
+    monkeypatch.setattr(code_executor, "settings", vercel_cfg)
+    monkeypatch.setattr(sandbox_backends, "settings", vercel_cfg)
 
+    from contextlib import nullcontext
     written: dict[str, bytes] = {}
     seen_envs: dict[str, str] = {}
 
-    class FakeFiles:
-        def write(self, path, data):
-            written[path] = data.encode("utf-8") if isinstance(data, str) else bytes(data)
+    class FakeSandbox:
+        def __init__(self):
+            self.fs = self
 
-        def list(self, directory):
-            if directory == "/tmp/aryama/output":
-                return [SimpleNamespace(name="0.pdf", path="/tmp/aryama/output/0.pdf", type="file", size=len(b"%PDF-1.7\n%e2b-libreoffice"))]
-            return []
+        def batch(self):
+            return nullcontext(self)
 
-        def read(self, path, format="text", request_timeout=None):
-            from contextlib import nullcontext
-            assert format == "stream"
+        def write_bytes(self, path, data):
+            written[path] = bytes(data)
+
+        def listdir(self, directory):
+            return [SimpleNamespace(path="/tmp/aryama/output/0.pdf", kind="file")] if directory == "/tmp/aryama/output" else []
+
+        def read_bytes(self, path):
             if path == "/tmp/aryama/output/0.pdf":
-                return nullcontext([b"%PDF-1.7\n%e2b-libreoffice"])
+                return b"%PDF-1.7\n%vercel-libreoffice"
             raise FileNotFoundError(path)
 
-    class FakeCommands:
-        def run(self, cmd, **kwargs):
-            if "mkdir -p" in cmd:
-                return SimpleNamespace(exit_code=0, stdout="", stderr="")
-            seen_envs.update(kwargs["envs"])
-            return SimpleNamespace(exit_code=0, stdout="", stderr="")
+        def run_command(self, cmd, args=None, **kwargs):
+            if cmd != "sh":
+                seen_envs.update(kwargs["env"])
+            return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
 
-    class FakeSandbox:
-        files = FakeFiles()
-        commands = FakeCommands()
-
-        @classmethod
-        def create(cls, **kwargs):
-            assert kwargs["template"] == "aryama-office"
-            assert kwargs["allow_internet_access"] is False
-            return cls()
-
-        def kill(self):
+        def destroy(self):
             pass
 
-    fake_mod = ModuleType("e2b")
-    fake_mod.Sandbox = FakeSandbox
-    monkeypatch.setitem(sys.modules, "e2b", fake_mod)
+    def fake_create(**kwargs):
+        assert kwargs["source"].snapshot_id == "snap_office"
+        assert kwargs["region"] == "bom1"
+        assert kwargs["network_policy"] == {"mode": "deny-all"}
+        return FakeSandbox()
+
+    fake_sync = ModuleType("vercel.sandbox.sync")
+    fake_sync.NetworkPolicy = SimpleNamespace(deny_all=lambda: {"mode": "deny-all"})
+    fake_sync.SandboxResources = lambda **kw: SimpleNamespace(**kw)
+    fake_sync.SnapshotSource = lambda **kw: SimpleNamespace(**kw)
+    fake_sync.create_sandbox = fake_create
+    monkeypatch.setitem(sys.modules, "vercel", ModuleType("vercel"))
+    monkeypatch.setitem(sys.modules, "vercel.sandbox", ModuleType("vercel.sandbox"))
+    monkeypatch.setitem(sys.modules, "vercel.sandbox.sync", fake_sync)
 
     rendered = office_preview.office_data(pptx_buf.getvalue(), "pptx", render=True)
-    assert rendered == b"%PDF-1.7\n%e2b-libreoffice"
+    assert rendered == b"%PDF-1.7\n%vercel-libreoffice"
     assert "/tmp/aryama/input/0.pptx" in written
     assert seen_envs["ARYAMA_OUTPUT_DIR"] == "/tmp/aryama/output"
     assert b"ARYAMA_OUTPUT_DIR" in written["/tmp/aryama/work/script.py"]
 
 
-def test_e2b_settings_and_mocked_execution(monkeypatch):
+def test_vercel_settings_and_mocked_execution(monkeypatch):
+    from contextlib import nullcontext
+    for key in ("VERCEL_OIDC_TOKEN", "VERCEL_TOKEN", "VERCEL_TEAM_ID", "VERCEL_PROJECT_ID"):
+        monkeypatch.delenv(key, raising=False)
     with pytest.raises(ValidationError):
-        Settings(_env_file=None, GEMINI_API_KEY="test", CODE_EXEC_BACKEND="e2b")
+        Settings(_env_file=None, GEMINI_API_KEY="test", CODE_EXEC_BACKEND="vercel")
 
     from app.tools import sandbox_backends
 
     cfg = Settings(
-        _env_file=None,
-        GEMINI_API_KEY="test",
-        CODE_EXEC_BACKEND="e2b",
-        E2B_API_KEY="e2b_test_key",
-        STORAGE_DRIVER="s3",
-        S3_BUCKET="aryama-test",
-        S3_REGION="us-west-004",
-        S3_ACCESS_KEY_ID="key",
-        S3_SECRET_ACCESS_KEY="secret",
+        _env_file=None, GEMINI_API_KEY="test", CODE_EXEC_BACKEND="vercel",
+        VERCEL_OIDC_TOKEN="vercel_test_token", STORAGE_DRIVER="s3",
+        S3_BUCKET="aryama-test", S3_REGION="us-west-004", S3_ACCESS_KEY_ID="key", S3_SECRET_ACCESS_KEY="secret",
     )
     monkeypatch.setattr(code_executor, "settings", cfg)
     monkeypatch.setattr(sandbox_backends, "settings", cfg)
@@ -227,62 +227,59 @@ def test_e2b_settings_and_mocked_execution(monkeypatch):
     written: dict[str, bytes] = {}
     killed = {"count": 0}
 
-    class FakeFiles:
-        def write(self, path, data):
-            written[path] = data.encode("utf-8") if isinstance(data, str) else bytes(data)
+    class FakeSandbox:
+        def __init__(self):
+            self.fs = self
 
-        def list(self, directory):
+        def batch(self):
+            return nullcontext(self)
+
+        def write_bytes(self, path, data):
+            written[path] = bytes(data)
+
+        def listdir(self, directory):
             if directory == "/tmp/aryama/output":
-                return [SimpleNamespace(name="report.txt", path="/tmp/aryama/output/report.txt", type="file", size=4)]
+                return [SimpleNamespace(path="/tmp/aryama/output/report.txt", kind="file")]
             if directory == "/tmp/aryama/work/_auto_plots":
-                return [SimpleNamespace(name="chart.png", path="/tmp/aryama/work/_auto_plots/chart.png", type="file", size=len(png_bytes))]
+                return [SimpleNamespace(path="/tmp/aryama/work/_auto_plots/chart.png", kind="file")]
             return []
 
-        def read(self, path, format="text", request_timeout=None):
-            from contextlib import nullcontext
-            assert format == "stream"
+        def read_bytes(self, path):
             if path == "/tmp/aryama/output/report.txt":
-                return nullcontext([b"done"])
+                return b"done"
             if path == "/tmp/aryama/work/_auto_plots/chart.png":
-                return nullcontext([png_bytes])
+                return png_bytes
             raise FileNotFoundError(path)
 
-    class FakeCommands:
-        def run(self, cmd, **kwargs):
-            if "mkdir -p" in cmd:
-                return SimpleNamespace(exit_code=0, stdout="", stderr="")
+        def run_command(self, cmd, args=None, **kwargs):
+            if cmd == "sh":
+                return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
             assert kwargs["cwd"] == "/tmp/aryama/work"
-            assert kwargs["envs"]["ARYAMA_INPUT_DIR"] == "/tmp/aryama/input"
-            assert kwargs["envs"]["ARYAMA_OUTPUT_DIR"] == "/tmp/aryama/output"
-            kwargs["on_stdout"]("hello e2b\n")
-            return SimpleNamespace(exit_code=0)
+            assert kwargs["env"]["ARYAMA_INPUT_DIR"] == "/tmp/aryama/input"
+            assert kwargs["env"]["ARYAMA_OUTPUT_DIR"] == "/tmp/aryama/output"
+            return SimpleNamespace(returncode=0, stdout=b"hello vercel\n", stderr=b"")
 
-    class FakeSandbox:
-        files = FakeFiles()
-        commands = FakeCommands()
-
-        @classmethod
-        def create(cls, **kwargs):
-            assert kwargs["api_key"] == "e2b_test_key"
-            assert kwargs["allow_internet_access"] is False
-            return cls()
-
-        def kill(self):
+        def destroy(self):
             killed["count"] += 1
 
-    fake_mod = ModuleType("e2b")
-    fake_mod.Sandbox = FakeSandbox
-    monkeypatch.setitem(sys.modules, "e2b", fake_mod)
+    fake_sync = ModuleType("vercel.sandbox.sync")
+    fake_sync.NetworkPolicy = SimpleNamespace(deny_all=lambda: {"mode": "deny-all"})
+    fake_sync.SandboxResources = lambda **kw: SimpleNamespace(**kw)
+    fake_sync.SnapshotSource = lambda **kw: SimpleNamespace(**kw)
+    fake_sync.create_sandbox = lambda **kw: (kw["network_policy"] == {"mode": "deny-all"} or (_ for _ in ()).throw(AssertionError()), FakeSandbox())[1]
+    monkeypatch.setitem(sys.modules, "vercel", ModuleType("vercel"))
+    monkeypatch.setitem(sys.modules, "vercel.sandbox", ModuleType("vercel.sandbox"))
+    monkeypatch.setitem(sys.modules, "vercel.sandbox.sync", fake_sync)
 
     exports: dict[str, bytes] = {}
     res = code_executor.execute_python_code(
-        "print('hello e2b')",
+        "print('hello vercel')",
         staged=[("id1", "notes.txt", b"abc")],
         responses=[{"ok": True}],
         exports=exports,
     )
     assert res["exit_code"] == 0
-    assert res["stdout"] == "hello e2b"
+    assert res["stdout"] == "hello vercel"
     assert res["images"] == []
     assert exports["report.txt"] == b"done"
     assert any(k.endswith("_chart.png") and v == png_bytes for k, v in exports.items())

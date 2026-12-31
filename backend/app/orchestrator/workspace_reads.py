@@ -18,7 +18,7 @@ def permitted(ctx, op, *, runtime=False, args=None):
         return False
     if op.scope == "web" and ctx.search_unavailable:
         return False
-    if runtime and (settings.CODE_EXEC_BACKEND not in {"bwrap", "e2b"} or op.workspace != "runtime"):
+    if runtime and (settings.CODE_EXEC_BACKEND not in {"bwrap", "vercel"} or op.workspace != "runtime"):
         return False
     return op.name != "read_space_source" or (args or {}).get("mode", "text") == "text"
 

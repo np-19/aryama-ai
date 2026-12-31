@@ -1,19 +1,19 @@
-"""Run the real workspace and sandbox helper against a local E2B command double."""
+"""Run the real workspace and sandbox helper against a local Vercel Sandbox double."""
+from contextlib import nullcontext
 import os
 from pathlib import Path
-import select
 import subprocess
 import sys
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
-import e2b
 import pytest
 from pydantic import SecretStr
+import vercel.sandbox.sync as vercel_sync
 
 from app.core.config import settings
-from app.orchestrator import agent  # register tools
+from app.orchestrator import agent  # noqa: F401
 from app.orchestrator.code_workspace import run_workspace
 from app.orchestrator.loop_limiter import LoopLimiter
 from app.orchestrator.retrieval_policy import RetrievalPolicy
@@ -21,78 +21,61 @@ from app.orchestrator.tool_executor import ToolExecutor
 from app.orchestrator.turn_state import TurnState
 
 
-class LocalCommand:
+class LocalVercelSandbox:
     def __init__(self, cwd):
-        self.cwd = cwd
-        self.process = None
-        self.killed = False
-        self.files = self.commands = self
+        self.cwd, self.process_obj, self.killed, self.fs = cwd, None, False, self
 
-    def write(self, path, data):
-        (self.cwd / Path(path).name).write_bytes(data.encode() if isinstance(data, str) else data)
+    def batch(self):
+        return nullcontext(self)
 
-    def list(self, directory):
+    def write_bytes(self, path, data):
+        (self.cwd / Path(path).name).write_bytes(bytes(data))
+
+    def listdir(self, directory):
         return []
 
-    def run(self, command, **opts):
-        if command.startswith("mkdir"):
-            return
-        assert opts["background"] and opts["stdin"] and not opts["retain_output"]
-        assert "test-secret" not in str(opts)
-        self.process = subprocess.Popen(
-            [sys.executable, "_runner.py"], cwd=self.cwd, env=opts["envs"],
+    def run_command(self, cmd, args=None, **opts):
+        if cmd == "sh":
+            return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+        self.process_obj = subprocess.Popen(
+            [sys.executable, "_runner.py"], cwd=self.cwd, env=opts["env"],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         )
-        self.pid = self.process.pid
-        return self
+        out, err = self.process_obj.communicate(timeout=5)
+        return SimpleNamespace(returncode=self.process_obj.returncode, stdout=out, stderr=err)
 
-    def wait(self, *, on_stdout, on_stderr):
-        streams = {self.process.stdout: on_stdout, self.process.stderr: on_stderr}
-        while streams:
-            ready, _, _ = select.select(list(streams), [], [], 5)
-            assert ready
-            for stream in ready:
-                data = os.read(stream.fileno(), 4096)
-                if not data:
-                    del streams[stream]
-                    continue
-                # Deliberately split protocol records and delimiters.
-                for i in range(0, len(data), 3):
-                    streams[stream](data[i:i + 3].decode())
-        return SimpleNamespace(exit_code=self.process.wait(timeout=2))
+    def create_command(self, cmd, args=None, **opts):
+        assert "test-secret" not in str(opts)
+        proc = self.process_obj = subprocess.Popen(
+            [sys.executable, "_runner.py"], cwd=self.cwd, env=opts["env"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        # Deliberately split protocol records and delimiters to 3-byte chunks.
+        reader = lambda s: SimpleNamespace(read=lambda _n=-1: os.read(s.fileno(), 3), readline=lambda: os.read(s.fileno(), 3))
+        return SimpleNamespace(stdin=proc.stdin, stdout=reader(proc.stdout), stderr=reader(proc.stderr),
+                               wait=lambda: proc.wait(timeout=2), kill=proc.kill)
 
-    def send_stdin(self, pid, data, *, request_timeout):
-        assert self.pid == pid and request_timeout > 0
-        self.process.stdin.write(data)
-        self.process.stdin.flush()
-
-    def kill(self):
+    def destroy(self):
         self.killed = True
-        if self.process:
-            self.process.kill()
-            self.process.communicate(timeout=2)
+        if self.process_obj:
+            self.process_obj.kill()
+            self.process_obj.communicate(timeout=2)
 
 
 @pytest.fixture
 def remote(tmp_path, monkeypatch):
-    vm = LocalCommand(tmp_path)
-
-    def create(**opts):
-        assert opts["allow_internet_access"] is False
-        assert opts["network"]["allow_public_traffic"] is False
-        assert opts["api_key"] == "test-secret"
-        return vm
-
-    monkeypatch.setattr(e2b.Sandbox, "create", create)
-    monkeypatch.setattr(settings, "CODE_EXEC_BACKEND", "e2b")
-    monkeypatch.setattr(settings, "E2B_API_KEY", SecretStr("test-secret"))
+    vm = LocalVercelSandbox(tmp_path)
+    monkeypatch.setattr(vercel_sync, "create_sandbox",
+                        lambda **opts: (opts["network_policy"] == vercel_sync.NetworkPolicy.deny_all() or (_ for _ in ()).throw(AssertionError()), vm)[1])
+    monkeypatch.setattr(settings, "CODE_EXEC_BACKEND", "vercel")
+    monkeypatch.setattr(settings, "VERCEL_OIDC_TOKEN", SecretStr("test-secret"))
     ctx = ToolExecutor(TurnState(), LoopLimiter(), str(uuid4()), str(uuid4()), None,
                        str(uuid4()), RetrievalPolicy(in_space=True, github=True))
     ctx.record_tool_audit = AsyncMock()
     return ctx, vm
 
 
-async def test_e2b_dependent_reads_and_denials(remote):
+async def test_vercel_dependent_reads_and_denials(remote):
     ctx, vm = remote
     ctx.invoke = AsyncMock(side_effect=[[{"document": "report.txt"}], {"text": "x" * 150000}])
     result = await run_workspace(ctx, {"code": """
@@ -114,18 +97,15 @@ print(len(aryama.call("read_space_source", document_name=hit["document"])["text"
     assert vm.killed and "private" not in str(result)
 
 
-async def test_e2b_rejects_oversized_raw_frame(remote):
+async def test_vercel_rejects_oversized_raw_frame(remote):
     ctx, vm = remote
     ctx.invoke = AsyncMock()
-    result = await run_workspace(ctx, {"code": r"""
-import sys
-print("\x1eARYAMA1:" + "x"*9000, file=sys.stderr)
-"""})
+    result = await run_workspace(ctx, {"code": 'import sys\nprint("\\x1eARYAMA1:" + "x"*9000, file=sys.stderr)'})
     assert result["error"] and vm.killed
     ctx.invoke.assert_not_called()
 
 
-async def test_e2b_shared_budget(remote):
+async def test_vercel_shared_budget(remote):
     ctx, vm = remote
     ctx.sdk_reads = 7
     ctx.invoke = AsyncMock(return_value={"document": "ok"})
@@ -142,7 +122,7 @@ except RuntimeError as exc:
     ctx.invoke.assert_awaited_once()
 
 
-async def test_e2b_parallel_batch_and_diagnostics(remote):
+async def test_vercel_parallel_batch_and_diagnostics(remote):
     import asyncio
     ctx, vm = remote
     ready = asyncio.Event()
@@ -165,25 +145,22 @@ print(aryama.call_many([{"tool":"read_space_source","args":{"document_name":n}} 
     assert ctx.sdk_reads == 2 and vm.killed
 
 
-async def test_e2b_cancellation_kills_vm(remote, monkeypatch):
+async def test_vercel_cancellation_destroys_sandbox(remote, monkeypatch):
     import asyncio
     import threading
-
     ctx, vm = remote
-    running, killed = threading.Event(), threading.Event()
+    running, destroyed = threading.Event(), threading.Event()
 
-    def run(command, **kwargs):
-        if "mkdir" not in command:
-            running.set()
-            if not killed.wait(5):
-                raise TimeoutError()
-            raise RuntimeError("VM stopped")
+    def create_command(cmd, args=None, **opts):
+        running.set()
+        assert destroyed.wait(5)
+        raise RuntimeError("Sandbox stopped")
 
-    monkeypatch.setattr(vm, "run", run)
-    monkeypatch.setattr(vm, "kill", killed.set)
+    monkeypatch.setattr(vm, "create_command", create_command)
+    monkeypatch.setattr(vm, "destroy", destroyed.set)
     task = asyncio.create_task(run_workspace(ctx, {"code": "pass"}))
     assert await asyncio.to_thread(running.wait, 3)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
-    assert killed.is_set()
+    assert destroyed.is_set()

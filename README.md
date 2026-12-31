@@ -27,11 +27,11 @@ Configure `DATABASE_URL`, `REDIS_URL`, `STORAGE_DRIVER=s3` (with `S3_*`), `GEMIN
 docker compose up --build
 ```
 
-Local Compose uses Bubblewrap by default. Set `ARYAMA_SANDBOX_BACKEND=e2b` for both services with a configured E2B key and template. See [sandbox limits](ARCHITECTURE.md#1-sandbox-filesystem).
+Local Compose uses Bubblewrap by default. Set `ARYAMA_SANDBOX_BACKEND=vercel` for both services with configured Vercel Sandbox credentials and snapshot. See [sandbox limits](ARCHITECTURE.md#1-sandbox-filesystem).
 
 Use `docker compose up` on subsequent runs when no dependencies or source files changed. Root [docker-compose.yml](docker-compose.yml) builds three production-like containers (`api`, `worker`, `frontend`), connects them to your cloud DB/Redis/S3 from `backend/.env`, and defaults to `CODE_EXEC_BACKEND=bwrap` locally (with Bubblewrap, Poppler, and headless LibreOffice baked into [backend/Dockerfile.local](backend/Dockerfile.local)).
 
-Open [the workspace](http://localhost:5173) or [the API docs](http://localhost:8000/docs). For cloud hosting on Render + E2B, see [DEPLOYMENT.md](DEPLOYMENT.md).
+Open [the workspace](http://localhost:5173) or [the API docs](http://localhost:8000/docs). For cloud hosting on Render + Vercel Sandbox, see [DEPLOYMENT.md](DEPLOYMENT.md).
 
 ## Checks
 
