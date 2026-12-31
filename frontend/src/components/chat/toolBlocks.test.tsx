@@ -1,7 +1,10 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { QueryClient } from '@tanstack/react-query';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { applyStreamEvent } from '../../hooks/turnEvents';
 import { normalizeTool } from '../../lib/messages';
+import { useChatStore } from '../../store/useChatStore';
 import { useUIStore } from '../../store/useUIStore';
 import { MessageItem, type ChatMessageItem } from './MessageItem';
 import { StepsBlock } from './StepsBlock';
@@ -33,10 +36,57 @@ describe('toolBlocks helpers', () => {
     expect(stepDetail({ name: 'execute_python_code', args: { code: '\nimport math\nprint(1)' } })).toBe(
       'import math'
     );
+    expect(stepDetail({ name: 'execute_python_code', args: { discover: 'documents' } })).toBe(
+      'Inspect SDK · documents'
+    );
+    expect(
+      stepDetail({
+        name: 'execute_python_code',
+        args: {},
+        result: { operations: ['search_web'], usage: 'import aryama' }
+      })
+    ).toBe('Discover workspace');
+    expect(
+      stepDetail({
+        name: 'execute_python_code',
+        args: {},
+        status: 'completed',
+        result: { exit_code: 0, images: [], activity: [] }
+      })
+    ).toBe('');
+    expect(
+      stepDetail({
+        name: 'execute_python_code',
+        args: {},
+        status: 'failed',
+        result: { error: 'Python workspace failed' }
+      })
+    ).toBe('Python workspace failed');
     expect(stepDetail({ name: 'remember_fact', args: { fact: 'Likes tea', category: 'preference' } })).toBe(
       'Likes tea'
     );
     expect(stepDetail({ name: 'unknown', args: {} })).toBe('');
+  });
+
+  it('backfills empty tool_start args when tool_end includes args', () => {
+    useChatStore.getState().startTurn('run python');
+    const qc = { invalidateQueries: vi.fn() } as unknown as QueryClient;
+    applyStreamEvent({ type: 'tool_start', tool: 'execute_python_code', args: {} }, qc, null);
+    applyStreamEvent(
+      {
+        type: 'tool_end',
+        tool: 'execute_python_code',
+        args: { code: 'print(1)' },
+        result: { exit_code: 0, stdout: '1' },
+        duration_ms: 42
+      },
+      qc,
+      null
+    );
+    const [tool] = useChatStore.getState().currentTools;
+    expect(tool.args).toEqual({ code: 'print(1)' });
+    expect(tool.status).toBe('completed');
+    useChatStore.getState().resetTurn();
   });
 
   it('describes the tool summary and sums durations', () => {

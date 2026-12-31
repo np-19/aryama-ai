@@ -1,7 +1,6 @@
 """Pluggable Python sandbox drivers (local Bubblewrap, Vercel Sandbox microVMs, and custom SDKs)."""
+from concurrent.futures import Future, ThreadPoolExecutor, wait as wait_futures
 from dataclasses import dataclass, field
-from functools import partial
-from itertools import chain
 import logging
 import os
 from pathlib import Path
@@ -11,6 +10,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+from threading import Lock
 import time
 from typing import Protocol
 
@@ -21,6 +21,42 @@ from app.tools.vercel_reads import run_command as run_vercel_command
 
 logger = logging.getLogger(__name__)
 _ARYAMA_HELPER = BASE_DIR / "sandbox/python/aryama.py"
+_DESTROY_POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="vercel-destroy")
+_PENDING_DESTROYS: set[Future] = set()
+_PENDING_LOCK = Lock()
+
+
+def _destroy_control(control: ExecutionControl) -> None:
+    try:
+        control.cancel()
+    except Exception:
+        logger.warning("Vercel sandbox destruction failed. Execution time limit remains active.")
+
+
+def _schedule_destroy(control: ExecutionControl) -> None:
+    if control.cancelled:
+        return
+    try:
+        future = _DESTROY_POOL.submit(_destroy_control, control)
+    except RuntimeError:
+        _destroy_control(control)
+        return
+    with _PENDING_LOCK:
+        _PENDING_DESTROYS.add(future)
+    future.add_done_callback(lambda done: _discard_pending_destroy(done))
+
+
+def _discard_pending_destroy(future: Future) -> None:
+    with _PENDING_LOCK:
+        _PENDING_DESTROYS.discard(future)
+
+
+def wait_for_sandbox_cleanup(timeout: float = 5.0) -> None:
+    """Wait for any background Vercel Sandbox destruction tasks to finish."""
+    with _PENDING_LOCK:
+        pending = list(_PENDING_DESTROYS)
+    if pending:
+        wait_futures(pending, timeout=timeout)
 
 
 @dataclass(frozen=True)
@@ -248,10 +284,6 @@ class VercelSandboxDriver:
 
             sandbox = create_sandbox(**opts)
             control.attach(sandbox.destroy)
-            sandbox.run_command(
-                "sh", ["-c", f"mkdir -p {self._work}/_auto_plots {self._work}/.mpl_config {self.input_dir} {self.output_dir} && ln -sfn {self.output_dir} {self._root}/workspace"],
-                kill_after=15, check=True,
-            )
             with sandbox.fs.batch() as batch:
                 for name, data in request.input_files.items():
                     batch.write_bytes(f"{self.input_dir}/{name}", data)
@@ -275,14 +307,15 @@ class VercelSandboxDriver:
                 raise
 
             raw_exports, raw_images = [], []
-            read = partial(outputs_policy.remote_read, sandbox.fs)
-            if request.collect_exports and exit_code == 0:
-                raw_exports = outputs_policy.collect(outputs_policy.remote_files(sandbox.fs, self.output_dir), read)
-            if request.collect_images and exit_code == 0:
-                images = chain.from_iterable(
-                    outputs_policy.remote_files(sandbox.fs, d, request.image_extensions)
-                    for d in (self._work, f"{self._work}/_auto_plots"))
-                raw_images = outputs_policy.collect(images, read, images=True)
+            if exit_code == 0 and (request.collect_exports or request.collect_images):
+                raw_exports, raw_images = outputs_policy.collect_remote(
+                    sandbox,
+                    output_dir=self.output_dir,
+                    work_dir=self._work,
+                    collect_exports=request.collect_exports,
+                    collect_images=request.collect_images,
+                    image_extensions=request.image_extensions,
+                )
 
             return SandboxExecution(stdout=stdout, stderr=stderr, exit_code=exit_code,
                                     raw_exports=raw_exports, raw_images=raw_images)
@@ -295,10 +328,7 @@ class VercelSandboxDriver:
             return SandboxExecution(error="Vercel Python sandbox execution failed.")
         finally:
             if sandbox is not None:
-                try:
-                    control.cancel()
-                except Exception:
-                    logger.warning("Vercel sandbox destruction failed. Execution time limit remains active.")
+                _schedule_destroy(control)
 
 
 SANDBOX_DRIVERS: dict[str, SandboxDriver] = {}

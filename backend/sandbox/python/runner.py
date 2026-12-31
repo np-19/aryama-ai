@@ -15,6 +15,18 @@ if os.environ.get("ARYAMA_STREAM_READS") == "1" or (
     with open(os.devnull, "rb") as empty:
         os.dup2(empty.fileno(), 0)
 
+if _out_dir := os.environ.get("ARYAMA_OUTPUT_DIR"):
+    _work_dir = os.path.realpath(os.getcwd())
+    for _d in (_out_dir, os.path.join(_work_dir, "_auto_plots"), os.environ.get("MPLCONFIGDIR")):
+        if _d:
+            os.makedirs(_d, exist_ok=True)
+    _ws_link = os.path.join(os.path.dirname(_work_dir), "workspace")
+    if not os.path.lexists(_ws_link):
+        try:
+            os.symlink(_out_dir, _ws_link)
+        except OSError:
+            pass
+
 max_as_mb = int(os.environ.get("CODE_EXEC_MEMORY_LIMIT_MB", "4096"))
 resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 resource.setrlimit(resource.RLIMIT_NOFILE, (128, 128))

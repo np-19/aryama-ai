@@ -34,7 +34,8 @@ def test_stubs_are_short_one_line_per_call_and_leave_input_alone():
     assert out[1]["content"] == "Hello!"
     reply = out[3]["content"]
     assert reply.startswith("<tool_history>\n[t2.1 search_web(query=\"rtx 5090 price\") → 2 results: RTX 5090 review; GPU prices drop]")
-    assert "[t2.2 execute_python_code(code=\"…\") → 45 | 1 image(s)]" in reply
+    assert "[t2.2 execute_python_code(code=\"…\") → 1 image(s)]" in reply
+    assert "45" not in reply
     assert reply.endswith("</tool_history>\nAbout $2k.")
     assert len(reply) < 400
     assert HISTORY[3]["content"] == "About $2k."  # not mutated
@@ -67,9 +68,9 @@ class FetchThenAnswer(BaseLLMProvider):
         self.tools.append({t.name for t in (tools or [])})
         self.systems.append(system_instruction)
         if len(self.calls) == 1:
-            yield LLMChunk(type=LLMChunkType.TOOL_CALL, tool_call={"name": "get_tool_result", "args": {"id": "t2.2"}, "id": "c1"})
+            yield LLMChunk(type=LLMChunkType.TOOL_CALL, tool_call={"name": "get_tool_result", "args": {"id": "t2.1"}, "id": "c1"})
         else:
-            yield LLMChunk(type=LLMChunkType.TOKEN, text="It printed 45.")
+            yield LLMChunk(type=LLMChunkType.TOKEN, text="It costs $1,999.")
         yield LLMChunk(type=LLMChunkType.DONE)
 
 
@@ -84,14 +85,20 @@ async def _run(history, prompt):
 
 @pytest.mark.asyncio
 async def test_model_sees_stubs_and_can_fetch_a_result():
-    provider, events = await _run(HISTORY, "what did the code print?")
+    provider, events = await _run(HISTORY, "what did the review say?")
     first = provider.calls[0]
     assert any(role == Role.ASSISTANT and "[t2.2 execute_python_code" in text for role, text in first)
     assert "get_tool_result" in provider.tools[0]
     assert "TOOL HISTORY" in provider.systems[0]
     tool_msg = provider.calls[1][-1]
-    assert tool_msg[0] == Role.TOOL and '45' in tool_msg[1]
+    assert tool_msg[0] == Role.TOOL and "costs $1,999" in tool_msg[1]
     assert events[-1]["type"] == "done"
+
+    _, index = annotate_history(HISTORY)
+    py_res = await get_tool_result(id="t2.2", tool_index=index)
+    assert py_res["args"] == {"code": "…"}
+    assert "45" not in py_res["result"]
+    assert "/media/plots/p.png" in py_res["result"]
 
 
 @pytest.mark.asyncio

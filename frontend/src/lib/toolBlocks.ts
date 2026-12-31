@@ -56,8 +56,19 @@ export const stepDetail = (tool: ToolBlockItem | null | undefined): string => {
       return typeof args.path === 'string' && args.path ? args.path : typeof args.repo === 'string' ? args.repo : '';
     case 'github_get_pr_or_issue':
       return typeof args.number === 'number' ? `#${args.number}` : typeof args.repo === 'string' ? args.repo : '';
-    case 'execute_python_code':
-      return args.discover ? 'Inspect SDK · ' + args.discover : firstLine(args.code) || 'Discover workspace';
+    case 'execute_python_code': {
+      if (args.discover) return 'Inspect SDK · ' + args.discover;
+      const codeLine = firstLine(args.code);
+      if (codeLine) return codeLine;
+      const res =
+        tool?.result && typeof tool.result === 'object' && !Array.isArray(tool.result)
+          ? (tool.result as Record<string, unknown>)
+          : null;
+      if (res && ('operations' in res || 'usage' in res)) return 'Discover workspace';
+      if (res && typeof res.error === 'string' && res.error.trim()) return firstLine(res.error);
+      if (res && ('exit_code' in res || 'outputs' in res || 'images' in res)) return '';
+      return tool?.status === 'failed' ? '' : 'Discover workspace';
+    }
     case 'remember_fact':
       return typeof args.fact === 'string' ? args.fact : '';
     case 'update_space_progress': {

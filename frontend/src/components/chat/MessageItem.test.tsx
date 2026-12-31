@@ -126,3 +126,20 @@ it('shows workspace outputs with authorized download paths only', () => {
   expect(screen.getByTitle('Download 0.xlsx')).toBeInTheDocument();
   expect(screen.queryByTitle('Download 1.xlsx')).toBeNull();
 });
+
+it('shows circular progress on uploading user attachments', () => {
+  render(
+    <MessageItem
+      message={{
+        id: 'u1',
+        role: 'user',
+        content: 'Analyze this',
+        attachments: [{ filename: 'report.pdf', size: 1024, uploading: true }],
+        tools: [],
+        images: [],
+        createdAt: null
+      }}
+    />
+  );
+  expect(screen.getByRole('status', { name: undefined })).toHaveTextContent('Uploading report.pdf');
+});

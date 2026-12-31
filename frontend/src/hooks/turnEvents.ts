@@ -43,6 +43,10 @@ export function applyStreamEvent(event: ChatSseEvent, queryClient: QueryClient, 
   } else if (event.type === 'tool_end') {
     store.addToolEnd({
       tool: String(event.tool || ''),
+      args:
+        event.args && typeof event.args === 'object' && !Array.isArray(event.args)
+          ? (event.args as Record<string, unknown>)
+          : undefined,
       engine: typeof event.engine === 'string' ? event.engine : null,
       result: event.result,
       duration_ms: typeof event.duration_ms === 'number' ? event.duration_ms : null,

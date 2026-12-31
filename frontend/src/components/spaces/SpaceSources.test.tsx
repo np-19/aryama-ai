@@ -44,7 +44,7 @@ describe('SpaceSources', () => {
     let finishUpload!: () => void;
     const response = new Promise<void>((resolve) => { finishUpload = resolve; });
     vi.mocked(uploadWithProgress).mockImplementation(async (_path, _form, options) => {
-      options?.onProgress?.({ loaded: 100, total: 100, percent: 100 });
+      options?.onProgress?.({ loaded: 45, total: 100, percent: 45 });
       await response;
       return {};
     });
@@ -53,7 +53,8 @@ describe('SpaceSources', () => {
     const file = new File(['pdf'], 'book.pdf', { type: 'application/pdf' });
     fireEvent.drop(screen.getByText('Drop files here, up to 10 at once'), { dataTransfer: { files: [file] } });
 
-    expect(await screen.findByText('Indexing…')).toBeInTheDocument();
+    expect(await screen.findByText('Uploading 45%')).toBeInTheDocument();
+    expect(screen.getByRole('progressbar', { name: 'Uploading book.pdf' })).toHaveValue(45);
     finishUpload();
     expect(await screen.findByText('Added')).toBeInTheDocument();
   });

@@ -36,6 +36,12 @@ DISALLOWED_CALLS = {
     "getattr", "setattr", "delattr", "globals", "locals", "vars", "breakpoint", "input",
 }
 
+_FILE_IO_MODULES = {"os", "pathlib", "glob", "fnmatch", "shutil", "tempfile"}
+_ARYAMA_FILE_HINT = (
+    " Use `import aryama` helpers instead: aryama.files(), aryama.path(name), "
+    "aryama.read(name), aryama.output(name), or aryama.write(name, data)."
+)
+
 
 class ParameterSanitizer:
     @staticmethod
@@ -50,19 +56,22 @@ class ParameterSanitizer:
                 for alias in node.names:
                     root_mod = alias.name.split(".")[0]
                     if root_mod in DISALLOWED_MODULES:
-                        raise ValueError(f"Security Alert: Disallowed module import '{alias.name}'.")
+                        hint = _ARYAMA_FILE_HINT if root_mod in _FILE_IO_MODULES else ""
+                        raise ValueError(f"Security Alert: Disallowed module import '{alias.name}'.{hint}")
             elif isinstance(node, ast.ImportFrom):
                 if node.module:
                     root_mod = node.module.split(".")[0]
                     if root_mod in DISALLOWED_MODULES:
-                        raise ValueError(f"Security Alert: Disallowed module import from '{node.module}'.")
+                        hint = _ARYAMA_FILE_HINT if root_mod in _FILE_IO_MODULES else ""
+                        raise ValueError(f"Security Alert: Disallowed module import from '{node.module}'.{hint}")
             elif isinstance(node, ast.Attribute):
                 if node.attr in DISALLOWED_ATTRIBUTES:
                     raise ValueError(f"Security Alert: Disallowed attribute access '{node.attr}'.")
             elif isinstance(node, ast.Call):
                 if isinstance(node.func, ast.Name):
                     if node.func.id in DISALLOWED_CALLS:
-                        raise ValueError(f"Security Alert: Disallowed function call '{node.func.id}'.")
+                        hint = _ARYAMA_FILE_HINT if node.func.id == "open" else ""
+                        raise ValueError(f"Security Alert: Disallowed function call '{node.func.id}'.{hint}")
 
     @staticmethod
     def sanitize(tool_name: str, arguments: Dict[str, Any], is_guest: bool = False) -> None:

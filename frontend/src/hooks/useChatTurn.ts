@@ -148,7 +148,8 @@ export const useChatTurn = ({
           role: 'user',
           content: text,
           attachments: attachments.map((a) => ({
-            ...attachmentMetadata(a), url: a.url, previewFile: a.file ?? null
+            ...attachmentMetadata(a), url: a.url, previewFile: a.file ?? null,
+            uploading: Boolean(a.file && !a.existingFileId)
           })),
           tools: [],
           images: [],

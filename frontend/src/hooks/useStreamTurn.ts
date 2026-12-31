@@ -152,7 +152,7 @@ export function useStreamTurn({
                             ...a,
                             size: a.size ?? undefined
                           }))
-                        : m.attachments
+                        : m.attachments?.map((a) => ({ ...a, uploading: false }))
                     }
                   : m
               )

@@ -21,6 +21,7 @@ import { cn } from '../../lib/cn';
 import { DOC_ACCEPT } from '../../lib/constants';
 import { formatBytes, formatRelative, pluralize } from '../../lib/format';
 import { Button } from '../ui/Button';
+import { CircleProgress } from '../ui/CircleProgress';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { IconButton } from '../ui/IconButton';
 import { Tag } from '../ui/Tag';
@@ -189,10 +190,24 @@ export const SpaceSources = ({ space, files, sources, hidden }: SpaceSourcesProp
                 <div key={item.id} className="rounded-bench border border-line bg-panel px-2.5 py-2">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex min-w-0 items-center gap-1.5">
-                      {(item.status === 'uploading' || item.status === 'indexing') && (
-                        <Loader2 className="size-3 shrink-0 animate-spin text-ink" />
+                      {item.status === 'queued' && (
+                        <CircleProgress value={0} size={16} strokeWidth={2} label={`Queued ${item.name}`} />
                       )}
-                      {item.status === 'done' && <Check className="size-3 shrink-0 text-accent" />}
+                      {item.status === 'uploading' && (
+                        <CircleProgress value={item.percent} size={16} strokeWidth={2} label={`Uploading ${item.name}`} />
+                      )}
+                      {item.status === 'indexing' && (
+                        <CircleProgress
+                          value={item.indexProgress?.percent ?? null}
+                          size={16}
+                          strokeWidth={2}
+                          label={item.indexProgress ? `${item.indexProgress.label} for ${item.name}` : `Indexing ${item.name}`}
+                        />
+                      )}
+                      {item.status === 'accepted' && (
+                        <CircleProgress value={null} size={16} strokeWidth={2} label={`Queued for indexing ${item.name}`} />
+                      )}
+                      {item.status === 'done' && <Check className="size-3.5 shrink-0 text-accent" />}
                       <span className="truncate text-small font-medium text-ink" title={item.name}>
                         {item.name}
                       </span>
@@ -253,7 +268,16 @@ export const SpaceSources = ({ space, files, sources, hidden }: SpaceSourcesProp
                         {src.status === 'queued' && <Tag>Queued</Tag>}
                         {src.status === 'syncing' && (
                           <Tag tone="strong">
-                            <Loader2 className="mr-1 inline size-3 animate-spin" />
+                            {src.kind === 'file' ? (
+                              <CircleProgress
+                                value={indexProgress?.percent ?? null}
+                                size={14}
+                                strokeWidth={2}
+                                label={indexProgress?.percent != null ? `${indexProgress.label} for ${src.title}` : undefined}
+                              />
+                            ) : (
+                              <Loader2 className="mr-1 inline size-3 animate-spin" />
+                            )}
                             {src.kind === 'file' ? indexProgress?.label ?? 'Indexing…' : 'Syncing'}
                             {indexProgress?.percent != null && ` ${indexProgress.percent}%`}
                           </Tag>
@@ -264,14 +288,6 @@ export const SpaceSources = ({ space, files, sources, hidden }: SpaceSourcesProp
                       <p className="meta text-caption text-note">
                         {sourceSubtitle(src, fileDoc)}
                       </p>
-                      {indexProgress?.percent != null && (
-                        <progress
-                          aria-label={`${indexProgress.label} for ${src.title}`}
-                          value={indexProgress.percent}
-                          max={100}
-                          className="mt-1 block h-1.5 w-32 max-w-full accent-accent"
-                        />
-                      )}
                       {src.error_message && (
                         <p className="mt-0.5 text-caption text-danger">{src.error_message}</p>
                       )}

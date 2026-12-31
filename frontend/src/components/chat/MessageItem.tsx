@@ -2,6 +2,7 @@ import { memo, useEffect, useState, type ReactNode } from 'react';
 import { Check, Copy, FileText, Pencil, RotateCw } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '../ui/Button';
+import { CircleProgress } from '../ui/CircleProgress';
 import { PlainButton } from '../ui/ListRow';
 import { Textarea } from '../ui/Field';
 import { MessageContent } from './MessageContent';
@@ -26,6 +27,7 @@ export interface MessageAttachmentItem extends AttachmentLike {
   preview_content_type?: string;
   generated?: boolean;
   deleted?: boolean;
+  uploading?: boolean;
   previewFile?: File;
   is_image?: boolean;
   url?: string;
@@ -165,6 +167,9 @@ function MessageAttachment({ attachment, onPreview }: MessageAttachmentProps) {
       >
         <img src={previewUrl} alt="" className="size-7 shrink-0 rounded-full object-cover" />
         <span className="max-w-[160px] truncate font-mono text-caption text-ink">{name}</span>
+        {attachment.uploading && (
+          <CircleProgress value={null} size={14} strokeWidth={2} label={`Uploading ${name}`} />
+        )}
       </PlainButton>
     );
   }
@@ -203,7 +208,11 @@ function MessageAttachment({ attachment, onPreview }: MessageAttachmentProps) {
 
   return (
     <div className="chat-air-att-pill" title={name}>
-      <FileText className="size-3.5 shrink-0 text-muted" />
+      {attachment.uploading ? (
+        <CircleProgress value={null} size={14} strokeWidth={2} label={`Uploading ${name}`} />
+      ) : (
+        <FileText className="size-3.5 shrink-0 text-muted" />
+      )}
       <span className="max-w-[180px] truncate font-mono text-caption text-ink">{name}</span>
       {attachment.size ? <span className="meta text-caption text-faint">{formatBytes(attachment.size)}</span> : null}
     </div>

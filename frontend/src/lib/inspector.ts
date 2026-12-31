@@ -97,6 +97,7 @@ export interface AttachmentLike {
   size?: number | null;
   isImage?: boolean;
   staged?: boolean;
+  uploading?: boolean;
   ocr_used?: boolean;
 }
 

@@ -29,7 +29,7 @@ _IMAGE_EXTENSIONS = frozenset({*IMAGE_SIGNATURES, ".svg"})
 
 class CodeExecutionInput(BaseModel):
     code: str = Field(default="", max_length=100_000, description="Script or empty for SDK discovery.")
-    files: list[str] = Field(default_factory=list, max_length=8, description="Attachment IDs to stage read-only.")
+    files: list[str] = Field(default_factory=list, max_length=8, description="Attachment IDs or unique filenames to stage read-only.")
     requests_json: str = Field(default="[]", max_length=8000, description="JSON array of up to four authorized reads {tool,args}, staged before execution.")
     discover: str = Field(default="", description="Operation or scope (documents, github, web) for permitted schemas.")
 

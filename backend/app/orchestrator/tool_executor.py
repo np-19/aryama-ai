@@ -26,6 +26,34 @@ from app.tools.web_search import SEARCH_UNAVAILABLE, web_request_key
 logger = logging.getLogger(__name__)
 
 
+def _clip_text(value: str, limit: int) -> str:
+    if len(value) <= limit:
+        return value
+    return value[:limit] + "\n… [truncated]"
+
+
+def _persist_python_args(args: dict) -> dict:
+    persisted = dict(args)
+    if isinstance(persisted.get("code"), str):
+        persisted["code"] = _clip_text(persisted["code"], 16_000)
+    if isinstance(persisted.get("requests_json"), str):
+        persisted["requests_json"] = _clip_text(persisted["requests_json"], 8_000)
+    return persisted
+
+
+def _persist_python_result(observation: Any) -> Any:
+    if not isinstance(observation, dict):
+        return observation
+    persisted = {k: v for k, v in observation.items() if not str(k).startswith("_")}
+    if isinstance(persisted.get("stdout"), str):
+        persisted["stdout"] = _clip_text(persisted["stdout"], 16_000)
+    if isinstance(persisted.get("stderr"), str):
+        persisted["stderr"] = _clip_text(persisted["stderr"], 8_000)
+    if isinstance(persisted.get("error"), str):
+        persisted["error"] = _clip_text(persisted["error"], 2_000)
+    return persisted
+
+
 @dataclass(frozen=True)
 class ValidatedCall:
     definition: ToolDefinition
@@ -276,16 +304,12 @@ class ToolExecutor:
                     self.turn.images.append(img_url)
                     yield {'type': 'artifact', 'artifact_type': 'image', 'url': img_url}
 
-            # The current model needs the observation. Persist only artifact references
-            # and activity, so old scripts and printed data aren't replayed on later turns.
+            # Keep bounded inspectable args/outputs in turn history for the UI Inspector;
+            # tool_history.py redacts scripts and raw stdout/stderr/errors before future LLM turns.
             history_args, history_result = tool_args, observation
             if tool_name == "execute_python_code":
-                history_args = {}
-                history_result = {key: observation[key] for key in (
-                    "exit_code", "activity", "images", "outputs", "visual"
-                ) if key in observation}
-                if tool_has_error:
-                    history_result["error"] = "Python workspace failed"
+                history_args = _persist_python_args(tool_args)
+                history_result = _persist_python_result(observation)
 
             self.turn.tools.append({
                 "name": tool_name,
@@ -296,7 +320,7 @@ class ToolExecutor:
                 "duration_ms": duration_ms,
                 "status": "error" if tool_has_error else "success"
             })
-            yield {'type': 'tool_end', 'tool': tool_name, 'engine': engine, 'result': observation, 'duration_ms': duration_ms, 'error': tool_has_error}
+            yield {'type': 'tool_end', 'tool': tool_name, 'engine': engine, 'args': history_args, 'result': history_result if tool_name == "execute_python_code" else observation, 'duration_ms': duration_ms, 'error': tool_has_error}
             if tool_name in ["remember_fact", "forget_fact"] and not tool_has_error:
                 yield {'type': 'memory_updated', 'tool': tool_name, 'result': observation}
             elif tool_name == "update_space_progress" and not tool_has_error:

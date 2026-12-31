@@ -51,15 +51,26 @@ def manifest(records, offset=0):
 async def stage(records, keys):
     result = []
     remaining = 160 * 1024 * 1024
+    seen_ids: set[str] = set()
     for key in dict.fromkeys(keys):
-        item = records.get(key)
-        if not item:
-            raise ValueError("File unavailable in this chat")
+        resolved_id = key if key in records else None
+        if resolved_id is None:
+            matches = [rec_id for rec_id, rec in records.items() if rec.get("filename") == key]
+            if len(matches) == 1:
+                resolved_id = matches[0]
+            elif len(matches) > 1:
+                raise ValueError(f"Multiple files named '{key}' exist in this chat. Call execute_python_code with empty code to list file IDs.")
+            else:
+                raise ValueError(f"File '{key}' is unavailable in this chat. Call execute_python_code with empty code to list available file IDs.")
+        if resolved_id in seen_ids:
+            continue
+        seen_ids.add(resolved_id)
+        item = records[resolved_id]
         data = await read_attachment(item)
         remaining -= len(data)
         if remaining < 0:
             raise ValueError("Input limit exceeded")
-        result.append((key, item["filename"], data))
+        result.append((resolved_id, item["filename"], data))
     return result
 
 
@@ -68,6 +79,8 @@ async def inspect_file(ctx, args):
     if args["mode"] == "list":
         return manifest(records, args.get("chunk_offset", 0))
     key = args.get("file_id")
+    if not key:
+        raise ValueError("Pass file_id from read_space_source mode=list.")
     [(key, name, data)] = await stage(records, [key])
     page = args.get("page_start", 1)
     extension = name.rsplit(".", 1)[-1].lower()

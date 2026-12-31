@@ -19,6 +19,7 @@ from app.orchestrator.loop_limiter import LoopLimiter
 from app.orchestrator.retrieval_policy import RetrievalPolicy
 from app.orchestrator.tool_executor import ToolExecutor
 from app.orchestrator.turn_state import TurnState
+from app.tools.sandbox_backends import wait_for_sandbox_cleanup
 
 
 class LocalVercelSandbox:
@@ -94,6 +95,7 @@ print(len(aryama.call("read_space_source", document_name=hit["document"])["text"
     assert ctx.invoke.await_count == 2 and ctx.sdk_reads == 6
     assert ctx.invoke.await_args.args[1] == {"document_name": "report.txt"}
     assert ctx.invoke.await_args.kwargs == {"runtime": True}
+    wait_for_sandbox_cleanup()
     assert vm.killed and "private" not in str(result)
 
 
@@ -101,6 +103,7 @@ async def test_vercel_rejects_oversized_raw_frame(remote):
     ctx, vm = remote
     ctx.invoke = AsyncMock()
     result = await run_workspace(ctx, {"code": 'import sys\nprint("\\x1eARYAMA1:" + "x"*9000, file=sys.stderr)'})
+    wait_for_sandbox_cleanup()
     assert result["error"] and vm.killed
     ctx.invoke.assert_not_called()
 
@@ -118,6 +121,7 @@ except RuntimeError as exc:
     print(exc)
 """})
     assert result["stdout"] == "ok\nTurn read budget exceeded", result
+    wait_for_sandbox_cleanup()
     assert vm.killed and ctx.sdk_reads == 8
     ctx.invoke.assert_awaited_once()
 
@@ -142,6 +146,7 @@ print(aryama.call_many([{"tool":"read_space_source","args":{"document_name":n}} 
 """})
     assert result["stdout"] == "['a', 'b']", result
     assert result["stderr"] == "log\x1eother"
+    wait_for_sandbox_cleanup()
     assert ctx.sdk_reads == 2 and vm.killed
 
 
@@ -163,4 +168,23 @@ async def test_vercel_cancellation_destroys_sandbox(remote, monkeypatch):
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
+    assert destroyed.is_set()
+
+
+async def test_vercel_returns_before_slow_destroy(remote, monkeypatch):
+    import threading
+    ctx, vm = remote
+    allow_destroy = threading.Event()
+    destroyed = threading.Event()
+
+    def slow_destroy():
+        assert allow_destroy.wait(5)
+        destroyed.set()
+
+    monkeypatch.setattr(vm, "destroy", slow_destroy)
+    result = await run_workspace(ctx, {"code": "print('fast')"})
+    assert result["stdout"] == "fast"
+    assert not destroyed.is_set()
+    allow_destroy.set()
+    wait_for_sandbox_cleanup()
     assert destroyed.is_set()

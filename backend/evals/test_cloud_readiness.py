@@ -283,6 +283,7 @@ def test_vercel_settings_and_mocked_execution(monkeypatch):
     assert res["images"] == []
     assert exports["report.txt"] == b"done"
     assert any(k.endswith("_chart.png") and v == png_bytes for k, v in exports.items())
+    sandbox_backends.wait_for_sandbox_cleanup()
     assert killed["count"] == 1
     assert b"notes.txt" in written["/tmp/aryama/input/index.json"]
 

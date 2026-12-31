@@ -132,11 +132,35 @@ def _args(args: Any) -> str:
     return _clip(text, ARGS_CHARS)
 
 
+def _args_for_model(tool: Dict[str, Any]) -> Dict[str, Any]:
+    args = tool.get("args") or {}
+    if not isinstance(args, dict):
+        return {}
+    name = tool.get("name") or tool.get("tool") or ""
+    if name == "execute_python_code":
+        safe_args: Dict[str, Any] = {}
+        if args.get("discover"):
+            safe_args["discover"] = args["discover"]
+        if args.get("files"):
+            safe_args["files"] = args["files"]
+        if args.get("code"):
+            safe_args["code"] = "…"
+        return safe_args
+    return args
+
+
 def _result_for_model(tool: Dict[str, Any]) -> Any:
     result = tool.get("result")
     name = tool.get("name") or tool.get("tool") or ""
     # UI/artifact specs are for the screen; the model only needs a compact summary.
     if isinstance(result, dict):
+        if name == "execute_python_code":
+            safe = {key: result[key] for key in ("exit_code", "activity", "images", "outputs", "visual") if key in result}
+            if result.get("error") or tool.get("status") == "error":
+                safe["error"] = "Python workspace failed"
+            if not safe and any(k in result for k in ("operations", "datasets", "files")):
+                safe = {k: result[k] for k in ("operations", "datasets") if k in result}
+            return safe
         if name == "render_inline_ui" and isinstance(result.get("ui_block"), dict):
             return {"status": result.get("status", "rendered"), "summary": result.get("summary", "Rendered inline visual.")}
         if name == "manage_artifact" and isinstance(result.get("artifact"), dict):
@@ -172,7 +196,7 @@ def annotate_history(history: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]
             call_no += 1
             tool_id = f"t{reply_no}.{call_no}"
             index[tool_id] = tool
-            lines.append(f"[{tool_id} {name}({_args(tool.get('args'))}) → {_snippet(_result_for_model(tool))}]")
+            lines.append(f"[{tool_id} {name}({_args(_args_for_model(tool))}) → {_snippet(_result_for_model(tool))}]")
         content = msg.get("content") or ""
         if _HISTORY_START in content:
             output_filter = ToolHistoryOutputFilter()
@@ -213,7 +237,7 @@ async def get_tool_result(id: str = "", tool_index: Dict[str, Dict[str, Any]] = 
     return {
         "id": key,
         "tool": tool.get("name") or tool.get("tool"),
-        "args": tool.get("args") or {},
+        "args": _args_for_model(tool),
         "status": tool.get("status"),
         "result": text[:FULL_RESULT_CHARS] + ("…" if clipped else ""),
         "truncated": clipped,

@@ -77,6 +77,7 @@ export interface ChatState {
   addToolStart: (payload: { tool: string; args?: Record<string, unknown> }) => void;
   addToolEnd: (payload: {
     tool: string;
+    args?: Record<string, unknown>;
     result?: unknown;
     duration_ms?: number | null;
     error?: unknown;
@@ -218,7 +219,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       ]
     })),
 
-  addToolEnd: ({ tool, result, duration_ms, error, engine }) =>
+  addToolEnd: ({ tool, args, result, duration_ms, error, engine }) =>
     set((state) => {
       const tools = [...state.currentTools];
       let target = -1;
@@ -242,8 +243,11 @@ export const useChatStore = create<ChatState>((set, get) => ({
         (typeof firstArrItem?.engine === 'string' ? firstArrItem.engine : null) ||
         (typeof resultObj?.engine === 'string' ? resultObj.engine : null) ||
         null;
+      const nextArgs =
+        args && typeof args === 'object' && Object.keys(args).length > 0 ? args : tools[target].args;
       tools[target] = {
         ...tools[target],
+        args: nextArgs,
         result,
         duration_ms: duration_ms ?? null,
         engine: detectedEngine,

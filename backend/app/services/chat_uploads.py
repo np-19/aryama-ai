@@ -156,8 +156,11 @@ async def _read_uploads(
                     extracted_doc = "[No extractable text]"
             else:
                 extracted_doc = await asyncio.to_thread(extract_document_text, filename, file_bytes)
-            if f_ext in {"xlsx", "pptx"}:
-                extracted_doc = extracted_doc[:12000] + "\nBounded preview. Use the original file for analysis."
+            if f_ext in {"xlsx", "pptx"} and len(extracted_doc) > 12000:
+                extracted_doc = (
+                    extracted_doc[:12000]
+                    + "\n[Preview truncated at 12,000 characters. Use execute_python_code with this file staged for full analysis.]"
+                )
             pending_docs.append((filename, file_bytes, parsed_pdf))
             doc_blocks.append(f"<AttachedDocument name=\"{filename}\">\n{extracted_doc}\n</AttachedDocument>")
 
@@ -243,8 +246,11 @@ async def resolve_existing_attachments(
                 extracted_doc = "[No extractable text]"
         else:
             extracted_doc = await asyncio.to_thread(extract_document_text, sf.filename, data)
-        if f_ext in {"xlsx", "pptx"}:
-            extracted_doc = extracted_doc[:12000] + "\nBounded preview. Use the original file for analysis."
+        if f_ext in {"xlsx", "pptx"} and len(extracted_doc) > 12000:
+            extracted_doc = (
+                extracted_doc[:12000]
+                + "\n[Preview truncated at 12,000 characters. Use execute_python_code with this file staged for full analysis.]"
+            )
         doc_blocks.append(f"<AttachedDocument name=\"{sf.filename}\">\n{extracted_doc}\n</AttachedDocument>")
         linked_doc_metas.append({
             "id": str(sf.id),
