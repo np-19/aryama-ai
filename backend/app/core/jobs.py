@@ -4,6 +4,7 @@ import json
 import logging
 import time
 
+import httpx
 from bullmq import Queue, Worker
 
 from app.core.config import settings
@@ -17,6 +18,39 @@ SOURCE_JOBS = "aryama-source-sync"
 FILE_JOBS = "aryama-space-files"
 _RETRIES = {MEMORY_JOBS: 5, SOURCE_JOBS: 3, FILE_JOBS: 5}
 _queues: dict[str, Queue] = {}
+_last_wake_at: float = 0.0
+_wake_tasks: set[asyncio.Task] = set()
+
+
+async def _ping_worker(url: str) -> None:
+    try:
+        timeout = httpx.Timeout(connect=10.0, read=65.0, write=10.0, pool=10.0)
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            await client.get(url)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        logger.debug("Worker wake ping failed (%s)", type(exc).__name__)
+
+
+def notify_worker_wake(*, force: bool = False) -> bool:
+    """Fire a non-blocking debounced GET to WORKER_WAKE_URL to wake a sleeping worker."""
+    global _last_wake_at
+    url = settings.WORKER_WAKE_URL.strip()
+    if not url:
+        return False
+    now = time.monotonic()
+    if not force and _last_wake_at and (now - _last_wake_at) < settings.WORKER_WAKE_DEBOUNCE_SECONDS:
+        return False
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return False
+    _last_wake_at = now
+    task = loop.create_task(_ping_worker(url))
+    _wake_tasks.add(task)
+    task.add_done_callback(_wake_tasks.discard)
+    return True
 
 
 def _queue(name: str) -> Queue:
@@ -40,6 +74,7 @@ async def _enqueue(queue: str, name: str, data: dict, job_id: str | None = None)
         options["jobId"] = job_id
     try:
         await asyncio.wait_for(_queue(queue).add(name, data, options), timeout=5)
+        notify_worker_wake()
         return True
     except Exception as error:
         logger.warning("Queue %s enqueue failed (%s)", queue, type(error).__name__)
@@ -56,6 +91,7 @@ async def enqueue_embedding(kind: str, record_id: str, delay_ms: int = 0):
         "removeOnComplete": True,
         "removeOnFail": False,
     }), timeout=5)
+    notify_worker_wake()
 
 
 async def enqueue_memory_task(task_type: str, payload: dict) -> bool:
@@ -64,6 +100,21 @@ async def enqueue_memory_task(task_type: str, payload: dict) -> bool:
 
 async def enqueue_source_sync_task(payload: dict) -> bool:
     return await _enqueue(SOURCE_JOBS, "sync_space_source", payload)
+
+
+async def source_queue_has_work() -> bool:
+    counts = await _queue(SOURCE_JOBS).getJobCounts(
+        "waiting", "active", "delayed", "paused", "prioritized", "waiting-children",
+    )
+    return any(counts.values())
+
+
+async def recover_source_job(source_id: str, user_id: str, revision: str) -> bool:
+    # Simultaneous worker startups must enqueue the same revision only once.
+    job_id = f"recover-{source_id}-{revision.replace(':', '')}"
+    return await _enqueue(SOURCE_JOBS, "sync_space_source", {
+        "source_id": source_id, "user_id": user_id, "revision": revision,
+    }, job_id)
 
 
 async def enqueue_file_index(source_id: str, user_id: str) -> bool:
@@ -75,9 +126,17 @@ async def file_index_failed(source_id: str) -> bool:
 
 
 async def close_job_queues() -> None:
+    wake_tasks = list(_wake_tasks)
+    _wake_tasks.clear()
+    for task in wake_tasks:
+        task.cancel()
     queues = list(_queues.values())
     _queues.clear()
-    await asyncio.gather(*(queue.close() for queue in queues), return_exceptions=True)
+    await asyncio.gather(
+        *wake_tasks,
+        *(queue.close() for queue in queues),
+        return_exceptions=True,
+    )
 
 
 async def _close_worker_bounded(

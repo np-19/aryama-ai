@@ -14,31 +14,16 @@ from app.core.logging_config import configure_console_logging
 from app.core.gemini_helper import generate_with_gemini_fallback
 from app.db.database import AsyncSessionLocal
 from app.db.models import (
-    User,
-    Space,
-    Session as DbSession,
-    Message,
-    UserMemory,
-    EpisodeSummary,
-    SessionSummary,
-    MemorySessionEvidence, Document,
-    MemoryTombstone,
+    User, Space, Session as DbSession, Message, UserMemory,
+    EpisodeSummary, SessionSummary, MemorySessionEvidence, Document, MemoryTombstone,
 )
 from app.core.embeddings import close_embeddings_client, get_embedding
 from app.core.jobs import MEMORY_JOBS, close_job_queues, enqueue_memory_task, import_legacy_jobs, run_job_worker
 from app.core.queue import close_redis
 from app.db.guest_sessions import expire_guest_sessions
-from app.services.memory_service import (
-    reconcile_saved_memory,
-    save_fact_fast,
-    cleanup_session_memories,
-)
+from app.services.memory_service import reconcile_saved_memory, save_fact_fast, cleanup_session_memories
 from app.services.memory_profiles import mark_profile_dirty
-from app.services.space_progress import (
-    VALID_PROGRESS_LEVELS,
-    list_space_progress,
-    upsert_space_progress,
-)
+from app.services.space_progress import VALID_PROGRESS_LEVELS, list_space_progress, upsert_space_progress
 
 configure_console_logging(sql_logging=settings.SQL_LOGGING)
 logger = logging.getLogger("memory_worker")
@@ -441,7 +426,12 @@ async def run_periodic_maintenance() -> None:
     """
     from app.services.attachment_cleanup import clean_queued_attachments, expire_space_file_uploads
 
-    for operation in (expire_guest_sessions, expire_temporary_chats, expire_space_file_uploads, clean_queued_attachments, recover_pending_facts):
+    from app.workers.source_worker import recover_source_syncs
+
+    for operation in (
+        expire_guest_sessions, expire_temporary_chats, expire_space_file_uploads,
+        clean_queued_attachments, recover_source_syncs, recover_pending_facts,
+    ):
         try:
             await operation()
         except Exception as exc:
@@ -576,6 +566,7 @@ async def run_worker():
         await process_memory_task(job.name, job.data)
 
     from app.services.file_index import run_file_index_worker
+    from app.workers.health import run_worker_health_server
     from app.workers.source_worker import run_source_worker_loop
     from app.workers.embedding_worker import run_embeddings
 
@@ -588,6 +579,8 @@ async def run_worker():
             tasks.create_task(run_file_index_worker(stopped, force_stopped=force_stopped))
             tasks.create_task(run_embeddings(stopped, force_stopped))
             tasks.create_task(maintain())
+            if settings.WORKER_HEALTH_SERVER:
+                tasks.create_task(run_worker_health_server(stopped, port=settings.PORT))
     finally:
         await close_embeddings_client()
         await close_job_queues()

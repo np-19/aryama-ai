@@ -394,3 +394,128 @@ def test_custom_sandbox_driver_inherits_all_guardrails(monkeypatch, tmp_path):
     finally:
         SANDBOX_DRIVERS.pop("custom", None)
 
+
+def test_worker_wake_and_health_settings():
+    default_cfg = Settings(_env_file=None, GEMINI_API_KEY="test")
+    assert default_cfg.WORKER_HEALTH_SERVER is False
+    assert default_cfg.WORKER_WAKE_URL == ""
+    assert default_cfg.WORKER_WAKE_DEBOUNCE_SECONDS == 60
+
+    valid_cfg = Settings(
+        _env_file=None,
+        GEMINI_API_KEY="test",
+        WORKER_HEALTH_SERVER=True,
+        WORKER_WAKE_URL="https://aryama-worker.onrender.com/health",
+    )
+    assert valid_cfg.WORKER_HEALTH_SERVER is True
+    assert valid_cfg.WORKER_WAKE_URL == "https://aryama-worker.onrender.com/health"
+
+    for bad_url in (
+        "ftp://worker.example/health",
+        "https://user:pass@worker.example/health",
+        "https://worker.example/health check",
+        "worker.example/health",
+    ):
+        with pytest.raises(ValidationError):
+            Settings(_env_file=None, GEMINI_API_KEY="test", WORKER_WAKE_URL=bad_url)
+
+
+def test_worker_health_server_endpoints_and_shutdown():
+    import asyncio
+    import httpx
+    from app.workers.health import run_worker_health_server, start_worker_health_server
+
+    async def exercise():
+        server = await start_worker_health_server("127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+        try:
+            async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{port}") as client:
+                res = await client.get("/health")
+                assert res.status_code == 200
+                assert res.json() == {"status": "healthy", "service": "aryama-worker"}
+
+                root_res = await client.get("/")
+                assert root_res.status_code == 200
+
+                head_res = await client.head("/health")
+                assert head_res.status_code == 200
+                assert head_res.content == b""
+
+                miss_res = await client.get("/nope")
+                assert miss_res.status_code == 404
+
+                post_res = await client.post("/health")
+                assert post_res.status_code == 405
+                assert post_res.headers.get("allow") == "GET, HEAD"
+        finally:
+            server.close()
+            await server.wait_closed()
+
+        stopped = asyncio.Event()
+        task = asyncio.create_task(run_worker_health_server(stopped, host="127.0.0.1", port=0))
+        await asyncio.sleep(0.05)
+        stopped.set()
+        await asyncio.wait_for(task, timeout=2.0)
+
+    asyncio.run(exercise())
+
+
+def test_worker_wake_debounce_enqueue_and_cleanup(monkeypatch):
+    import asyncio
+    import httpx
+    from app.core import jobs
+
+    async def exercise():
+        calls: list[str] = []
+
+        class FakeQueue:
+            async def add(self, _name, _data, _opts):
+                return None
+
+            async def close(self):
+                return None
+
+        async def fake_get(self, url, **_kwargs):
+            calls.append(url)
+            return httpx.Response(200)
+
+        cfg = Settings(
+            _env_file=None,
+            GEMINI_API_KEY="test",
+            WORKER_WAKE_URL="https://worker.example/health",
+            WORKER_WAKE_DEBOUNCE_SECONDS=60,
+        )
+        monkeypatch.setattr(jobs, "settings", cfg)
+        monkeypatch.setattr(jobs, "_last_wake_at", 0.0)
+        monkeypatch.setattr(jobs, "_queue", lambda _name: FakeQueue())
+        monkeypatch.setattr(httpx.AsyncClient, "get", fake_get)
+
+        assert await jobs.enqueue_memory_task("reconcile_memory", {"id": "1"}) is True
+        assert await jobs.enqueue_memory_task("reconcile_memory", {"id": "2"}) is True
+        await asyncio.sleep(0.05)
+        assert calls == ["https://worker.example/health"]
+
+        assert jobs.notify_worker_wake(force=True) is True
+        await asyncio.sleep(0.05)
+        assert len(calls) == 2
+
+        async def failing_get(self, url, **_kwargs):
+            raise httpx.ConnectError("down")
+
+        monkeypatch.setattr(httpx.AsyncClient, "get", failing_get)
+        assert jobs.notify_worker_wake(force=True) is True
+        await asyncio.sleep(0.05)
+        assert await jobs.enqueue_memory_task("reconcile_memory", {"id": "3"}) is True
+
+        async def slow_get(self, url, **_kwargs):
+            await asyncio.sleep(60)
+            return httpx.Response(200)
+
+        monkeypatch.setattr(httpx.AsyncClient, "get", slow_get)
+        assert jobs.notify_worker_wake(force=True) is True
+        assert len(jobs._wake_tasks) == 1
+        await asyncio.wait_for(jobs.close_job_queues(), timeout=1.0)
+        assert len(jobs._wake_tasks) == 0
+
+    asyncio.run(exercise())
+

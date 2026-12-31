@@ -351,6 +351,7 @@ async def sync_space_source(
     github_client: Optional[GitHubClient] = None,
     crawl_fn=crawl_url_source,
     retry_pending: bool = False,
+    expected_revision: Optional[str] = None,
 ) -> None:
     try:
         sid = uuid.UUID(str(source_id))
@@ -365,6 +366,11 @@ async def sync_space_source(
         ).execution_options(populate_existing=True).with_for_update()
     )
     if not source:
+        return
+
+    if expected_revision is not None and (
+        source.status not in ("queued", "syncing") or source.updated_at.isoformat() != expected_revision
+    ):
         return
 
     # Each attempt claims a distinct revision, including overlapping worker retries.

@@ -211,10 +211,27 @@ class Settings(BaseSettings):
     # Office Preview
     OFFICE_PREVIEW_MODE: Literal["sandbox", "direct"] = "sandbox"
 
+    # Worker Hosting / Wake-on-Enqueue
+    WORKER_HEALTH_SERVER: bool = False
+    WORKER_WAKE_URL: str = ""
+    WORKER_WAKE_DEBOUNCE_SECONDS: int = Field(default=60, ge=0, le=600)
+
     @model_validator(mode="after")
     def validate_cloud_backends(self):
         if self.CODE_EXEC_BACKEND == "e2b" and not self.E2B_API_KEY.get_secret_value().strip():
             raise ValueError("CODE_EXEC_BACKEND=e2b requires E2B_API_KEY.")
+        wake_url = self.WORKER_WAKE_URL.strip()
+        if wake_url:
+            url = urlsplit(wake_url)
+            if (
+                url.scheme not in {"http", "https"}
+                or not url.hostname
+                or url.port == 0
+                or url.username is not None
+                or url.password is not None
+                or any(c.isspace() for c in wake_url)
+            ):
+                raise ValueError("WORKER_WAKE_URL must be an HTTP(S) URL without credentials.")
         return self
 
     # GitHub App Integration (Optional)

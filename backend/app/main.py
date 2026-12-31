@@ -13,7 +13,7 @@ from sqlalchemy import text
 from app.core.config import settings
 from app.core.embeddings import close_embeddings_client
 from app.core.logging_config import configure_console_logging
-from app.core.jobs import close_job_queues
+from app.core.jobs import close_job_queues, notify_worker_wake
 from app.core.queue import close_redis
 from app.db.database import engine, Base
 import app.db.models  # Register all models with Base.metadata
@@ -32,6 +32,7 @@ settings.PLOTS_DIR.mkdir(parents=True, exist_ok=True)
 async def lifespan(app: FastAPI):
     configure_console_logging(sql_logging=settings.SQL_LOGGING)
     await migrate_database()
+    notify_worker_wake(force=True)
     try:
         yield
     finally:
