@@ -49,6 +49,28 @@ Reply writes recheck the target. In-place regeneration locks the latest active m
 | Automatic search disabled | Skip prefetch while retaining applicable tools |
 | Strict knowledge mode | Suppress web search independently of the prefetch setting |
 
+## 6. Recovering missing embeddings
+
+Document ingestion, memory reconciliation and summarization still attempt embeddings during their normal processing. When a vector is unavailable the application can commit text and continue keyword search. A ready file means the text is searchable. Semantic coverage can lag behind it. A provider outage no longer forces the file worker to repeat parsing just to retry embeddings.
+
+```text
+PostgreSQL rows with NULL embedding
+    ↓ scan at worker startup and 60 seconds after each scan
+Redis / BullMQ · aryama-embeddings · one job per record kind and ID
+    ↓ fetch current text and verify eligibility
+Cloudflare BGE-M3
+    ├─ unavailable → keep job delayed for retry
+    └─ valid vector → recheck locked row → commit → acknowledge
+```
+
+The [embedding worker](backend/app/workers/embedding_worker.py) runs alongside the existing workers. PostgreSQL supplies the backlog after a crash or Redis loss. The scanner reads IDs in pages of 200. Stable job IDs suppress duplicate queue entries. Memory facts and episode and session summaries have higher priority than document chunks. Jobs carry IDs only. Interactive search queries remain synchronous.
+
+The worker skips existing vectors, expired or superseded facts, disabled memory scopes and excluded or temporary conversation summaries. It does not reconstruct forgotten facts from deletion markers. It reads chunk text using the same 2,400-character limit as ingestion. Session summaries include the session title. The provider call runs outside the database transaction. A changed input causes a retry. A deleted or ineligible record ends the job without a write. A crash after commit is safe because redelivery sees the saved vector.
+
+[Quota handling](backend/app/core/embedding_quota.py) shares a confirmed daily allowance error across processes using an account-specific Redis key expiring at midnight UTC. Other failures use exponential backoff with jitter capped at 30 minutes for queued retries. Empty input stays in the failed set for inspection. A cold start with a large backlog can require many provider requests because recovery processes one row per job.
+
+Run `npm run dev:worker` with PostgreSQL, Redis and the configured Cloudflare account available. No separate queue service or schema migration is required. Inspect prioritized, active, delayed and failed counts together. A zero waiting count alone does not establish that recovery is complete.
+
 ## Verification
 
 Run `npm run test:backend` and `npm run test:frontend` independently so a provider failure cannot skip the browser-side suite. Run `npm run build`, `npm run typecheck`, `npm run lint`, `npm run check:sizes` and `npm --prefix frontend run check:contrast` for static and build checks. Backend typecheck compiles Python bytecode. The backend suite includes database integration tests and live provider calls.

@@ -161,7 +161,7 @@ async def test_cloudflare_embed_batch_retries_and_splits_on_400(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_index_space_file_retries_when_all_embeddings_fail(monkeypatch):
+async def test_index_space_file_persists_text_for_embedding_queue(monkeypatch):
     source_id = uuid.uuid4()
     user_id = uuid.uuid4()
     doc_id = uuid.uuid4()
@@ -180,9 +180,11 @@ async def test_index_space_file_retries_when_all_embeddings_fail(monkeypatch):
         id=doc_id, filename="notes.txt", file_type="txt", storage_key="local:documents/x", meta={},
     )
 
+    saved = []
     class _SessionCtx:
         async def __aenter__(self):
             db = MagicMock()
+            db.add_all.side_effect = saved.extend
             db.execute = AsyncMock(side_effect=[
                 MagicMock(scalar_one_or_none=MagicMock(return_value=source_obj)),
                 MagicMock(scalar_one_or_none=MagicMock(return_value=doc_obj)),
@@ -203,10 +205,11 @@ async def test_index_space_file_retries_when_all_embeddings_fail(monkeypatch):
         AsyncMock(return_value={"chunks": [{"page_number": 1, "chunk_text": "hello world"}], "total_pages": 1, "ocr_warnings": []}),
     )
     monkeypatch.setattr(file_index, "_embed_chunks_concurrently", AsyncMock(return_value=(0, 1)))
-    monkeypatch.setattr(file_index, "_cloudflare_configured", lambda: True)
-
-    with pytest.raises(RuntimeError, match="Embedding generation failed"):
-        await file_index.index_space_file(source_id, user_id, last_attempt=False, ocr=None, ocr_max_pages=25, report=lambda *a: None)
+    await file_index.index_space_file(source_id, user_id, last_attempt=False, ocr=None, ocr_max_pages=25, report=lambda *a: None)
+    assert source_obj.status == "ready"
+    assert source_obj.config["embedded_chunks"] == 0
+    assert "pending" in source_obj.config["embedding_warning"]
+    assert len(saved) == 1 and saved[0].chunk_text == "hello world" and saved[0].embedding is None
 
 
 @pytest.mark.asyncio

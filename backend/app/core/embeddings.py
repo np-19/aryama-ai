@@ -8,6 +8,7 @@ import time
 from typing import Callable, List, Optional
 import httpx
 from app.core.config import settings
+from app.core import embedding_quota
 from app.core.retry import retry_delay
 from app.providers.error_logging import format_error
 
@@ -130,6 +131,8 @@ async def _cloudflare_embed_batch(
     }
     client = _get_http_client()
     for attempt in range(max_attempts):
+        if await embedding_quota.remaining():
+            return None
         if not await _cooldown.ready(max_wait_on_rate_limit):
             logger.warning("Cloudflare cooldown exceeds interactive embedding wait limit.")
             return None
@@ -155,6 +158,8 @@ async def _cloudflare_embed_batch(
                 combined = left + right
                 return combined if any(v is not None for v in combined) else None
             if res.status_code == 429:
+                if await embedding_quota.record_daily_limit(res):
+                    return None
                 wait_s = _cooldown.throttle(
                     _parse_retry_after(res.headers.get("retry-after")), attempt, base_delay, max_delay
                 )

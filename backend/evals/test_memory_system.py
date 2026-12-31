@@ -133,8 +133,14 @@ async def test_lineage_rollback_on_session_delete():
         assert len(final_check.scalars().all()) == 0
 
 @pytest.mark.asyncio
-async def test_episodic_memory_and_search():
+async def test_episodic_memory_and_search(monkeypatch):
     """Verifies Layer 3 session summarization and vector retrieval."""
+    from unittest.mock import AsyncMock
+    vector = AsyncMock(return_value=[1.0] + [0.0] * 1023)
+    monkeypatch.setattr("app.workers.memory_worker.get_embedding", vector)
+    monkeypatch.setattr("app.tools.memory_tool.get_embedding", vector)
+    monkeypatch.setattr("app.workers.memory_worker.generate_with_gemini_fallback",
+                        AsyncMock(return_value='{"summary":"Discussed PostgreSQL connection pooling in Docker Compose."}'))
     async with AsyncSessionLocal() as db:
         test_user = User(
             email=f"episodic_test_{uuid.uuid4().hex[:8]}@example.com",

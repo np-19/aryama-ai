@@ -9,7 +9,6 @@ from sqlalchemy import delete, select, type_coerce, update
 from sqlalchemy.dialects.postgresql import JSONB
 
 from app.core.config import settings
-from app.core.embeddings import _cloudflare_configured
 from app.core.jobs import FILE_JOBS, enqueue_file_index, file_index_failed, run_job_worker
 from app.core.retry import is_transient_gemini_status
 from app.db.database import AsyncSessionLocal
@@ -88,14 +87,6 @@ async def index_space_file(source_id, user_id, last_attempt, ocr, ocr_max_pages,
             report("extracting")
             native = await parse_document_bytes(data, file_type, filename, on_progress=report)
             rows, embedded_count = await _embedded_chunks(doc_id, native["chunks"], report)
-            embedding_warning = None
-            if rows and _cloudflare_configured() and embedded_count == 0:
-                if not last_attempt:
-                    raise RuntimeError("Embedding generation failed for all chunks.")
-                embedding_warning = "Semantic embeddings could not be generated; keyword search only."
-                logger.warning("Marking %s ready on final attempt with 0/%d embeddings.", filename, len(rows))
-            elif rows and 0 < embedded_count < len(rows):
-                embedding_warning = f"Embedded {embedded_count} of {len(rows)} chunks; remaining chunks use keyword search."
             report("saving")
             async with AsyncSessionLocal.begin() as db:
                 source = (await db.execute(select(SpaceSource).where(
@@ -109,8 +100,8 @@ async def index_space_file(source_id, user_id, last_attempt, ocr, ocr_max_pages,
                     "embedded_chunks": embedded_count,
                     "total_chunks": len(rows),
                 }
-                if embedding_warning:
-                    next_cfg["embedding_warning"] = embedding_warning
+                if embedded_count < len(rows):
+                    next_cfg["embedding_warning"] = "Semantic indexing pending. Keyword search is available."
                 next_cfg.pop("index_progress", None)
                 source.config = next_cfg
                 source.item_count = 1

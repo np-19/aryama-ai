@@ -1,6 +1,6 @@
 # Aryama AI backend
 
-Aryama’s backend is a FastAPI application with asynchronous SQLAlchemy persistence, model-provider adapters, chat and Space APIs, and a separate Redis-backed worker for memory, source sync, and file indexing. PostgreSQL with pgvector stores signed-in data and searchable document and memory embeddings. MongoDB stores guest sessions. Redis queues background memory work.
+Aryama’s backend is a FastAPI application with asynchronous SQLAlchemy persistence, model-provider adapters, chat and Space APIs, and a separate Redis-backed worker for memory, source sync, file indexing and embedding recovery. PostgreSQL with pgvector stores signed-in data and searchable document and memory embeddings. MongoDB stores guest sessions. Redis queues background memory work. The same worker automatically [recovers missing embeddings](../ARCHITECTURE.md#6-recovering-missing-embeddings) from PostgreSQL on startup and periodically thereafter.
 
 ## Requirements
 

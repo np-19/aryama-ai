@@ -11,6 +11,7 @@ from app.core.queue import get_redis_client
 from app.core.retry import retry_delay
 
 logger = logging.getLogger(__name__)
+EMBEDDING_JOBS = "aryama-embeddings"
 MEMORY_JOBS = "aryama-memory"
 SOURCE_JOBS = "aryama-source-sync"
 FILE_JOBS = "aryama-space-files"
@@ -43,6 +44,18 @@ async def _enqueue(queue: str, name: str, data: dict, job_id: str | None = None)
     except Exception as error:
         logger.warning("Queue %s enqueue failed (%s)", queue, type(error).__name__)
         return False
+
+
+async def enqueue_embedding(kind: str, record_id: str, delay_ms: int = 0):
+    await asyncio.wait_for(_queue(EMBEDDING_JOBS).add(kind, {"id": record_id}, {
+        "jobId": f"{kind}-{record_id}",
+        "priority": 10 if kind == "chunk" else 1,
+        "delay": delay_ms,
+        "attempts": 2147483647,
+        "backoff": {"type": "aryama-exponential"},
+        "removeOnComplete": True,
+        "removeOnFail": False,
+    }), timeout=5)
 
 
 async def enqueue_memory_task(task_type: str, payload: dict) -> bool:
@@ -118,6 +131,9 @@ async def run_job_worker(
         await processor(job)
 
     def backoff(attempts, _type, _error, _job):
+        if name == EMBEDDING_JOBS:
+            return max(getattr(_error, "delay_ms", 0),
+                       round(retry_delay(min(attempts - 1, 10), 10, 1800) * 1000))
         return round(retry_delay(attempts - 1, 5, 300) * 1000)
 
     worker = Worker(name, process, {

@@ -575,6 +575,7 @@ async def run_worker():
 
     from app.services.file_index import run_file_index_worker
     from app.workers.source_worker import run_source_worker_loop
+    from app.workers.embedding_worker import run_embeddings
 
     try:
         count = await import_legacy_jobs()
@@ -583,6 +584,7 @@ async def run_worker():
             tasks.create_task(run_job_worker(MEMORY_JOBS, process, stopped, force_stopped=force_stopped))
             tasks.create_task(run_source_worker_loop(stopped, force_stopped=force_stopped))
             tasks.create_task(run_file_index_worker(stopped, force_stopped=force_stopped))
+            tasks.create_task(run_embeddings(stopped, force_stopped))
             tasks.create_task(maintain())
     finally:
         await close_embeddings_client()
