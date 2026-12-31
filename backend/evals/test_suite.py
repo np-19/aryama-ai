@@ -191,7 +191,7 @@ async def test_agent_usage_aggregation_and_context_tracking(first_estimated, las
                 yield LLMChunk(type=LLMChunkType.DONE)
 
     with patch("app.orchestrator.agent.LLMProviderRegistry.get_provider", return_value=MockUsageProvider()), \
-         patch("app.db.mongo.append_guest_turn", return_value=None):
+         patch("app.db.guest_sessions.append_guest_turn", return_value=None):
         orch = AgentOrchestrator(db=None, session_id="guest-usage-test", user_id=None, model_id="gemini-3.5-flash-lite")
         events = []
         async for raw in orch.run_stream("What is 2+2?"):
@@ -385,7 +385,7 @@ async def test_chat_stream_accepts_timezone_form_field():
     from app.main import app
     from app.db.database import AsyncSessionLocal
     from app.db.models import User, Session as DbSession
-    from app.db.mongo import delete_guest_session
+    from app.db.guest_sessions import delete_guest_session
 
     async def fake_run_stream(self, **kwargs):
         assert self.client_timezone == "Asia/Kolkata"
@@ -452,7 +452,7 @@ async def test_chat_stream_empty_prompt_validation():
     import httpx
     from httpx import ASGITransport
     from app.main import app
-    from app.db.mongo import delete_guest_session
+    from app.db.guest_sessions import delete_guest_session
 
     async def fake_run_stream(self, user_prompt, **kwargs):
         assert user_prompt == "Describe this image."

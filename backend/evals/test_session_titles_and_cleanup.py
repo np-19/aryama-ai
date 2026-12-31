@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from app.db.mongo import discard_trailing_guest_user_message
+from app.db.guest_sessions import discard_trailing_guest_user_message
 from app.services.chat_turns import ChatTurnPersistence, save_account_prompt
 from app.services.session_titles import (
     fallback_session_title,
@@ -166,15 +166,12 @@ async def test_discard_unanswered_prompt_keeps_non_empty_session():
 
 @pytest.mark.asyncio
 async def test_discard_trailing_guest_user_message_deletes_empty_doc():
-    fake_collection = AsyncMock()
-    fake_collection.update_one = AsyncMock(return_value=SimpleNamespace(modified_count=1))
-    fake_collection.delete_one = AsyncMock()
+    from app.db.guest_sessions import append_guest_message, get_guest_session
 
-    with patch("app.db.mongo.get_guest_db", return_value={"guest_sessions": fake_collection}):
-        ok = await discard_trailing_guest_user_message("guest-1", "prompt-1")
-
-    assert ok is True
-    fake_collection.delete_one.assert_awaited_once_with({"_id": "guest-1", "messages": {"$size": 0}})
+    sid = str(uuid.uuid4())
+    await append_guest_message(sid, {"id": "prompt-1", "role": "user"})
+    assert await discard_trailing_guest_user_message(sid, "prompt-1")
+    assert await get_guest_session(sid) is None
 
 
 @pytest.mark.asyncio

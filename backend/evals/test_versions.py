@@ -188,7 +188,7 @@ async def test_a_turn_without_an_answer_goes_back_to_the_earlier_version():
 
 @pytest.mark.asyncio
 async def test_guest_regeneration_replaces_the_last_reply_only_after_it_succeeds():
-    from app.db.mongo import delete_guest_session
+    from app.db.guest_sessions import delete_guest_session
     from app.main import app
 
     async with httpx.AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
@@ -212,7 +212,7 @@ async def test_guest_regeneration_replaces_the_last_reply_only_after_it_succeeds
 
 @pytest.mark.asyncio
 async def test_guest_stop_cannot_pop_the_prompt_from_a_newer_stream():
-    from app.db.mongo import (
+    from app.db.guest_sessions import (
         append_guest_reply, create_or_update_guest_session, delete_guest_session,
         discard_trailing_guest_user_message, get_guest_session,
     )

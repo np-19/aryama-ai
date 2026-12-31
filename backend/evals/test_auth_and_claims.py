@@ -7,13 +7,13 @@ from sqlalchemy import select
 from app.main import app
 from app.db.database import AsyncSessionLocal
 from app.db.models import User, Session as DbSession, Message
-from app.db.mongo import create_or_update_guest_session, get_guest_session
+from app.db.guest_sessions import create_or_update_guest_session, get_guest_session
 from app.core.security import hash_password, create_access_token
 
 @pytest.mark.asyncio
 async def test_register_sets_refresh_cookie_and_claims_guest_session():
     guest_sess_id = str(uuid.uuid4())
-    # Create guest session in Mongo
+    # Create guest session in guest storage
     await create_or_update_guest_session(
         session_id=guest_sess_id,
         title="My Guest Chat",
@@ -50,7 +50,7 @@ async def test_register_sets_refresh_cookie_and_claims_guest_session():
             assert sess is not None
             assert sess.title == "My Guest Chat"
 
-        # Verify deleted from Mongo
+        # Verify deleted from guest storage
         doc = await get_guest_session(guest_sess_id)
         assert doc is None
 
@@ -97,6 +97,9 @@ async def test_login_sets_refresh_cookie_and_claims_guest_session():
             sess = s_res.scalar_one_or_none()
             assert sess is not None
             assert sess.title == "Guest Coding Chat"
+            messages = await db.scalars(select(Message).where(Message.session_id == sess.id).order_by(Message.turn_seq))
+            assert [m.content for m in messages] == ["Code review please", "Sure, show code"]
+        assert await get_guest_session(guest_sess_id) is None
 
 @pytest.mark.asyncio
 async def test_refresh_token_rotates_cookie():
@@ -193,3 +196,49 @@ async def test_auth_rejects_passwords_over_the_bcrypt_byte_limit(action):
         })
     assert response.status_code == 422
     assert response.json()["detail"][0]["input"] is None
+
+
+async def test_guest_expiry_blocks_reads_replies_and_claim_before_cleanup():
+    from datetime import datetime, timedelta, timezone
+    from app.db.guest_sessions import append_guest_reply, expire_guest_sessions
+    from app.db.models import AttachmentCleanupJob, GuestSession
+    from app.db.session_claims import claim_guest_session
+
+    sid, key = str(uuid.uuid4()), str(uuid.uuid4())
+    await create_or_update_guest_session(sid, "Expired", messages=[{
+        "role": "user", "id": "prompt", "metadata": {"attachment": {"storage_key": key}},
+    }])
+    async with AsyncSessionLocal.begin() as db:
+        row = await db.get(GuestSession, sid)
+        row.updated_at = datetime.now(timezone.utc) - timedelta(hours=48)
+    assert await get_guest_session(sid) is None
+    assert not await append_guest_reply(sid, "prompt", {"role": "model"})
+    async with AsyncSessionLocal() as db:
+        assert await claim_guest_session(sid, uuid.uuid4(), db) is None
+        assert await db.get(GuestSession, sid) is not None
+    await expire_guest_sessions()
+    async with AsyncSessionLocal.begin() as db:
+        assert await db.get(GuestSession, sid) is None
+        job = await db.get(AttachmentCleanupJob, key)
+        assert job is not None
+        await db.delete(job)
+
+
+async def test_guest_message_renews_ttl_but_read_and_title_do_not():
+    from datetime import datetime, timedelta, timezone
+    from app.db.guest_sessions import append_guest_message, delete_guest_session, update_guest_session_title
+    from app.db.models import GuestSession
+
+    sid = str(uuid.uuid4())
+    await create_or_update_guest_session(sid, "New")
+    try:
+        previous = datetime.now(timezone.utc) - timedelta(hours=47)
+        async with AsyncSessionLocal.begin() as db:
+            row = await db.get(GuestSession, sid)
+            row.updated_at = previous
+        assert await update_guest_session_title(sid, "Updated")
+        assert (await get_guest_session(sid))["updated_at"] == previous
+        await append_guest_message(sid, {"role": "user", "id": "next"})
+        assert (await get_guest_session(sid))["updated_at"] > previous + timedelta(hours=46)
+    finally:
+        await delete_guest_session(sid)

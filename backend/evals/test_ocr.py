@@ -210,3 +210,26 @@ async def test_store_chat_uploads_preserves_guest_ocr_metadata():
     assert stored[0]["ocr_used"] is True
     assert stored[0]["ocr_pages"] == [1]
     assert stored[0]["ocr_warnings"] == ["Page 2 skipped"]
+
+
+async def test_file_backed_pdf_reuses_native_pages_and_only_returns_ocr_changes(tmp_path, monkeypatch):
+    from app.services import document_ingest
+
+    path = tmp_path / "doc"
+    path.write_bytes(_build_mixed_pdf())
+    cache = []
+    native = await parse_document_bytes(path, "pdf", "mixed.pdf", page_cache=cache)
+    assert native["total_pages"] == len(cache) == 5
+    assert cache[1] == "Chapter 1"
+
+    def unexpected_reader(*args):
+        pytest.fail("PDF parsed twice")
+
+    async def recognize(data, mime, **kwargs):
+        assert mime == "image/png"
+        return {"text": "Recovered text"}
+
+    monkeypatch.setattr(document_ingest, "PdfReader", unexpected_reader)
+    result = await parse_document_bytes(path, "pdf", "mixed.pdf", ocr_fn=recognize, page_cache=cache)
+    assert [c["page_number"] for c in result["chunks"]] == [4, 5]
+    assert list(tmp_path.iterdir()) == [path]

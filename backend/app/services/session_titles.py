@@ -8,7 +8,7 @@ from typing import Optional
 from app.core.gemini_helper import generate_with_gemini_fallback
 from app.db.database import AsyncSessionLocal
 from app.db.models import Session as DbSession
-from app.db.mongo import update_guest_session_title
+from app.db.guest_sessions import update_guest_session_title
 
 logger = logging.getLogger(__name__)
 

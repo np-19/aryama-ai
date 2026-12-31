@@ -1,4 +1,5 @@
 from pathlib import Path
+from urllib.parse import urlsplit
 from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from typing import List, Literal, Optional
@@ -14,8 +15,6 @@ class Settings(BaseSettings):
 
     # Database
     DATABASE_URL: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/gemini_agent"
-    MONGODB_URL: str = "mongodb://localhost:27017"
-    MONGODB_DB: str = "gemini_agent_guest"
 
     @property
     def ASYNC_DATABASE_URL(self) -> str:
@@ -81,7 +80,15 @@ class Settings(BaseSettings):
     CLOUDFLARE_API_TOKEN: Optional[str] = None
     CLOUDFLARE_EMBED_MODEL: str = "@cf/baai/bge-m3"
 
-    # Private attachment storage. Set all four to enable R2 for signed-in uploads.
+    # An omitted driver preserves legacy R2-only deployments.
+    STORAGE_DRIVER: Literal["local", "s3"] | None = None
+    S3_ENDPOINT_URL: str = ""
+    S3_REGION: str = ""
+    S3_BUCKET: str = ""
+    S3_ACCESS_KEY_ID: str = ""
+    S3_SECRET_ACCESS_KEY: SecretStr = SecretStr("")
+    S3_ADDRESSING_STYLE: Literal["auto", "path", "virtual"] = "auto"
+
     R2_ACCOUNT_ID: str = ""
     R2_BUCKET_NAME: str = ""
     R2_ACCESS_KEY_ID: str = ""
@@ -100,15 +107,49 @@ class Settings(BaseSettings):
             }
         ):
             raise ValueError("JWT_SECRET must be set to a strong secret when ENV=production.")
-        fields = (
+        return self
+
+    @model_validator(mode="after")
+    def validate_storage(self):
+        if self.STORAGE_DRIVER == "local":
+            return self
+
+        legacy = (
             self.R2_ACCOUNT_ID, self.R2_BUCKET_NAME, self.R2_ACCESS_KEY_ID,
             self.R2_SECRET_ACCESS_KEY.get_secret_value(),
         )
-        if any(fields) and not all(fields):
-            raise ValueError("Set all four R2 settings together, or leave them empty for local storage.")
-        account_id = self.R2_ACCOUNT_ID.lower()
-        if account_id and (len(account_id) != 32 or any(c not in "0123456789abcdef" for c in account_id)):
-            raise ValueError("R2_ACCOUNT_ID must be the 32-character hexadecimal Cloudflare account ID.")
+        if self.STORAGE_DRIVER is None:
+            if any((self.S3_ENDPOINT_URL, self.S3_BUCKET, self.S3_ACCESS_KEY_ID,
+                    self.S3_SECRET_ACCESS_KEY.get_secret_value())):
+                raise ValueError("Set STORAGE_DRIVER=s3 to enable S3 storage.")
+            if not any(legacy):
+                self.STORAGE_DRIVER = "local"
+                return self
+            if not all(legacy):
+                raise ValueError("Set all four R2 settings together.")
+            account = self.R2_ACCOUNT_ID.lower()
+            if len(account) != 32 or any(c not in "0123456789abcdef" for c in account):
+                raise ValueError("R2_ACCOUNT_ID must be the 32-character hexadecimal Cloudflare account ID.")
+            self.STORAGE_DRIVER = "s3"
+            self.S3_ENDPOINT_URL = f"https://{account}.r2.cloudflarestorage.com"
+            self.S3_REGION = "auto"
+            self.S3_ADDRESSING_STYLE = "path"
+            self.S3_BUCKET = self.R2_BUCKET_NAME
+            self.S3_ACCESS_KEY_ID = self.R2_ACCESS_KEY_ID
+            self.S3_SECRET_ACCESS_KEY = self.R2_SECRET_ACCESS_KEY
+
+        required = (self.S3_BUCKET, self.S3_REGION, self.S3_ACCESS_KEY_ID,
+                    self.S3_SECRET_ACCESS_KEY.get_secret_value())
+        if not all(value.strip() for value in required):
+            raise ValueError("S3 storage requires S3_BUCKET, S3_REGION, S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY.")
+        if self.S3_ENDPOINT_URL:
+            url = urlsplit(self.S3_ENDPOINT_URL)
+            if (url.scheme not in {"http", "https"} or not url.hostname or url.port == 0
+                    or url.username is not None or url.query or url.fragment
+                    or any(c.isspace() for c in self.S3_ENDPOINT_URL)):
+                raise ValueError("S3_ENDPOINT_URL must be an HTTP(S) URL without credentials, query or fragment.")
+        elif self.S3_REGION == "auto":
+            raise ValueError("Set S3_ENDPOINT_URL or specify an AWS region in S3_REGION.")
         return self
     
     # Web Search APIs (Free tiers, no credit card required)

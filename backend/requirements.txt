@@ -9,7 +9,6 @@ sqlalchemy[asyncio]>=2.0.36
 asyncpg>=0.30.0
 alembic>=1.14.0
 pgvector>=0.3.6
-motor>=3.7.0
 redis>=5.0.0
 
 # Authentication & Security
@@ -25,6 +24,7 @@ google-genai>=1.16.0
 # Tools & Data Processing
 duckduckgo-search>=7.1.0
 trafilatura>=2.0.0
+PySocks>=1.7.1,<2
 pint>=0.24.4
 sympy>=1.13.3
 pypdf>=5.1.0

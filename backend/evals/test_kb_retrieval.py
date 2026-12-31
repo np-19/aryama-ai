@@ -385,3 +385,22 @@ async def test_space_context_placement_manifest_and_always_search_false():
     assert "PROACTIVE KNOWLEDGE BASE RULE" in captured["system"]
     # SpaceContext sits before GENERATIVE UI & VISUALS for higher prompt salience.
     assert captured["system"].index("<SpaceContext") < captured["system"].index("GENERATIVE UI & VISUALS")
+
+
+async def test_space_embeddings_bounded_batches_and_progress(monkeypatch):
+    from pgvector import HalfVector
+    sizes, progress = [], []
+
+    async def embed(rows, on_progress):
+        sizes.append(len(rows))
+        for row in rows:
+            row.embedding = [0.25] * 1024
+        on_progress(len(rows), len(rows))
+        return len(rows), len(rows)
+
+    monkeypatch.setattr(file_index, "_embed_chunks_concurrently", embed)
+    chunks = [{"page_number": i, "chunk_text": "text"} for i in range(1, 301)]
+    rows, count = await file_index._embedded_chunks(uuid.uuid4(), chunks, lambda *args: progress.append(args))
+    assert count == 300 and sizes == [128, 128, 44]
+    assert [p[1:] for p in progress] == [(0, 300), (128, 300), (256, 300), (300, 300)]
+    assert all(isinstance(row.embedding, HalfVector) for row in rows)

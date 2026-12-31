@@ -1,10 +1,11 @@
 """Persist Space uploads and index their text in the background."""
 import asyncio
-import hashlib
 import logging
 import uuid
+from contextlib import AsyncExitStack
 from datetime import datetime, timezone
 
+from pgvector import HalfVector
 from sqlalchemy import delete, select, type_coerce, update
 from sqlalchemy.dialects.postgresql import JSONB
 
@@ -13,11 +14,12 @@ from app.core.jobs import FILE_JOBS, enqueue_file_index, file_index_failed, run_
 from app.core.retry import is_transient_gemini_status
 from app.db.database import AsyncSessionLocal
 from app.db.models import Document, DocumentChunk, SpaceSource
-from app.services.attachment_storage import read_attachment, save_attachment
+from app.services.attachment_storage import document_path, read_attachment, store_document
 from app.services.document_ingest import _embed_chunks_concurrently, parse_document_bytes
 from app.services.ocr import IMAGE_DOC_EXTENSIONS, create_gemini_ocr, read_ocr_config
 
 logger = logging.getLogger(__name__)
+CHUNK_BATCH_SIZE = 128
 
 
 async def stage_space_file(db, user_id, space_id, filename, file_type, data, storage_keys):
@@ -25,13 +27,13 @@ async def stage_space_file(db, user_id, space_id, filename, file_type, data, sto
         id=uuid.uuid4(), user_id=user_id, space_id=space_id, kind="file",
         title=filename[:255], config={"file_type": file_type}, status="queued",
     )
-    stored = await save_attachment(filename, data, namespace="documents")
-    storage_keys.append(stored["storage_key"])
+    storage_key, digest = await store_document(filename, data)
+    storage_keys.append(storage_key)
     doc = Document(
         id=uuid.uuid4(), user_id=user_id, space_id=space_id, source_id=source.id,
         source_kind="file", filename=filename[:255], file_type=file_type,
-        storage_key=stored["storage_key"], total_pages=1,
-        content_hash=hashlib.sha256(data).hexdigest(),
+        storage_key=storage_key, total_pages=1,
+        content_hash=digest,
     )
     db.add(source)
     await db.flush()
@@ -52,10 +54,31 @@ async def _embedded_chunks(doc_id, chunks, report):
     embedded_count = 0
     if rows:
         report("embedding", 0, len(rows))
-        embedded_count, _ = await _embed_chunks_concurrently(
-            rows, on_progress=lambda completed, total: report("embedding", completed, total),
+    for start in range(0, len(rows), CHUNK_BATCH_SIZE):
+        batch = rows[start:start + CHUNK_BATCH_SIZE]
+        count, _ = await _embed_chunks_concurrently(
+            batch, on_progress=lambda completed, total: report("embedding", start + completed, len(rows)),
         )
+        embedded_count += count
+        # Store the same half precision as the destination column, without keeping
+        # a Python list of 1024 float objects for every chunk until the commit.
+        for row in batch:
+            if row.embedding is not None:
+                row.embedding = HalfVector(row.embedding)
     return rows, embedded_count
+
+
+async def _save_chunks(db, rows):
+    # Limit SQL parameter and generated search-vector buffers per flush while
+    # preserving a single atomic commit for the document.
+    while rows:
+        batch = rows[:CHUNK_BATCH_SIZE]
+        del rows[:CHUNK_BATCH_SIZE]
+        db.add_all(batch)
+        if rows:
+            await db.flush()
+            for row in batch:
+                db.expunge(row)
 
 
 async def index_space_file(source_id, user_id, last_attempt, ocr, ocr_max_pages, report):
@@ -76,16 +99,24 @@ async def index_space_file(source_id, user_id, last_attempt, ocr, ocr_max_pages,
         doc_info = (doc.id, doc.filename, doc.file_type, doc.storage_key) if doc else None
         await db.commit()
 
+    files = AsyncExitStack()
     try:
         if doc_info is None:
             raise RuntimeError("Missing stored file.")
         doc_id, filename, file_type, storage_key = doc_info
         report("reading")
-        data = await read_attachment({"storage_key": storage_key})
+        if file_type == "pdf":
+            data = await files.enter_async_context(document_path(storage_key))
+        else:
+            data = await read_attachment({"storage_key": storage_key})
         needs_ocr = ocr is not None and (file_type == "pdf" or file_type in IMAGE_DOC_EXTENSIONS)
+        page_cache = [] if needs_ocr and file_type == "pdf" else None
         if not config.get("native_indexed"):
             report("extracting")
-            native = await parse_document_bytes(data, file_type, filename, on_progress=report)
+            native = await parse_document_bytes(
+                data, file_type, filename, on_progress=report,
+                **({"page_cache": page_cache} if page_cache is not None else {}),
+            )
             rows, embedded_count = await _embedded_chunks(doc_id, native["chunks"], report)
             report("saving")
             async with AsyncSessionLocal.begin() as db:
@@ -111,7 +142,8 @@ async def index_space_file(source_id, user_id, last_attempt, ocr, ocr_max_pages,
                     if native["ocr_warnings"]:
                         source.config = {**source.config, "ocr_warnings": native["ocr_warnings"]}
                 await db.execute(update(Document).where(Document.id == doc_id).values(total_pages=native["total_pages"]))
-                db.add_all(rows)
+                await _save_chunks(db, rows)
+            del rows, native
         if not needs_ocr:
             async with AsyncSessionLocal.begin() as db:
                 await db.execute(update(SpaceSource).where(*scope, SpaceSource.status == "syncing").values(
@@ -139,7 +171,7 @@ async def index_space_file(source_id, user_id, last_attempt, ocr, ocr_max_pages,
         report("checking_ocr")
         parsed = await parse_document_bytes(
             data, file_type, filename, ocr_fn=extract, ocr_max_pages=ocr_max_pages,
-            on_progress=report,
+            on_progress=report, page_cache=page_cache,
         )
         rows, ocr_embedded_count = await _embedded_chunks(doc_id, [
             chunk for chunk in parsed["chunks"] if chunk.get("metadata", {}).get("ocr_used")
@@ -172,7 +204,7 @@ async def index_space_file(source_id, user_id, last_attempt, ocr, ocr_max_pages,
                 await db.execute(delete(DocumentChunk).where(
                     DocumentChunk.document_id == doc_id, DocumentChunk.page_number.in_(parsed["ocr_pages"]),
                 ))
-                db.add_all(rows)
+                await _save_chunks(db, rows)
         if retry:
             raise RuntimeError("OCR temporarily unavailable.")
     except Exception:
@@ -181,6 +213,8 @@ async def index_space_file(source_id, user_id, last_attempt, ocr, ocr_max_pages,
                 status="error" if last_attempt else "queued", error_message="File indexing failed." if last_attempt else None,
             ))
         raise
+    finally:
+        await files.aclose()
 
 
 async def run_file_index_worker(

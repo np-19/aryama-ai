@@ -1,11 +1,11 @@
 # Aryama AI backend
 
-Aryama’s backend is a FastAPI application with asynchronous SQLAlchemy persistence, model-provider adapters, chat and Space APIs, and a separate Redis-backed worker for memory, source sync, file indexing and embedding recovery. PostgreSQL with pgvector stores signed-in data and searchable document and memory embeddings. MongoDB stores guest sessions. Redis queues background memory work. The same worker automatically [recovers missing embeddings](../ARCHITECTURE.md#6-recovering-missing-embeddings) from PostgreSQL on startup and periodically thereafter.
+Aryama’s backend is a FastAPI application with asynchronous SQLAlchemy persistence, model-provider adapters, chat and Space APIs, and a separate Redis-backed worker for memory, source sync, file indexing and embedding recovery. PostgreSQL with pgvector stores signed-in data and searchable document and memory embeddings. Guest chats expire after 48 hours without a message update. PostgreSQL filters expired rows immediately and the existing maintenance loop removes them in batches of 100, queuing attachment cleanup. Redis queues background memory work. The same worker automatically [recovers missing embeddings](../ARCHITECTURE.md#6-recovering-missing-embeddings) from PostgreSQL on startup and periodically thereafter.
 
 ## Requirements
 
 - Python 3.12+
-- Docker Compose, or compatible PostgreSQL with pgvector, MongoDB, and Redis services
+- Docker Compose, or compatible PostgreSQL with pgvector and Redis services
 - A Gemini API key for the required default provider configuration
 - Linux with bubblewrap for the isolated Python execution tool
 
@@ -41,9 +41,44 @@ The API health endpoint is `GET /health`; the generated OpenAPI documentation is
 
 ## Configuration
 
-Settings are loaded from `backend/.env`; see `.env.example` for the supported environment variables. `GEMINI_API_KEY` is required by the current settings model. Other provider keys, search credentials, Cloudflare embeddings, and R2 storage are optional. Personal provider connections require `INTEGRATIONS_ENCRYPTION_KEY`, a standard Base64-encoded 32-byte key. For a hosted installation, configure `FRONTEND_URL`, use a private bucket for R2, and leave `INTEGRATIONS_ALLOW_LOCAL=false` unless local custom endpoints are specifically needed.
+Settings are loaded from `backend/.env`; see `.env.example` for the supported environment variables. `GEMINI_API_KEY` is required by the current settings model. Other provider keys, search credentials, Cloudflare embeddings, and S3-compatible storage are optional. Personal provider connections require `INTEGRATIONS_ENCRYPTION_KEY`, a standard Base64-encoded 32-byte key. For a hosted installation, configure `FRONTEND_URL`, keep any storage bucket private, and leave `INTEGRATIONS_ALLOW_LOCAL=false` unless local custom endpoints are specifically needed.
 
-With R2 unset, uploaded files use local storage under `backend/private_uploads`. Provide all four `R2_*` settings together to enable R2 for signed-in originals; partial configuration is rejected.
+### Private upload storage
+
+Set `STORAGE_DRIVER=local` in `backend/.env` to store originals under `backend/private_uploads` (override with `PRIVATE_UPLOADS_DIR`). Use the same directory on the API and worker. Guest images always use local storage. Guest documents retain extracted text and the filename.
+
+For signed-in chat attachments and Space files, create a private bucket and grant the application object read, write and delete access. The provider must support S3 Signature V4, PUT, GET, DELETE and presigned GET URLs. Edit the existing lines in `backend/.env`. This example uses Cloudflare R2.
+
+```dotenv
+STORAGE_DRIVER=s3
+S3_ENDPOINT_URL=https://<account-id>.r2.cloudflarestorage.com
+S3_REGION=auto
+S3_BUCKET=aryama-attachments
+S3_ACCESS_KEY_ID=<access-key-id>
+S3_SECRET_ACCESS_KEY=<secret-access-key>
+S3_ADDRESSING_STYLE=path
+```
+
+| Provider | S3_ENDPOINT_URL | S3_REGION | S3_ADDRESSING_STYLE |
+| --- | --- | --- | --- |
+| AWS S3 | Leave empty for SDK discovery or use the regional endpoint | Bucket region, e.g. `us-west-2` | `auto` |
+| Cloudflare R2 | `https://<account-id>.r2.cloudflarestorage.com` | `auto` | `path` |
+| Local MinIO example | `http://localhost:9000` | Server region, e.g. `us-east-1` | `path` |
+| Other compatible services | Provider's S3 API endpoint | Provider's signing region | `path`, `virtual` or `auto` |
+
+Use HTTPS outside local development. The API, worker and users' browsers must all reach the configured endpoint. In path style the bucket is in the URL path. In virtual style it is a hostname prefix. After checking access, Aryama issues a five-minute signed URL for a remote chat download. Treat that URL as private.
+
+Restart the API and worker with matching settings. Test a signed-in chat upload and download, then upload a Space file and verify indexing and deletion. Missing required S3 settings fail startup. Remote errors do not redirect new uploads to disk.
+
+**Existing deployments and migration**
+
+- Without `STORAGE_DRIVER`, all four legacy settings (`R2_ACCOUNT_ID`, `R2_BUCKET_NAME`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`) select R2. With no storage settings the default is local. An explicit driver takes precedence.
+- New remote references use `s3:`. Both `r2:` and `s3:` resolve against one configured bucket. Before switching buckets, pause API and worker writes, copy objects with their original keys (including `chat/` and `documents/`) and metadata, verify the copy, then change settings and restart both processes. Keep the old bucket available for rollback.
+- Changing settings does not move files or rewrite database references. Local references still need their original directory. Selecting local disables remote access, including cleanup, until S3 is configured again.
+
+### Space upload limits
+
+Space uploads allow 150 MiB per file and per request. Use disk-backed temporary storage (set `TMPDIR` before startup) for both API and worker. Multipart uploads spool before storage, and remote PDFs download to a temporary file for indexing. RAM-backed temporary directories count against the memory budget. For local storage, both processes need the same private upload directory. File size alone does not bound PDF decompression or OCR memory.
 
 ## Main API areas
 
@@ -73,7 +108,7 @@ Run all backend eval tests with:
 .venv/bin/python -m pytest evals/
 ```
 
-Use dedicated test PostgreSQL, MongoDB, and Redis resources. Run `npm run db:migrate` from the repository root with the test database configuration before running the database-backed evals. Frontend lint, build, tests, and contrast checks are documented in [`../frontend/README.md`](../frontend/README.md).
+Use dedicated test PostgreSQL and Redis resources. Run `npm run db:migrate` from the repository root with the test database configuration before running the database-backed evals. Frontend lint, build, tests, and contrast checks are documented in [`../frontend/README.md`](../frontend/README.md).
 
 ## Memory behavior and rollout
 

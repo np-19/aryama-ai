@@ -262,7 +262,7 @@ def parse_document_bytes_sync(file_bytes: bytes, ext: str, doc_id, filename: str
 
 
 async def parse_document_bytes(
-    file_bytes: bytes,
+    file_bytes: bytes | Path,
     ext: str,
     filename: str,
     *,
@@ -272,6 +272,7 @@ async def parse_document_bytes(
     render_pdf_page=None,
     count_pdf_pages=None,
     on_progress=None,
+    page_cache: list[str] | None = None,
 ) -> Dict[str, Any]:
     chunks: List[Dict[str, Any]] = []
     total_pages = 1
@@ -319,19 +320,24 @@ async def parse_document_bytes(
         loop = asyncio.get_running_loop()
 
         def _extract_pdf() -> List[str]:
-            reader = PdfReader(io.BytesIO(file_bytes))
-            total = len(reader.pages)
-            stage = "checking_ocr" if ocr_fn else "extracting"
-            if on_progress:
-                loop.call_soon_threadsafe(on_progress, stage, 0, total)
-            pages = []
-            for completed, page in enumerate(reader.pages, 1):
-                pages.append((page.extract_text() or "").strip())
-                if on_progress and (completed % 8 == 0 or completed == total):
-                    loop.call_soon_threadsafe(on_progress, stage, completed, total)
-            return pages
+            stream = file_bytes.open("rb") if isinstance(file_bytes, Path) else io.BytesIO(file_bytes)
+            with stream, PdfReader(stream) as reader:
+                total = len(reader.pages)
+                stage = "checking_ocr" if ocr_fn else "extracting"
+                if on_progress:
+                    loop.call_soon_threadsafe(on_progress, stage, 0, total)
+                pages = []
+                for completed, page in enumerate(reader.pages, 1):
+                    pages.append((page.extract_text() or "").strip())
+                    if on_progress and (completed % 8 == 0 or completed == total):
+                        loop.call_soon_threadsafe(on_progress, stage, completed, total)
+                return pages
 
-        extracted_pages = await asyncio.to_thread(_extract_pdf)
+        # Space indexing commits native text before OCR. Reuse that extraction
+        # when both phases run in this attempt, but rebuild it on a retry.
+        extracted_pages = page_cache if page_cache is not None else []
+        if not extracted_pages:
+            extracted_pages.extend(await asyncio.to_thread(_extract_pdf))
         total_pages = max(1, len(extracted_pages))
         pages_for_chunking = list(extracted_pages)
         if ocr_fn is not None:
@@ -359,6 +365,8 @@ async def parse_document_bytes(
 
         ocr_page_set = set(ocr_pages)
         for idx, page_text in enumerate(pages_for_chunking):
+            if page_cache is not None and ocr_fn and idx + 1 not in ocr_page_set:
+                continue
             cleaned = (page_text or "").strip()
             if not cleaned:
                 continue

@@ -1,5 +1,4 @@
 from datetime import datetime, timezone
-import logging
 import uuid
 from typing import Optional
 
@@ -8,9 +7,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import GuestSessionClaim, GuestSessionDeletion, Message, Session as DbSession
-from app.db.mongo import delete_guest_session, get_guest_session, guest_lease_active
-
-logger = logging.getLogger(__name__)
+from app.db.guest_sessions import delete_guest_session, get_guest_session, guest_lease_active
 
 
 def session_uuid(value: str) -> uuid.UUID | None:
@@ -50,7 +47,7 @@ def _message_timestamp(message: dict) -> datetime:
 
 
 async def claim_guest_session(session_id: str, user_id: uuid.UUID, db: AsyncSession) -> Optional[str]:
-    """Serialize guest ownership changes and persist a retryable mapping before Mongo cleanup."""
+    """Serialize guest ownership changes and persist a retryable mapping in the same transaction."""
     if not session_id:
         return None
 
@@ -61,7 +58,7 @@ async def claim_guest_session(session_id: str, user_id: uuid.UUID, db: AsyncSess
     if deleted:
         return None
 
-    snapshot = await get_guest_session(session_id)
+    snapshot = await get_guest_session(session_id, db=db, lock=True)
     if guest_lease_active(snapshot):
         return None
 
@@ -96,11 +93,7 @@ async def claim_guest_session(session_id: str, user_id: uuid.UUID, db: AsyncSess
     await db.execute(insert(GuestSessionClaim).values(
         guest_id=session_id, session_id=sid,
     ).on_conflict_do_nothing())
-    await db.commit()
-
     if snapshot:
-        try:
-            await delete_guest_session(session_id)
-        except Exception as error:
-            logger.warning("Could not remove claimed guest session (%s)", type(error).__name__)
+        await delete_guest_session(session_id, db=db)
+    await db.commit()
     return str(sid)

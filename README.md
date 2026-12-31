@@ -24,13 +24,13 @@ backend/.venv/bin/python -m pip install -r backend/requirements.txt
 cp -n backend/.env.example backend/.env
 ```
 
-Set `GEMINI_API_KEY` and a private `JWT_SECRET` in `backend/.env`. The sample database connection matches the Compose services.
+Set `GEMINI_API_KEY` and a private `JWT_SECRET` in `backend/.env`. The sample database connection matches the Compose services. Uploads default to local disk. See [private storage setup](backend/README.md#private-upload-storage) for S3-compatible buckets and migration steps.
 
 ```bash
 npm run dev
 ```
 
-The launcher starts PostgreSQL with pgvector, MongoDB, and Redis, then runs FastAPI with reload, the worker for memory, source sync, file indexing and embedding recovery, and the Vite frontend. Open [the workspace](http://localhost:5173) or [the API docs](http://localhost:8000/docs).
+The launcher starts PostgreSQL with pgvector and Redis, then runs FastAPI with reload, the worker for memory, source sync, file indexing and embedding recovery, and the Vite frontend. Open [the workspace](http://localhost:5173) or [the API docs](http://localhost:8000/docs).
 
 `npm start` builds and serves the frontend and runs FastAPI in production mode. The individual `dev:backend`, `dev:worker`, and `dev:frontend` scripts run each process separately. Start the infrastructure first when using the individual scripts. `npm run db:migrate` applies the same PostgreSQL migrations that run on API startup.
 
@@ -43,4 +43,4 @@ npm run lint
 npm test
 ```
 
-`npm test` runs the Python evals and the frontend Vitest suite. Point database-backed evals at dedicated PostgreSQL, MongoDB, and Redis test resources and apply migrations first. Some evals use live provider configuration. See the [backend README](./backend/README.md) for settings and test details.
+`npm test` runs the Python evals and the frontend Vitest suite. Point database-backed evals at dedicated PostgreSQL and Redis test resources and apply migrations first. Some evals use live provider configuration. See the [backend README](./backend/README.md) for settings and test details.

@@ -151,7 +151,7 @@ async def test_account_preparation_cleans_only_new_files(fail_at, tmp_path, monk
     from app.services import chat_preparation as preparation
 
     monkeypatch.setattr(settings, "PRIVATE_UPLOADS_DIR", tmp_path)
-    monkeypatch.setattr(settings, "R2_BUCKET_NAME", "")
+    monkeypatch.setattr(settings, "STORAGE_DRIVER", "local")
     image = {"filename": "test.png", "bytes": b"content", "mime_type": "image/png"}
     images = [image, image] if fail_at == "second_upload" else [image]
     monkeypatch.setattr(preparation, "_read_uploads", AsyncMock(return_value=("hi", "hi", images, [], None)))
@@ -326,7 +326,7 @@ async def test_provider_exception_discards_new_prompt_once():
 
 
 @pytest.mark.parametrize("append_fails", [True, False])
-async def test_guest_upload_ownership_transfers_at_mongo_append(monkeypatch, append_fails):
+async def test_guest_upload_cleanup_on_append_or_commit_failure(monkeypatch, append_fails):
     from app.services import chat_preparation as preparation
 
     image = {"filename": "test.png", "bytes": b"content", "mime_type": "image/png"}
@@ -349,7 +349,4 @@ async def test_guest_upload_ownership_transfers_at_mongo_append(monkeypatch, app
             skip_save_user_message=False, is_retry=False,
         )
     append.assert_awaited_once()
-    if append_fails:
-        cleanup.assert_awaited_once_with({"new"})
-    else:
-        cleanup.assert_not_awaited()
+    cleanup.assert_awaited_once_with({"new"})

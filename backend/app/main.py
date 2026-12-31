@@ -17,7 +17,6 @@ from app.core.jobs import close_job_queues
 from app.core.queue import close_redis
 from app.db.database import engine, Base
 import app.db.models  # Register all models with Base.metadata
-from app.db.mongo import init_mongo_db, close_mongo_db
 from app.api import auth, chat, github, integrations, memory, preferences, spaces
 from app.providers.error_logging import format_error
 from app.services.attachment_storage import AttachmentStorageError
@@ -33,7 +32,6 @@ settings.UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
 async def lifespan(app: FastAPI):
     configure_console_logging(sql_logging=settings.SQL_LOGGING)
     await migrate_database()
-    await init_mongo_db()
     try:
         yield
     finally:
@@ -43,7 +41,6 @@ async def lifespan(app: FastAPI):
         await close_embeddings_client()
         await close_job_queues()
         await close_redis()
-        close_mongo_db()
         await engine.dispose()
 
 

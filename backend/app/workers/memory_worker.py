@@ -27,6 +27,7 @@ from app.db.models import (
 from app.core.embeddings import close_embeddings_client, get_embedding
 from app.core.jobs import MEMORY_JOBS, close_job_queues, enqueue_memory_task, import_legacy_jobs, run_job_worker
 from app.core.queue import close_redis
+from app.db.guest_sessions import expire_guest_sessions
 from app.services.memory_service import (
     reconcile_saved_memory,
     save_fact_fast,
@@ -439,7 +440,7 @@ async def run_periodic_maintenance() -> None:
     """
     from app.services.attachment_cleanup import clean_queued_attachments
 
-    for operation in (expire_temporary_chats, clean_queued_attachments, recover_pending_facts):
+    for operation in (expire_guest_sessions, expire_temporary_chats, clean_queued_attachments, recover_pending_facts):
         try:
             await operation()
         except Exception as exc:

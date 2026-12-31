@@ -63,7 +63,11 @@ async def upload_space_file(
         size = item.size
         if size is None:
             # FastAPI normally provides the parsed size. Bound reads if it is unavailable.
-            size = len(await item.read(MAX_UPLOAD_FILE_BYTES - total_size + 1))
+            size = 0
+            while chunk := await item.read(1024 * 1024):
+                size += len(chunk)
+                if total_size + size > MAX_UPLOAD_FILE_BYTES:
+                    raise HTTPException(status_code=413, detail=UPLOAD_SIZE_ERROR)
             await item.seek(0)
         if not size:
             raise HTTPException(status_code=400, detail=f"File '{filename}' is empty.")
@@ -91,7 +95,7 @@ async def upload_space_file(
         for filename, item in validated_uploads:
             ext = filename.rsplit(".", 1)[-1].lower()
             uploaded_items.append(await stage_space_file(
-                db, current_user.id, space.id, filename, ext, await item.read(), storage_keys,
+                db, current_user.id, space.id, filename, ext, item.file, storage_keys,
             ))
         await db.commit()
     except Exception:

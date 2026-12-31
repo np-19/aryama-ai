@@ -319,7 +319,7 @@ async def _find_pdf_ocr_candidates(
 
 async def ocr_pdf_pages(
     *,
-    pdf_bytes: bytes,
+    pdf_bytes: bytes | Path,
     extracted_pages: Sequence[str],
     filename: str,
     ocr_fn: OcrFn,
@@ -340,15 +340,17 @@ async def ocr_pdf_pages(
     ]
 
     directory = None
-    pdf_path = None
+    pdf_path = pdf_bytes if isinstance(pdf_bytes, Path) else None
     try:
         try:
             directory = tempfile.TemporaryDirectory(prefix="aryama-ocr-", ignore_cleanup_errors=True)
-            input_path = Path(directory.name) / "input.pdf"
-            await asyncio.to_thread(input_path.write_bytes, pdf_bytes)
-            pdf_path = input_path
+            if pdf_path is None:
+                input_path = Path(directory.name) / "input.pdf"
+                await asyncio.to_thread(input_path.write_bytes, pdf_bytes)
+                pdf_path = input_path
         except OSError:
-            pass  # Retain the renderer and direct-PDF fallbacks if staging fails.
+            if isinstance(pdf_bytes, Path):
+                raise
 
         if pdf_path is not None:
             large_image_pages = await _pages_with_large_images(pdf_path) or set()
@@ -409,7 +411,7 @@ async def ocr_pdf_pages(
                     if render_page is not None:
                         png = await render_page(pdf_bytes, page)
                     elif pdf_path is not None:
-                        png = await _render_pdf_page(pdf_path, pdf_path.parent / f"page-{page}", page)
+                        png = await _render_pdf_page(pdf_path, Path(directory.name) / f"page-{page}", page)
                     else:
                         png = await render_pdf_page_to_png(pdf_bytes, page)
                     if not png:
@@ -422,13 +424,15 @@ async def ocr_pdf_pages(
 
         await asyncio.gather(*(worker() for _ in range(min(3, len(to_process)))))
 
-        allow_direct_pdf = len(pdf_bytes) <= MAX_DIRECT_PDF_OCR_BYTES
+        size = pdf_bytes.stat().st_size if isinstance(pdf_bytes, Path) else len(pdf_bytes)
+        allow_direct_pdf = size <= MAX_DIRECT_PDF_OCR_BYTES
         for page in to_process:
             if page not in needs_fallback:
                 continue
             if allow_direct_pdf:
                 allow_direct_pdf = False
-                await recognize(page, pdf_bytes, "application/pdf")
+                raw = await asyncio.to_thread(pdf_bytes.read_bytes) if isinstance(pdf_bytes, Path) else pdf_bytes
+                await recognize(page, raw, "application/pdf")
             else:
                 page_warnings[page] = [f"Could not render page {page} for OCR."]
             advance()

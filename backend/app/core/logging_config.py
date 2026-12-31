@@ -8,6 +8,6 @@ def configure_console_logging(*, sql_logging: bool = False) -> None:
         format="%(asctime)s %(levelname)-7s %(name)s | %(message)s",
         datefmt="%H:%M:%S",
     )
-    for name in ("httpx", "httpcore", "pymongo", "google_genai"):
+    for name in ("httpx", "httpcore", "google_genai"):
         logging.getLogger(name).setLevel(logging.WARNING)
     logging.getLogger("sqlalchemy.engine").setLevel(logging.INFO if sql_logging else logging.WARNING)

@@ -20,7 +20,7 @@ from app.services.user_preferences import write_preferences
 from app.providers.models import normalize_thinking
 from app.services.attachment_cleanup import queue_attachment_cleanup
 from app.services.attachment_storage import attachments_from, delete_stored_attachments, load_attached_images, save_attachment
-from app.db.mongo import get_guest_session, create_or_update_guest_session, append_guest_message, discard_trailing_guest_user_message, guest_lease_active, lease_existing_guest_turn, release_guest_turn, truncate_guest_session_messages
+from app.db.guest_sessions import get_guest_session, create_or_update_guest_session, append_guest_message, discard_trailing_guest_user_message, guest_lease_active, lease_existing_guest_turn, release_guest_turn, truncate_guest_session_messages
 from app.db.branches import link_chain, position_prompt, latest_reply_id
 from app.db.session_claims import guest_session_unavailable, lock_guest_session, session_uuid
 from app.services.provider_connections import available_models, resolve_model
@@ -61,7 +61,7 @@ async def _store_chat_uploads(db, user_id, session_id, images, documents, *, sto
     for img in images:
         meta = await save_attachment(
             img["filename"], img["bytes"], mime_type=img["mime_type"],
-            is_image=True, allow_r2=user_id is not None,
+            is_image=True, allow_s3=user_id is not None,
         )
         if img.get("ocr_used"):
             meta["ocr_used"] = True
@@ -200,13 +200,9 @@ async def prepare_chat(
         if current_user:
             await _prepare_account(db, chat, session_id, truncate_from_message_id, skip_save_user_message,
                                    current_user, space_id, temporary_memory, is_retry, stored=stored)
-            await db.commit()
         else:
             await _prepare_guest(db, chat, session_id, truncate_from_message_id, skip_save_user_message,
                                  stored=stored)
-    # Guest uploads belong to the Mongo message as soon as append succeeds.
-    # A subsequent failure releasing the PostgreSQL lock must not delete them.
-    if not current_user:
         await db.commit()
     return chat
 
@@ -397,32 +393,32 @@ async def _prepare_guest(
     db: AsyncSession, chat: PreparedChat, session_id: str | None, truncate_from_message_id: str | None,
     skip_save_user_message: bool, *, stored: list[dict],
 ):
-    # GUEST USER: Store in MongoDB
+    # GUEST USER: Store in PostgreSQL
     guest_doc = None
     edited_guest_message = None
     if session_id:
         await lock_guest_session(db, session_id)
         if await guest_session_unavailable(db, session_id):
             raise HTTPException(404, "Session not found")
-        before = await get_guest_session(session_id)
+        before = await get_guest_session(session_id, db=db, lock=True)
         if guest_lease_active(before):
             raise HTTPException(409, "Wait for the reply to finish.")
         if before and before.get("preview_prompt_id"):
             stale_lease = before["preview_prompt_id"]
             if before.get("preview_owns_prompt"):
                 stale_prompt = next((m for m in before.get("messages", []) if m.get("id") == stale_lease), None)
-                if await discard_trailing_guest_user_message(session_id, stale_lease, lease_id=stale_lease):
+                if await discard_trailing_guest_user_message(session_id, stale_lease, lease_id=stale_lease, db=db):
                     keys = {item.get("storage_key") for item in attachments_from((stale_prompt or {}).get("metadata"))}
-                    latest = await get_guest_session(session_id)
+                    latest = await get_guest_session(session_id, db=db, lock=True)
                     for message in (latest or {}).get("messages", []):
                         keys.difference_update(item.get("storage_key") for item in attachments_from(message.get("metadata")))
                     await queue_attachment_cleanup(db, keys)
-            await release_guest_turn(session_id, stale_lease)
-            before = await get_guest_session(session_id)
+            await release_guest_turn(session_id, stale_lease, db=db)
+            before = await get_guest_session(session_id, db=db, lock=True)
         if truncate_from_message_id and not skip_save_user_message:
             edited_guest_message = next((m for m in (before or {}).get("messages", [])
                                          if m.get("id") == truncate_from_message_id and m.get("role") == "user"), None)
-            guest_doc = await truncate_guest_session_messages(session_id, truncate_from_message_id)
+            guest_doc = await truncate_guest_session_messages(session_id, truncate_from_message_id, db=db)
         else:
             guest_doc = before
         if not guest_doc:
@@ -431,13 +427,13 @@ async def _prepare_guest(
             # Initialize document if not yet saved
             chat.initial_title = fallback_session_title(chat.raw_display_prompt)
             chat.is_new_session = True
-            guest_doc = await create_or_update_guest_session(session_id=session_id, title=chat.initial_title, model=chat.model)
+            guest_doc = await create_or_update_guest_session(db=db, session_id=session_id, title=chat.initial_title, model=chat.model)
         chat.resolved_session_id = str(guest_doc["_id"])
     else:
         chat.resolved_session_id = str(uuid.uuid4())
         chat.initial_title = fallback_session_title(chat.raw_display_prompt)
         chat.is_new_session = True
-        await create_or_update_guest_session(session_id=chat.resolved_session_id, title=chat.initial_title, model=chat.model)
+        await create_or_update_guest_session(db=db, session_id=chat.resolved_session_id, title=chat.initial_title, model=chat.model)
 
     existing_guest_user = None
     guest_msgs = guest_doc.get("messages", []) if guest_doc else []
@@ -454,7 +450,7 @@ async def _prepare_guest(
             raise HTTPException(status_code=409, detail="The latest reply changed. Refresh the chat and try again.")
 
     if existing_guest_user:
-        await lease_existing_guest_turn(chat.resolved_session_id, str(chat.lease_id))
+        await lease_existing_guest_turn(chat.resolved_session_id, str(chat.lease_id), db=db)
         chat.saved_user_msg_id = existing_guest_user.get("id")
         chat.prompt = existing_guest_user.get("content", chat.prompt)
         await _restore_attachments(chat, existing_guest_user.get("metadata"))
@@ -485,6 +481,6 @@ async def _prepare_guest(
             "created_at": datetime.now(dt_timezone.utc).isoformat()
         }
         await append_guest_message(
-            session_id=chat.resolved_session_id, message=guest_user_turn, create=False, lease_id=chat.saved_user_msg_id,
+            session_id=chat.resolved_session_id, message=guest_user_turn, db=db, create=False, lease_id=chat.saved_user_msg_id,
         )
         chat.lease_id = uuid.UUID(chat.saved_user_msg_id)

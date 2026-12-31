@@ -7,7 +7,7 @@ from sqlalchemy import select
 from app.main import app
 from app.db.database import AsyncSessionLocal
 from app.db.models import User, Session as DbSession, Message, UserMemory, SessionSummary, Document, DocumentChunk
-from app.db.mongo import create_or_update_guest_session, get_guest_session
+from app.db.guest_sessions import create_or_update_guest_session, get_guest_session
 from app.core.security import hash_password
 from app.core.queue import enqueue_memory_task, pop_memory_task
 from app.orchestrator.arbiter import arbitrate_fact_relation
@@ -48,7 +48,7 @@ async def test_audit_auth_lifecycle():
         assert me_res.json()["email"] == email
 
         # 3. Refresh token
-        refresh_res = await client.post("/api/auth/refresh", cookies=reg_res.cookies)
+        refresh_res = await client.post("/api/auth/refresh")
         assert refresh_res.status_code == 200
         assert "access_token" in refresh_res.json()
 
@@ -93,9 +93,9 @@ async def test_audit_guest_lifecycle_and_claim():
         assert reg_res.status_code == 200
         assert reg_res.json()["claimed_session_id"] == guest_sid
 
-        # Verify session migrated from MongoDB to PostgreSQL
+        # Verify session migrated into account history
         doc = await get_guest_session(guest_sid)
-        assert doc is None  # Removed from MongoDB
+        assert doc is None  # Removed from guest storage
 
         async with AsyncSessionLocal() as db:
             sess_res = await db.execute(select(DbSession).where(DbSession.id == uuid.UUID(guest_sid)))

@@ -131,8 +131,8 @@ class ChatTurnPersistence:
         if not self.prompt_id or self.session_deleted():
             return
         if not self.user_id:
-            # Guest user messages are stored in Mongo before the reply starts.
-            from app.db.mongo import discard_trailing_guest_user_message
+            # Guest user messages are stored in PostgreSQL before the reply starts.
+            from app.db.guest_sessions import discard_trailing_guest_user_message
             try:
                 await discard_trailing_guest_user_message(self.session_id, self.prompt_id, lease_id=self.guest_lease_id)
             except Exception as e:
@@ -284,7 +284,7 @@ class ChatTurnPersistence:
                             logger.warning("Episode summary background job could not be queued for session %s", self.session_id)
                     return str(model_msg.id)
             else:
-                from app.db.mongo import append_guest_turn, append_guest_reply, replace_latest_guest_reply
+                from app.db.guest_sessions import append_guest_turn, append_guest_reply, replace_latest_guest_reply
                 model_turn_id = self.regenerate_message_id or str(uuid.uuid4())
                 guest_model_meta = {
                     "tools": turn_executed_tools,

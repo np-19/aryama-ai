@@ -32,7 +32,7 @@ async def test_edit_during_inline_sync_gets_another_pass(monkeypatch):
 
 async def test_failed_guest_write_never_reports_done():
     agent = AgentOrchestrator(db=None, session_id="guest", user_id=None, provider=ToolThenAnswer())
-    with patch("app.db.mongo.append_guest_turn", AsyncMock(side_effect=RuntimeError("write failed"))):
+    with patch("app.db.guest_sessions.append_guest_turn", AsyncMock(side_effect=RuntimeError("write failed"))):
         events = [event async for event in agent.run_stream("6 times 7")]
     assert events[-1]["type"] == "error"
     assert events[-1]["code"] == "persistence_failed"
@@ -193,7 +193,7 @@ def test_ui_spec_budget_is_consistent_within_a_batch():
 async def test_stale_guest_lease_returns_nonretryable_error():
     agent = AgentOrchestrator(db=None, session_id="guest", user_id=None, provider=ToolThenAnswer(),
                               prompt_id="old-prompt")
-    with patch("app.db.mongo.append_guest_reply", AsyncMock(return_value=False)):
+    with patch("app.db.guest_sessions.append_guest_reply", AsyncMock(return_value=False)):
         events = [event async for event in agent.run_stream("6 times 7", user_message_already_persisted=True)]
     assert events[-1]["code"] == "reply_superseded"
     assert events[-1]["retryable"] is False

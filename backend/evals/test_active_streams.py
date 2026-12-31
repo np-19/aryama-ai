@@ -71,31 +71,20 @@ async def test_stop_handling_saves_nothing_for_a_deleted_chat():
 
 
 async def test_guest_stop_and_reply_match_the_streams_prompt_atomically(monkeypatch):
-    from app.db import mongo
+    from uuid import uuid4
+    from app.db import guest_sessions as guests
 
-    update = AsyncMock(side_effect=[SimpleNamespace(modified_count=0), SimpleNamespace(modified_count=1)])
-    monkeypatch.setattr(mongo, "get_guest_db", lambda: {"guest_sessions": SimpleNamespace(update_one=update)})
+    sid = str(uuid4())
+    await guests.append_guest_message(sid, {"id": "newer", "role": "user"}, lease_id="new")
     persistence = ChatTurnPersistence(
-        session_id="guest", user_id=None, model_id="model", prompt_id="older",
+        session_id=sid, user_id=None, model_id="model", prompt_id="older",
         edited_message_id=None, regenerate_message_id=None, session_deleted=lambda: False,
     )
-
-    await persistence.discard_unanswered_prompt()
-    assert await mongo.append_guest_reply("guest", "newer", {"id": "reply", "role": "model"})
-
-    stopped, answered = [call.args for call in update.await_args_list]
-    for (predicate, _), prompt_id in ((stopped, "older"), (answered, "newer")):
-        assert predicate == {
-            "_id": "guest",
-            "$expr": {
-                "$let": {
-                    "vars": {"last": {"$arrayElemAt": ["$messages", -1]}},
-                    "in": {"$and": [
-                        {"$eq": ["$$last.id", {"$literal": prompt_id}]},
-                        {"$eq": ["$$last.role", "user"]},
-                    ]},
-                },
-            },
-        }
-    assert stopped[1]["$pop"] == {"messages": 1}
-    assert answered[1]["$push"] == {"messages": {"id": "reply", "role": "model"}}
+    try:
+        await persistence.discard_unanswered_prompt()
+        reply = {"id": "reply", "role": "model"}
+        assert not await guests.append_guest_reply(sid, "newer", reply, lease_id="old")
+        assert await guests.append_guest_reply(sid, "newer", reply, lease_id="new")
+        assert (await guests.get_guest_session(sid))["messages"][-1] == reply
+    finally:
+        await guests.delete_guest_session(sid)

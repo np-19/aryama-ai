@@ -76,7 +76,7 @@ class FetchThenAnswer(BaseLLMProvider):
 async def _run(history, prompt):
     provider = FetchThenAnswer()
     with patch("app.orchestrator.agent.LLMProviderRegistry.get_provider", return_value=provider), \
-         patch("app.db.mongo.append_guest_turn", AsyncMock(return_value=None)):
+         patch("app.db.guest_sessions.append_guest_turn", AsyncMock(return_value=None)):
         orch = AgentOrchestrator(db=None, session_id="tool-history-test", user_id=None, model_id="gemini-3.5-flash-lite")
         events = [raw async for raw in orch.run_stream(prompt, chat_history=history)]
     return provider, events

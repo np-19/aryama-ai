@@ -426,7 +426,7 @@ async def test_file_worker_indexes_two_sources_and_publishes_progress(monkeypatc
 
     monkeypatch.setattr(file_index, "parse_document_bytes", parse)
     monkeypatch.setattr(settings, "SPACE_FILE_INDEX_CONCURRENCY", 2)
-    monkeypatch.setattr(settings, "R2_BUCKET_NAME", "")
+    monkeypatch.setattr(settings, "STORAGE_DRIVER", "local")
 
     async with open_chat() as chat:
         path = "/api/spaces"

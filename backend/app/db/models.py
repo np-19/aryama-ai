@@ -81,7 +81,11 @@ class SpaceProgress(Base):
     updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc), nullable=False)
 
     space = relationship("Space", back_populates="progress_items")
-    revisions = relationship("SpaceProgressRevision", back_populates="progress", cascade="all, delete-orphan")
+    # PostgreSQL cascades revisions from both progress and session deletes.
+    revisions = relationship(
+        "SpaceProgressRevision", back_populates="progress",
+        cascade="all, delete-orphan", passive_deletes=True,
+    )
 
 
 class SpaceProgressRevision(Base):
@@ -101,6 +105,8 @@ class SpaceProgressRevision(Base):
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
 
     progress = relationship("SpaceProgress", back_populates="revisions")
+    # Order ORM deletes before the session cascade when revisions are already loaded.
+    session = relationship("Session")
 
 
 class Session(Base):
@@ -401,6 +407,20 @@ class AttachmentCleanupJob(Base):
 
     storage_key = Column(Text, primary_key=True)
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class GuestSession(Base):
+    __tablename__ = "guest_sessions"
+
+    guest_id = Column(Text, primary_key=True)
+    title = Column(Text, nullable=False, default="New Chat")
+    model = Column(Text)
+    messages = Column(JSONB, nullable=False, default=list)
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), nullable=False, index=True)
+    preview_prompt_id = Column(Text)
+    preview_owns_prompt = Column(Boolean)
+    preview_expires_at = Column(DateTime(timezone=True))
 
 
 class GuestSessionClaim(Base):

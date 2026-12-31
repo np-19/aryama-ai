@@ -22,7 +22,7 @@ from app.db.models import Session as DbSession, Message, User, Space, Document, 
 from app.services.session_titles import generate_and_save_session_title, track_background_title_task
 from app.services.attachment_cleanup import clean_queued_attachments, queue_attachment_cleanup
 from app.services.attachment_storage import attachments_from, download_url, local_attachment_path, public_attachments, public_message_meta, split_storage_key
-from app.db.mongo import get_guest_session, delete_guest_session, release_guest_turn
+from app.db.guest_sessions import get_guest_session, delete_guest_session, release_guest_turn
 from app.db.branches import conversation, select_version
 from app.db.session_claims import claim_guest_session, guest_session_unavailable, lock_guest_session, session_uuid
 from app.db.turn_leases import keep_turn_open, release_turn
@@ -97,8 +97,8 @@ async def get_session_history(
     else:
         if await guest_session_unavailable(db, session_id):
             raise HTTPException(404, "Session not found")
-        # 1. Look up in MongoDB guest_sessions
-        guest_doc = await get_guest_session(session_id)
+        # 1. Look up in guest_sessions
+        guest_doc = await get_guest_session(session_id, db=db)
         if guest_doc:
             msgs = guest_doc.get("messages", [])
             valid_messages = [
@@ -156,7 +156,7 @@ async def open_chat_attachment(
     else:
         if await guest_session_unavailable(db, str(session_id)):
             raise HTTPException(404, "Attachment not found")
-        guest = await get_guest_session(str(session_id))
+        guest = await get_guest_session(str(session_id), db=db)
         meta = next((m.get("metadata") for m in (guest or {}).get("messages", [])
                      if m.get("id") == str(message_id) and m.get("role") == "user"), None)
 
@@ -166,7 +166,7 @@ async def open_chat_attachment(
         raise HTTPException(status_code=404, detail="Attachment not found")
     try:
         backend, key = split_storage_key(attachment["storage_key"])
-        if backend == "r2":
+        if backend == "s3":
             return JSONResponse({"url": await download_url(key)}, headers={"Cache-Control": "private, no-store"})
         path = local_attachment_path(key)
         if not await asyncio.to_thread(path.is_file):
@@ -246,7 +246,7 @@ async def delete_session(
     Deletes a conversation session.
     For authenticated users: Performs full Git-style memory lineage rollback
     (restoring any superseded parent memories) before deleting the session.
-    For guests: Removes session from MongoDB / Postgres.
+    For guests: Removes session from PostgreSQL.
     """
     sid = session_uuid(session_id)
     if current_user:
@@ -292,7 +292,7 @@ async def delete_session(
         if await guest_session_unavailable(db, session_id):
             return {"success": True, "session_id": session_id}
         active_streams.cancel_for_deleted_session(session_id)
-        guest = await get_guest_session(session_id)
+        guest = await get_guest_session(session_id, db=db, lock=True)
         storage_keys = [
             item.get("storage_key") for message in (guest or {}).get("messages", [])
             for item in attachments_from(message.get("metadata"))
@@ -311,9 +311,9 @@ async def delete_session(
                 guest_id=session_id, expires_at=expiry,
             ).on_conflict_do_update(index_elements=["guest_id"], set_={"expires_at": expiry}))
         queued = await queue_attachment_cleanup(db, storage_keys)
-        await db.commit()
         if guest:
-            await delete_guest_session(session_id)
+            await delete_guest_session(session_id, db=db)
+        await db.commit()
         await clean_queued_attachments(queued)
         return {"success": True, "session_id": session_id}
 

@@ -60,7 +60,7 @@ docx.Document().save(aryama.output("notes.docx"))
 async def test_persistence_and_scope(monkeypatch, tmp_path):
     from app.core.config import settings
     from uuid import UUID
-    monkeypatch.setattr(settings, "R2_BUCKET_NAME", None)
+    monkeypatch.setattr(settings, "STORAGE_DRIVER", "local")
     monkeypatch.setattr(settings, "PRIVATE_UPLOADS_DIR", tmp_path)
     ctx = context()
     uid, sid, mid = map(UUID, (ctx.user_id, ctx.session_id, ctx.prompt_id))

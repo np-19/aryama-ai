@@ -35,7 +35,7 @@ class ToolThenAnswer(BaseLLMProvider):
 async def test_tool_call_runs_and_result_goes_back_to_the_model():
     provider = ToolThenAnswer()
     with patch("app.orchestrator.agent.LLMProviderRegistry.get_provider", return_value=provider), \
-         patch("app.db.mongo.append_guest_turn", AsyncMock(return_value=None)):
+         patch("app.db.guest_sessions.append_guest_turn", AsyncMock(return_value=None)):
         orch = AgentOrchestrator(db=None, session_id="agent-loop-test", user_id=None, model_id="gemini-3.5-flash-lite")
         events = [raw async for raw in orch.run_stream("what is 6 times 7?")]
 
@@ -73,7 +73,7 @@ async def test_text_before_tool_call_is_kept_in_stream_stop_buffer_and_saved_rep
         saved.append(kwargs)
 
     with patch("app.orchestrator.agent.LLMProviderRegistry.get_provider", return_value=provider), \
-         patch("app.db.mongo.append_guest_turn", AsyncMock(side_effect=save_turn)):
+         patch("app.db.guest_sessions.append_guest_turn", AsyncMock(side_effect=save_turn)):
         orch = AgentOrchestrator(db=None, session_id="agent-loop-test", user_id=None, model_id="gemini-3.5-flash-lite")
         events = [raw async for raw in orch.run_stream("what is 6 times 7?")]
 
@@ -108,7 +108,7 @@ class Looping(BaseLLMProvider):
 
 async def _run(provider, saved):
     with patch("app.orchestrator.agent.LLMProviderRegistry.get_provider", return_value=provider), \
-         patch("app.db.mongo.append_guest_turn", AsyncMock(side_effect=lambda **kw: saved.append(kw))):
+         patch("app.db.guest_sessions.append_guest_turn", AsyncMock(side_effect=lambda **kw: saved.append(kw))):
         orch = AgentOrchestrator(db=None, session_id="agent-loop-test", user_id=None, model_id="gemini-3.5-flash-lite")
         return [raw async for raw in orch.run_stream("generate 1000 tokens")]
 

@@ -3,9 +3,8 @@
 The [root scripts](package.json) start three processes. React 19 and TypeScript run in the browser via Vite. FastAPI handles HTTP and streams chat events over SSE. A separate Python worker handles background jobs through Redis and BullMQ.
 
 ```text
-Browser ── HTTP / SSE ── FastAPI ── PostgreSQL + pgvector (accounts, branches, Spaces, memory)
-                           │    ├── MongoDB (guest sessions)
-                           │    └── local storage or R2 (attachments)
+Browser ── HTTP / SSE ── FastAPI ── PostgreSQL + pgvector (accounts, guests, branches, Spaces, memory)
+                           │    └── local disk or S3-compatible storage (attachments and Space files)
                            ↓
                       Redis / BullMQ ── Python workers ── storage and provider APIs
 ```
@@ -36,7 +35,7 @@ The browser may stop reading before the server saves the partial reply. [useStop
 
 [branches.py](backend/app/db/branches.py) owns the message tree. Ordinary prompts extend the active chain. Edits share the original parent and turn sequence. Selection identifies a preferred sibling while active flags identify the visible path. Switching versions preserves nested choices, invalidates affected summaries and refreshes branch evidence.
 
-Reply writes recheck the target. In-place regeneration locks the latest active message, checks its ID, role and parent, and preserves previous attempt metadata. The caller retains transaction and turn lease ownership. Guest histories use a separate persistence path.
+Reply writes recheck the target. In-place regeneration locks the latest active message, checks its ID, role and parent, and preserves previous attempt metadata. The caller retains transaction and turn lease ownership. Guest messages live in PostgreSQL guest_sessions as JSONB. After 48 hours of inactivity they are hidden from reads and claims. The existing worker purges expired rows and queues attachment cleanup. Sign-in moves the messages and removes the guest row in one transaction.
 
 ## 5. Space retrieval
 
