@@ -1,6 +1,5 @@
 import { ArrowLeft, ChevronRight, ListTree, PanelLeft, Search } from 'lucide-react';
 import { Link } from 'react-router';
-import { Button } from '../ui/Button';
 import { IconButton } from '../ui/IconButton';
 import { useUIStore } from '../../store/useUIStore';
 import { useChatStore } from '../../store/useChatStore';
@@ -79,16 +78,17 @@ export const TopBar = ({ route }: { route: WorkspaceRoute }) => {
         </div>
 
         <div className="workspace-topbar-actions">
-          <Button
-            variant="ghost"
-            className="workspace-global-action workspace-search-action"
-            aria-label="Search"
-            title={`Search (${shortcut('mod', 'K')})`}
-            onClick={() => setCommandOpen(true)}
-          >
-            <Search aria-hidden="true" /><span>Search</span>
-            <kbd className="sidebar-shortcut" aria-hidden="true">{shortcut('mod', 'K')}</kbd>
-          </Button>
+          {sidebarCollapsed && (
+            <IconButton
+              size="md"
+              label="Search"
+              title={`Search (${shortcut('mod', 'K')})`}
+              className="workspace-sidebar-expand hidden md:inline-flex"
+              onClick={() => setCommandOpen(true)}
+            >
+              <Search aria-hidden="true" />
+            </IconButton>
+          )}
           {(inChat || inspectorTab) && (
             <IconButton
               label="Inspector"

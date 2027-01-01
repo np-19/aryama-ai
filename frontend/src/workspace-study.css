@@ -179,6 +179,23 @@ a.overview-line:hover { background: var(--hover); }
   margin-top: 1rem;
 }
 
+@media (max-width: 639px) {
+  .overview-preview-actions {
+    flex-wrap: nowrap;
+    gap: 0.5rem;
+  }
+
+  .overview-preview-actions :is(.study-action, .overview-link) {
+    min-height: 2.25rem;
+    font-size: var(--text-caption);
+    white-space: nowrap;
+  }
+
+  .overview-preview-actions .study-action {
+    padding-inline: 0.625rem;
+  }
+}
+
 .overview-quick,
 .overview-reference { margin-top: 1.5rem; }
 

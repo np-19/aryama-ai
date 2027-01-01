@@ -1,8 +1,9 @@
 import { Link, useLocation, useNavigate } from 'react-router';
-import { BookOpen, FolderOpen, House, LogIn, MessageCircle, PanelLeft, Settings } from 'lucide-react';
+import { BookOpen, FolderOpen, House, LogIn, MessageCircle, PanelLeft, Search, Settings } from 'lucide-react';
 import { useUIStore } from '../../store/useUIStore';
 import { useIsMobile } from '../../hooks/useIsMobile';
 import { QUICK_CHAT_PATH } from '../../lib/constants';
+import { shortcut } from '../../lib/keys';
 import type { WorkspaceRouteResult } from '../../hooks/useWorkspaceRoute';
 import { Brand } from '../ui/Brand';
 import { IconButton } from '../ui/IconButton';
@@ -21,6 +22,7 @@ export const Sidebar = ({ route }: { route: WorkspaceRoute }) => {
   const setSidebarOpen = useUIStore((state) => state.setSidebarOpen);
   const toggleSidebarCollapsed = useUIStore((state) => state.toggleSidebarCollapsed);
   const openSettings = useUIStore((state) => state.openSettings);
+  const setCommandOpen = useUIStore((state) => state.setCommandOpen);
   const closeSidebar = () => setSidebarOpen(false);
   const inSpaces = kind === 'spaces' || kind === 'space';
   const inQuickChat = kind === 'quick-history' || (kind === 'saved-chat' && !spaceId);
@@ -54,18 +56,29 @@ export const Sidebar = ({ route }: { route: WorkspaceRoute }) => {
     <div className="workspace-sidebar" id="workspace-navigation">
       <header className="workspace-sidebar-brand">
         <Brand onClick={() => { closeSidebar(); navigate('/'); }} />
-        <IconButton
-          id={isMobile ? 'close-workspace-sidebar' : 'collapse-workspace-sidebar'}
-          size="sm"
-          label="Hide sidebar"
-          title="Hide sidebar"
-          className="workspace-sidebar-toggle"
-          aria-expanded="true"
-          aria-controls="workspace-navigation"
-          onClick={isMobile ? closeSidebar : toggleSidebarCollapsed}
-        >
-          <PanelLeft aria-hidden="true" />
-        </IconButton>
+        <div className="workspace-sidebar-brand-actions">
+          <IconButton
+            size="sm"
+            label="Search"
+            title={`Search (${shortcut('mod', 'K')})`}
+            className="workspace-sidebar-toggle"
+            onClick={() => { closeSidebar(); setCommandOpen(true); }}
+          >
+            <Search aria-hidden="true" />
+          </IconButton>
+          <IconButton
+            id={isMobile ? 'close-workspace-sidebar' : 'collapse-workspace-sidebar'}
+            size="sm"
+            label="Hide sidebar"
+            title="Hide sidebar"
+            className="workspace-sidebar-toggle"
+            aria-expanded="true"
+            aria-controls="workspace-navigation"
+            onClick={isMobile ? closeSidebar : toggleSidebarCollapsed}
+          >
+            <PanelLeft aria-hidden="true" />
+          </IconButton>
+        </div>
       </header>
 
       <nav className="spine-nav" aria-label="Primary navigation">
