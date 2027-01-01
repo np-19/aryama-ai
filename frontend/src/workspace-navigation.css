@@ -163,12 +163,23 @@
 
 @media (min-width: 768px) {
   .workspace-topbar-inner {
-    padding-inline: 2.875rem;
+    padding-inline: 3.375rem;
+  }
+
+  .workspace-topbar-inner:has(.workspace-topbar-control) {
+    padding-inline-end: 6.25rem;
   }
 
   .workspace-topbar .workspace-sidebar-expand[id="toggle-workspace-sidebar"] {
     position: absolute;
-    inset-inline-start: 0.375rem;
+    inset-inline-start: 0.75rem;
+    top: 50%;
+    transform: translateY(-50%);
+  }
+
+  .workspace-topbar .workspace-topbar-actions {
+    position: absolute;
+    inset-inline-end: 0.75rem;
     top: 50%;
     transform: translateY(-50%);
   }
