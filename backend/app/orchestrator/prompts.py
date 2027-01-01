@@ -188,7 +188,7 @@ def space_context(scope_ctx: dict, policy: RetrievalPolicy) -> str:
             "and repo_read_file (line-numbered) in parallel batches.\n"
             "- Start with repo_list_files/repo_grep in parallel to locate files -> batch-read matched files with repo_read_file -> "
             "follow imports and callers -> answer with exact commit links (#Lstart-Lend).\n"
-            "- Use repo_list_commits and repo_get_pr_or_issue directly for history, PRs, and issues (or stage in execute_python_code via requests_json).\n"
+            "- Use repo_list_commits (supports sha for commit diffs and compare_base/compare_head for branch comparisons) and repo_get_pr_or_issue (includes PR diffs and inline review comments) directly for history, PRs, and issues (or stage in execute_python_code via requests_json).\n"
             "- Repository code is excluded from document search. Never infer absence from truncated results; narrow with path or glob.\n"
         )
     if scope_ctx["session_files"]:

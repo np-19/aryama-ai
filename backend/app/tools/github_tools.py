@@ -237,19 +237,35 @@ async def repo_read_file(
         return {"error": str(exc)}
 
 
+def _clip_files_diff(files: List[Dict[str, Any]], budget: int = 10_000) -> List[Dict[str, Any]]:
+    clipped: List[Dict[str, Any]] = []
+    for f in files:
+        patch = str(f.get("patch") or "")
+        if len(patch) > budget:
+            patch = (patch[:budget] + "\n... (diff truncated)") if budget > 0 else "(diff omitted)"
+        budget = max(0, budget - len(patch))
+        clipped.append({"filename": f["filename"], "status": f["status"], "additions": f["additions"],
+                        "deletions": f["deletions"], **({"patch": patch} if patch else {})})
+    return clipped
+
+
 class RepoListCommitsInput(BaseModel):
     repo: Optional[str] = Field(default=None, description="owner/repo or source ID when multiple repos are available.")
     path: Optional[str] = Field(default=None, description="Optional file or folder path to filter commits.")
+    sha: Optional[str] = Field(default=None, description="Specific commit SHA to inspect its full message and diff (like git show).")
+    compare_base: Optional[str] = Field(default=None, description="Base branch, tag, or SHA to compare from.")
+    compare_head: Optional[str] = Field(default=None, description="Head branch, tag, or SHA to compare to (defaults to current branch).")
     limit: int = Field(default=10, ge=1, le=20, description="Number of commits to return (default 10, max 20).")
 
 
 @tool_registry.register(
     name="repo_list_commits", workspace="staged", scope="github", is_safe=True, timeout_seconds=15.0,
-    description="List recent commits in an attached or referenced GitHub repository.",
+    description="List recent commits, inspect a commit diff (sha), or compare two branches/commits (compare_base/compare_head).",
     parameters_model=RepoListCommitsInput,
 )
 async def repo_list_commits(
-    repo: Optional[str] = None, path: Optional[str] = None, limit: int = 10,
+    repo: Optional[str] = None, path: Optional[str] = None, sha: Optional[str] = None,
+    compare_base: Optional[str] = None, compare_head: Optional[str] = None, limit: int = 10,
     db: Optional[AsyncSession] = None, user_id: Optional[str] = None, space_id: Optional[str] = None,
     adhoc_repos: Optional[List[Dict[str, Any]]] = None, github_client: Optional[GitHubClient] = None, **kwargs,
 ) -> Dict[str, Any]:
@@ -257,10 +273,20 @@ async def repo_list_commits(
     if not resolved["ok"]:
         return resolved["error"]
     ctx: RepoContext = resolved["data"]
-    clean_path = (path or "").strip().lstrip("/") or None
-    if clean_path and not in_scope(clean_path, ctx.path_prefix):
-        return {"error": "Invalid repository file path."}
     try:
+        if sha and sha.strip():
+            commit = await ctx.client.get_commit(ctx.owner, ctx.repo, sha.strip(), token=ctx.token)
+            return {"repo": f"{ctx.owner}/{ctx.repo}", **{k: v for k, v in commit.items() if k != "files"},
+                    "files": _clip_files_diff(commit.get("files") or [])}
+        if compare_base and compare_base.strip():
+            cmp_res = await ctx.client.compare_commits(
+                ctx.owner, ctx.repo, compare_base.strip(), (compare_head or "").strip() or ctx.branch, token=ctx.token,
+            )
+            return {"repo": f"{ctx.owner}/{ctx.repo}", **{k: v for k, v in cmp_res.items() if k != "files"},
+                    "files": _clip_files_diff(cmp_res.get("files") or [])}
+        clean_path = (path or "").strip().lstrip("/") or None
+        if clean_path and not in_scope(clean_path, ctx.path_prefix):
+            return {"error": "Invalid repository file path."}
         commits = await ctx.client.list_commits(
             ctx.owner, ctx.repo, ref=ctx.branch, path=clean_path or ctx.path_prefix or None,
             limit=min(20, max(1, int(limit or 10))), token=ctx.token,
@@ -297,17 +323,9 @@ async def repo_get_pr_or_issue(
         if number is not None and int(number) > 0:
             item = await ctx.client.get_issue_or_pr(ctx.owner, ctx.repo, int(number), token=ctx.token)
             files = await ctx.client.get_pull_request_files(ctx.owner, ctx.repo, int(number), token=ctx.token) if item["kind"] == "pr" else []
-            budget, clipped = 10_000, []
-            for f in files:
-                patch = str(f.get("patch") or "")
-                if len(patch) > budget:
-                    patch = (patch[:budget] + "\n... (diff truncated)") if budget > 0 else "(diff omitted)"
-                budget = max(0, budget - len(patch))
-                clipped.append({"filename": f["filename"], "status": f["status"], "additions": f["additions"],
-                                "deletions": f["deletions"], **({"patch": patch} if patch else {})})
             out = {"repo": f"{ctx.owner}/{ctx.repo}", **item, "body": str(item.get("body") or "")[:4000]}
             if item["kind"] == "pr":
-                out["files"] = clipped
+                out["files"] = _clip_files_diff(files)
             return out
         items = await ctx.client.list_issues_and_prs(
             ctx.owner, ctx.repo, kind=kind, state=state, limit=min(15, max(1, int(limit or 10))), token=ctx.token,

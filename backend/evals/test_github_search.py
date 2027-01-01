@@ -217,15 +217,137 @@ def test_repo_map_and_lru_eviction(tmp_path):
     repo_map = build_repo_map(["README.md", "package.json", "src/a.ts", "src/b.ts", "docs/guide.md"])
     assert "src/ (2 files)" in repo_map and "README.md" in repo_map
 
-    for idx, mtime in enumerate((100.0, 200.0, 300.0)):
+    import os
+    import time
+    now = time.time()
+    for idx, age in enumerate((7200.0, 200.0, 10.0)):
         d = tmp_path / f"snap_{idx}"
         (d / "files").mkdir(parents=True)
         (d / "files" / "data.txt").write_bytes(b"x" * 100)
         ready = d / ".ready"
         ready.write_text("1")
-        import os
-        os.utime(ready, (mtime, mtime))
+        ts = now - age
+        os.utime(ready, (ts, ts))
 
-    github_snapshot._evict_lru(tmp_path, 150, keep_key="snap_2")
+    # TTL=3600 evicts snap_0 (age 7200s), then LRU 150B cap evicts snap_1, keeping snap_2
+    github_snapshot._evict_lru(tmp_path, 150, keep_key="snap_2", ttl_seconds=3600)
     assert not (tmp_path / "snap_0").exists()
+    assert not (tmp_path / "snap_1").exists()
     assert (tmp_path / "snap_2").exists()
+
+
+async def test_snapshot_respects_settings_limits_and_ttl(snapshot_repo, tmp_path, monkeypatch):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "GITHUB_SNAPSHOT_TTL_SECONDS", 60)
+    res1 = await tools.repo_list_files(depth=2, **snapshot_repo)
+    assert res1["method"] == "snapshot"
+    snapshot_repo["github_client"].download_tarball.assert_awaited_once()
+
+    # Age the .ready file past TTL -> forces re-download
+    import os, time
+    for ready in tmp_path.rglob(".ready"):
+        old = time.time() - 120
+        os.utime(ready, (old, old))
+    await tools.repo_list_files(depth=2, **snapshot_repo)
+    assert snapshot_repo["github_client"].download_tarball.await_count == 2
+
+    # Lower tarball limit -> 413 fallback reports configured MB
+    monkeypatch.setattr(settings, "GITHUB_SNAPSHOT_MAX_TARBALL_MB", 1)
+    snapshot_repo["github_client"].download_tarball.side_effect = GitHubApiError(413, "too large")
+    snap = await github_snapshot.ensure_repo_snapshot(
+        snapshot_repo["github_client"], "org", "app", "new_sha", cache_dir=tmp_path,
+    )
+    assert snap.mode == "api_only" and "1 MB" in (snap.reason or "")
+
+
+async def test_new_commit_evicts_older_commit_of_same_repo_only(tmp_path):
+    tar_bytes = _make_tarball([("README.md", b"# Demo\n", None)])
+    client = AsyncMock(spec=GitHubClient)
+    client.download_tarball.return_value = tar_bytes
+
+    s_other = await github_snapshot.ensure_repo_snapshot(client, "other", "repo", "sha_other", cache_dir=tmp_path)
+    s_v1 = await github_snapshot.ensure_repo_snapshot(client, "org", "app", "sha_v1", cache_dir=tmp_path)
+    assert s_other.root.parent.exists() and s_v1.root.parent.exists()
+
+    s_v2 = await github_snapshot.ensure_repo_snapshot(client, "org", "app", "sha_v2", cache_dir=tmp_path)
+    assert s_v2.root.parent.exists()
+    assert not s_v1.root.parent.exists()
+    assert s_other.root.parent.exists()
+
+
+async def test_rg_subprocess_strips_secrets_and_tarball_streams_to_disk(tmp_path, monkeypatch):
+    from app.services import repo_inspector
+
+    monkeypatch.setenv("GEMINI_API_KEY", "secret-should-not-leak")
+    captured_envs = []
+
+    class FakeProc:
+        returncode = 0
+
+        async def communicate(self):
+            return b"", b""
+
+    async def fake_exec(*argv, **kwargs):
+        captured_envs.append(kwargs.get("env"))
+        return FakeProc()
+
+    monkeypatch.setattr("app.services.repo_inspector.shutil.which", lambda _n: "/usr/bin/rg")
+    monkeypatch.setattr("app.services.repo_inspector.asyncio.create_subprocess_exec", fake_exec)
+    await repo_inspector.grep_local_files(tmp_path, owner="org", repo="app", branch="main", commit_sha="abc", query="hi")
+    assert captured_envs and "GEMINI_API_KEY" not in captured_envs[0]
+
+    tar_bytes = _make_tarball([("README.md", b"# Streamed\n", None)])
+    client = GitHubClient(read_github_config(), httpx.MockTransport(lambda _r: httpx.Response(200, content=tar_bytes)))
+    snap = await github_snapshot.ensure_repo_snapshot(client, "org", "app", "stream1", cache_dir=tmp_path)
+    assert snap.mode == "local" and (snap.root / "README.md").read_text() == "# Streamed\n"
+    assert not list(tmp_path.glob("dl_*.tar.gz"))
+
+
+async def test_commit_diff_compare_and_pr_review_comments(snapshot_repo):
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.url.path == "/repos/org/app/commits/abc123":
+            return httpx.Response(200, json={
+                "sha": "abc123", "html_url": "https://github.com/org/app/commit/abc123",
+                "commit": {"message": "Fix bug\n\nDetails", "author": {"name": "dev", "date": "2027-01-01T00:00:00Z"}},
+                "stats": {"total": 3, "additions": 2, "deletions": 1},
+                "files": [{"filename": "a.py", "status": "modified", "additions": 2, "deletions": 1, "patch": "@@ -1 +1 @@\n-old\n+new"}],
+            })
+        if req.url.path == "/repos/org/app/compare/main...feat":
+            return httpx.Response(200, json={
+                "status": "ahead", "ahead_by": 1, "behind_by": 0, "total_commits": 1,
+                "html_url": "https://github.com/org/app/compare/main...feat",
+                "commits": [{"sha": "def456", "html_url": "https://github.com/org/app/commit/def456",
+                             "commit": {"message": "Feat", "author": {"name": "dev", "date": "2027-01-01T00:00:00Z"}}}],
+                "files": [{"filename": "b.py", "status": "added", "additions": 5, "deletions": 0, "patch": "+def f(): pass"}],
+            })
+        if req.url.path == "/repos/org/app/issues/7":
+            return httpx.Response(200, json={
+                "number": 7, "title": "PR 7", "state": "open", "body": "desc",
+                "user": {"login": "alice"}, "html_url": "https://github.com/org/app/pull/7",
+                "updated_at": "2027-01-01T00:00:00Z", "pull_request": {"url": "..."},
+            })
+        if req.url.path == "/repos/org/app/issues/7/comments":
+            return httpx.Response(200, json=[])
+        if req.url.path == "/repos/org/app/pulls/7/comments":
+            return httpx.Response(200, json=[{
+                "user": {"login": "bob"}, "path": "a.py", "line": 12,
+                "body": "Nit: rename var", "created_at": "2027-01-01T00:00:00Z",
+            }])
+        if req.url.path == "/repos/org/app/pulls/7/files":
+            return httpx.Response(200, json=[])
+        if req.url.path == "/repos/org/app":
+            return httpx.Response(200, json={"default_branch": "main", "private": False, "full_name": "org/app", "html_url": ""})
+        if req.url.path == "/repos/org/app/branches/main":
+            return httpx.Response(200, json={"commit": {"sha": "abc123"}})
+        return httpx.Response(404)
+
+    snapshot_repo["github_client"] = GitHubClient(read_github_config(), httpx.MockTransport(handler))
+    c_diff = await tools.repo_list_commits(sha="abc123", **snapshot_repo)
+    assert c_diff["files"][0]["filename"] == "a.py" and "+new" in c_diff["files"][0]["patch"]
+
+    cmp_res = await tools.repo_list_commits(compare_base="main", compare_head="feat", **snapshot_repo)
+    assert cmp_res["ahead_by"] == 1 and cmp_res["files"][0]["filename"] == "b.py"
+
+    pr_res = await tools.repo_get_pr_or_issue(number=7, **snapshot_repo)
+    assert pr_res["review_comments"][0]["body"] == "Nit: rename var" and pr_res["review_comments"][0]["line"] == 12

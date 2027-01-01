@@ -272,8 +272,11 @@ async def grep_local_files(
             argv.append("--ignore-case")
         if clean_glob:
             argv.append(f"--glob={clean_glob}")
-        proc = await asyncio.create_subprocess_exec(*argv, "--", query, str(search_dir),
-                                                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        proc = await asyncio.create_subprocess_exec(
+            *argv, "--", query, str(search_dir),
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+            env={"PATH": os.environ.get("PATH", ""), "LANG": "C.UTF-8"},
+        )
         try:
             stdout_b, stderr_b = await asyncio.wait_for(proc.communicate(), timeout=5.0)
         except asyncio.TimeoutError:

@@ -256,6 +256,11 @@ class Settings(BaseSettings):
     GITHUB_WEBHOOK_SECRET: SecretStr = SecretStr("")
     GITHUB_API_BASE_URL: str = "https://api.github.com"
     GITHUB_OAUTH_BASE_URL: str = "https://github.com"
+    GITHUB_SNAPSHOT_MAX_TARBALL_MB: int = Field(default=50, ge=1, le=500)
+    GITHUB_SNAPSHOT_MAX_EXTRACTED_MB: int = Field(default=100, ge=1, le=1000)
+    GITHUB_SNAPSHOT_MAX_FILES: int = Field(default=10_000, ge=100, le=100_000)
+    GITHUB_SNAPSHOT_MAX_CACHE_MB: int = Field(default=250, ge=10, le=5000)
+    GITHUB_SNAPSHOT_TTL_SECONDS: int = Field(default=3600, ge=60, le=86400)
 
     # OCR (Gemini Multimodal + Poppler PDF Fallback)
     OCR_ENABLED: bool = True

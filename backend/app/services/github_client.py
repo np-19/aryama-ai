@@ -3,6 +3,7 @@ import asyncio
 import base64
 import hashlib
 import hmac
+from pathlib import Path
 import re
 import time
 from typing import Any, Dict, List, Optional
@@ -296,6 +297,7 @@ class GitHubClient:
         *,
         token: Optional[str] = None,
         max_bytes: int = 50 * 1024 * 1024,
+        dest_path: Optional[Path] = None,
     ) -> bytes:
         url = f"{self.config.api_base_url}/repos/{quote(owner, safe='')}/{quote(repo, safe='')}/tarball/{quote(ref, safe='')}"
         base_host = (urlsplit(self.config.api_base_url).hostname or "").lower()
@@ -335,6 +337,19 @@ class GitHubClient:
                     content_len = res.headers.get("content-length")
                     if content_len and content_len.isdigit() and int(content_len) > max_bytes:
                         raise GitHubApiError(413, "Repository archive exceeds local snapshot size limit.")
+                    if dest_path is not None:
+                        written = 0
+                        try:
+                            with dest_path.open("wb") as fh:
+                                async for chunk in res.aiter_bytes():
+                                    written += len(chunk)
+                                    if written > max_bytes:
+                                        raise GitHubApiError(413, "Repository archive exceeds local snapshot size limit.")
+                                    fh.write(chunk)
+                        except Exception:
+                            dest_path.unlink(missing_ok=True)
+                            raise
+                        return b""
                     buf = bytearray()
                     async for chunk in res.aiter_bytes():
                         if len(buf) + len(chunk) > max_bytes:
@@ -404,6 +419,17 @@ class GitHubClient:
             )
         except Exception:
             comments_raw = []
+        review_comments_raw: List[Dict[str, Any]] = []
+        if item.get("pull_request"):
+            try:
+                rc = await self._api_request(
+                    f"/repos/{quote(owner, safe='')}/{quote(repo, safe='')}/pulls/{number}/comments?per_page=15",
+                    token=token,
+                )
+                if isinstance(rc, list):
+                    review_comments_raw = rc
+            except Exception:
+                review_comments_raw = []
         return {
             "number": item["number"],
             "kind": "pr" if item.get("pull_request") else "issue",
@@ -421,6 +447,18 @@ class GitHubClient:
                 }
                 for c in comments_raw
             ],
+            **({
+                "review_comments": [
+                    {
+                        "author": (c.get("user") or {}).get("login") or "unknown",
+                        "path": c.get("path") or "",
+                        "line": c.get("line") or c.get("original_line"),
+                        "body": (c.get("body") or "")[:800],
+                        "created_at": c.get("created_at") or "",
+                    }
+                    for c in review_comments_raw
+                ]
+            } if item.get("pull_request") else {}),
         }
 
     async def get_pull_request_files(
@@ -474,6 +512,58 @@ class GitHubClient:
             }
             for c in rows
         ]
+
+    @staticmethod
+    def _map_commit_summary(c: Dict[str, Any]) -> Dict[str, str]:
+        return {
+            "sha": c["sha"],
+            "short_sha": c["sha"][:7],
+            "message": ((c.get("commit") or {}).get("message") or "").split("\n")[0],
+            "author": (c.get("author") or {}).get("login")
+            or ((c.get("commit") or {}).get("author") or {}).get("name")
+            or "unknown",
+            "date": ((c.get("commit") or {}).get("author") or {}).get("date") or "",
+            "html_url": c["html_url"],
+        }
+
+    @staticmethod
+    def _map_diff_files(files: Any) -> List[Dict[str, Any]]:
+        return [
+            {
+                "filename": f["filename"],
+                "status": f.get("status") or "modified",
+                "additions": f.get("additions", 0),
+                "deletions": f.get("deletions", 0),
+                **({"patch": f["patch"]} if f.get("patch") else {}),
+            }
+            for f in (files or [])[:30]
+        ]
+
+    async def get_commit(self, owner: str, repo: str, sha: str, *, token: Optional[str] = None) -> Dict[str, Any]:
+        c = await self._api_request(
+            f"/repos/{quote(owner, safe='')}/{quote(repo, safe='')}/commits/{quote(sha, safe='')}",
+            token=token,
+        )
+        summary = self._map_commit_summary(c)
+        summary["message"] = ((c.get("commit") or {}).get("message") or "")[:2000]
+        return {**summary, "stats": c.get("stats") or {}, "files": self._map_diff_files(c.get("files"))}
+
+    async def compare_commits(
+        self, owner: str, repo: str, base: str, head: str, *, token: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        data = await self._api_request(
+            f"/repos/{quote(owner, safe='')}/{quote(repo, safe='')}/compare/{quote(base, safe='')}...{quote(head, safe='')}",
+            token=token,
+        )
+        return {
+            "status": data.get("status") or "",
+            "ahead_by": data.get("ahead_by", 0),
+            "behind_by": data.get("behind_by", 0),
+            "total_commits": data.get("total_commits", 0),
+            "html_url": data.get("html_url") or "",
+            "commits": [self._map_commit_summary(c) for c in (data.get("commits") or [])[:20]],
+            "files": self._map_diff_files(data.get("files")),
+        }
 
 
 _shared_clients: Dict[tuple[str, str, str, str], GitHubClient] = {}

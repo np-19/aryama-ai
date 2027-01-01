@@ -65,6 +65,11 @@ Set Root Directory to `backend`, Dockerfile Path to `Dockerfile.api`, and Health
 - `CLOUDFLARE_ACCOUNT_ID=<cf-account-id>`
 - `CLOUDFLARE_API_TOKEN=<cf-api-token>`
 - `WORKER_WAKE_URL=https://<your-worker-service>.onrender.com/health`
+- `GITHUB_SNAPSHOT_MAX_TARBALL_MB=50` *(optional; API service only)*
+- `GITHUB_SNAPSHOT_MAX_EXTRACTED_MB=100` *(optional; API service only)*
+- `GITHUB_SNAPSHOT_MAX_FILES=10000` *(optional; API service only)*
+- `GITHUB_SNAPSHOT_MAX_CACHE_MB=250` *(optional; API service only)*
+- `GITHUB_SNAPSHOT_TTL_SECONDS=3600` *(optional; API service only)*
 
 ### 3. Background Worker (2nd Render Free Web Service · `backend/Dockerfile.worker`)
 Set Root Directory to `backend`, Dockerfile Path to `Dockerfile.worker`, and Health Check Path to `/health`.

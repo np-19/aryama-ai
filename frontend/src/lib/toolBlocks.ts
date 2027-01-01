@@ -61,6 +61,11 @@ export const stepDetail = (tool: ToolBlockItem | null | undefined): string => {
     case 'github_list_tree':
       return typeof args.path === 'string' && args.path ? args.path : typeof args.repo === 'string' ? args.repo : '';
     case 'repo_list_commits':
+      if (typeof args.sha === 'string' && args.sha) return args.sha.slice(0, 7);
+      if (typeof args.compare_base === 'string' && args.compare_base) {
+        return `${args.compare_base}...${typeof args.compare_head === 'string' && args.compare_head ? args.compare_head : 'HEAD'}`;
+      }
+      return typeof args.path === 'string' && args.path ? args.path : typeof args.repo === 'string' ? args.repo : '';
     case 'github_list_commits':
       return typeof args.path === 'string' && args.path ? args.path : typeof args.repo === 'string' ? args.repo : '';
     case 'repo_get_pr_or_issue':
