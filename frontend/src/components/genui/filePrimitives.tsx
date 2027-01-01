@@ -149,15 +149,16 @@ export function GenUIFileWorkspace({ files: rawFiles, title, defaultFile }: GenU
           <div key={node.path}>
             <button
               type="button"
+              aria-expanded={!isCollapsed}
               onClick={() => toggleFolder(node.path)}
               style={{ paddingLeft: `${8 + depth * 12}px` }}
-              className="flex w-full items-center gap-1.5 rounded px-2 py-1 text-left text-caption text-ink-soft hover:bg-panel hover:text-ink"
+              className="genui-file-record flex w-full items-center gap-1.5 rounded px-2 py-1 text-left text-caption text-ink-soft"
             >
               {isCollapsed ? <ChevronRight className="h-3.5 w-3.5 shrink-0" /> : <ChevronDown className="h-3.5 w-3.5 shrink-0" />}
               {isCollapsed ? (
-                <Folder className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+                <Folder className="h-3.5 w-3.5 shrink-0 text-[var(--study-ink)]" />
               ) : (
-                <FolderOpen className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+                <FolderOpen className="h-3.5 w-3.5 shrink-0 text-[var(--study-ink)]" />
               )}
               <span className="truncate font-medium">{node.name}</span>
             </button>
@@ -170,13 +171,10 @@ export function GenUIFileWorkspace({ files: rawFiles, title, defaultFile }: GenU
         <button
           key={node.path}
           type="button"
+          aria-current={isActive}
           onClick={() => selectFile(node.path)}
           style={{ paddingLeft: `${22 + depth * 12}px` }}
-          className={`flex w-full items-center gap-1.5 rounded px-2 py-1 text-left text-caption transition-colors ${
-            isActive
-              ? 'bg-accent/15 font-medium text-ink'
-              : 'text-ink-soft hover:bg-panel hover:text-ink'
-          }`}
+          className="genui-file-record flex w-full items-center gap-1.5 rounded px-2 py-1 text-left text-caption text-ink-soft transition-colors"
         >
           <FileCode2 className="h-3.5 w-3.5 shrink-0 text-muted" />
           <span className="truncate">{node.name}</span>
@@ -267,19 +265,19 @@ export function GenUIFileWorkspace({ files: rawFiles, title, defaultFile }: GenU
   };
 
   return (
-    <div className="genui-stage overflow-hidden">
-      {/* Top Workspace Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-surface-secondary/60 px-3 py-2">
+    <div className="genui-workbench genui-file-workbench">
+      <header className="genui-panel-header">
         <div className="flex min-w-0 items-center gap-2">
           <Button
             variant="ghost"
             size="mini"
             onClick={() => setSidebarOpen((v) => !v)}
             aria-label="Toggle explorer"
+            aria-expanded={sidebarOpen}
           >
             <PanelLeft className="h-3.5 w-3.5" />
           </Button>
-          <span className="truncate text-small font-semibold text-ink">{title || 'Workspace'}</span>
+          <h5>{title || 'Workspace'}</h5>
           <GenUIBadge label={`${files.length} files`} tone="neutral" />
         </div>
         <div className="flex items-center gap-1.5">
@@ -293,32 +291,25 @@ export function GenUIFileWorkspace({ files: rawFiles, title, defaultFile }: GenU
             Download .zip
           </Button>
         </div>
-      </div>
+      </header>
 
-      {/* Main Body: Explorer Sidebar + Single Active File Pane (NO tabs) */}
-      <div className="flex min-h-[280px] flex-col md:flex-row">
+      <div className="genui-file-layout min-h-[280px]">
         {sidebarOpen && (
-          <aside className="w-full shrink-0 border-b border-line bg-surface-secondary/25 md:w-60 md:border-r md:border-b-0">
-            <div className="flex gap-1 border-b border-line/70 p-1">
+          <aside className="genui-file-index">
+            <div role="group" aria-label="Explorer view" className="genui-toggle-strip m-1.5">
               <button
                 type="button"
                 onClick={() => setSidebarTab('files')}
-                className={`flex-1 rounded px-2 py-1 text-caption font-medium transition-colors ${
-                  sidebarTab === 'files'
-                    ? 'bg-panel text-ink'
-                    : 'text-muted hover:text-ink'
-                }`}
+                aria-pressed={sidebarTab === 'files'}
+                className="flex-1"
               >
                 Files
               </button>
               <button
                 type="button"
                 onClick={() => setSidebarTab('search')}
-                className={`flex-1 rounded px-2 py-1 text-caption font-medium transition-colors ${
-                  sidebarTab === 'search'
-                    ? 'bg-panel text-ink'
-                    : 'text-muted hover:text-ink'
-                }`}
+                aria-pressed={sidebarTab === 'search'}
+                className="flex-1"
               >
                 Search
               </button>
@@ -384,22 +375,18 @@ export function GenUIFileWorkspace({ files: rawFiles, title, defaultFile }: GenU
             </div>
             <div className="flex items-center gap-1">
               {canPreview && (
-                <div className="mr-1 inline-flex rounded-md border border-line bg-surface-secondary/50 p-0.5">
+                <div role="group" aria-label="File view" className="genui-toggle-strip">
                   <button
                     type="button"
                     onClick={() => setViewMode('preview')}
-                    className={`rounded px-2 py-0.5 text-caption font-medium ${
-                      effectiveMode === 'preview' ? 'bg-panel text-ink' : 'text-muted hover:text-ink'
-                    }`}
+                    aria-pressed={effectiveMode === 'preview'}
                   >
                     Preview
                   </button>
                   <button
                     type="button"
                     onClick={() => setViewMode('raw')}
-                    className={`rounded px-2 py-0.5 text-caption font-medium ${
-                      effectiveMode === 'raw' ? 'bg-panel text-ink' : 'text-muted hover:text-ink'
-                    }`}
+                    aria-pressed={effectiveMode === 'raw'}
                   >
                     Raw
                   </button>
@@ -428,7 +415,7 @@ export function GenUIFileWorkspace({ files: rawFiles, title, defaultFile }: GenU
             {effectiveMode === 'preview' ? (
               renderPreview()
             ) : (
-              <div className="py-2 font-mono text-[calc(12px*var(--fs))]">
+              <div className="genui-file-source py-2 font-mono text-[calc(12px*var(--fs))]">
                 {lines.map((lineText, idx) => {
                   const lineNo = idx + 1;
                   const isSel = selectedLine === lineNo;
@@ -437,7 +424,7 @@ export function GenUIFileWorkspace({ files: rawFiles, title, defaultFile }: GenU
                       key={lineNo}
                       onClick={() => setSelectedLine(isSel ? null : lineNo)}
                       className={`flex cursor-pointer px-3 leading-5 ${
-                        isSel ? 'bg-accent/15' : 'hover:bg-surface-secondary/40'
+                        isSel ? 'genui-choice-current' : 'hover:bg-surface-secondary/40'
                       }`}
                     >
                       <span className="w-9 shrink-0 select-none pr-3 text-right text-caption tabular-nums text-muted">

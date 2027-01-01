@@ -4,6 +4,7 @@ import { ArrowRight, Eye, EyeOff } from 'lucide-react';
 import { toast } from 'sonner';
 import { AuthAlert, AuthField, AuthLayout } from './AuthLayout';
 import { Button } from '../ui/Button';
+import { IconButton } from '../ui/IconButton';
 import { Spinner } from '../ui/Spinner';
 import { useRegister } from '../../hooks/useAuth';
 import { safeReturnPath } from '../../lib/constants';
@@ -118,7 +119,7 @@ export const Register = () => {
       description="Save your chats, files and inspectable memory in one place."
       routeState={routeState}
     >
-      <form method="post" onSubmit={handleSubmit} className="space-y-3.5" noValidate>
+      <form method="post" onSubmit={handleSubmit} className="auth-entry-form" noValidate>
         {(formError || register.isError) && (
           <AuthAlert>
             {formError || register.error?.message || 'Could not create the account.'}
@@ -178,14 +179,14 @@ export const Register = () => {
           minLength={8}
           required
           trailing={
-            <button
-              type="button"
+            <IconButton
+              size="sm"
               className="auth-input-eye"
               onClick={() => setShowPassword((value) => !value)}
-              aria-label={showPassword ? 'Hide password' : 'Show password'}
+              label={showPassword ? 'Hide password' : 'Show password'}
             >
               {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
-            </button>
+            </IconButton>
           }
         >
           <div className="auth-strength-row" aria-live="polite">

@@ -1,5 +1,5 @@
 import type { ComponentType, KeyboardEvent, ReactNode, RefObject, UIEvent } from 'react';
-import { Search, X } from 'lucide-react';
+import { CornerDownLeft, Search, X } from 'lucide-react';
 import { IconButton } from '../ui/IconButton';
 import { SearchField } from '../ui/Field';
 import { Kbd } from '../ui/Kbd';
@@ -65,7 +65,13 @@ export const SearchModalShell = ({
     initialFocusRef={inputRef}
     className="workspace-search"
   >
-    <header className="workspace-dialog-header">
+    <header className="workspace-dialog-header workspace-search-heading">
+      <div className="workspace-search-title">
+        <h2>{ariaLabel}</h2>
+        <IconButton size="lg" label="Close search" onClick={onClose}>
+          <X />
+        </IconButton>
+      </div>
       <SearchField
         className="workspace-search-field"
         inputClassName="text-body"
@@ -82,17 +88,13 @@ export const SearchModalShell = ({
         autoComplete="off"
         spellCheck={false}
       />
-      <IconButton size="lg" label="Close search" onClick={onClose}>
-        <X />
-      </IconButton>
+      {scope && (
+        <p className="workspace-search-scope">
+          <scope.Icon aria-hidden={true} className="size-3.5 shrink-0" />
+          <span className="min-w-0 truncate" title={scope.name}>{scope.name}</span>
+        </p>
+      )}
     </header>
-
-    {scope && (
-      <p className="flex min-w-0 items-center gap-1.5 px-4 pt-2 text-small text-muted">
-        <scope.Icon aria-hidden={true} className="size-3.5 shrink-0" />
-        <span className="min-w-0 truncate" title={scope.name}>{scope.name}</span>
-      </p>
-    )}
 
     {statusText && (
       <p className="workspace-search-status" role="status">
@@ -205,7 +207,7 @@ export const SearchResultItem = ({
           )}
         </span>
         {context && (
-          <span className="mt-0.5 flex items-center gap-1 text-small font-medium text-accent">
+          <span className="workspace-search-context">
             {ContextIcon && <ContextIcon aria-hidden={true} className="size-3 shrink-0" />}
             <span className="truncate">{context}</span>
           </span>
@@ -213,10 +215,12 @@ export const SearchResultItem = ({
         {detail && <span className="mt-0.5 block truncate text-small text-muted">{detail}</span>}
       </span>
       {aside}
-      {hint && (
-        <Kbd className="shrink-0" tone={selected ? 'accent' : 'default'}>
+      {hint ? (
+        <Kbd className="shrink-0">
           {hint}
         </Kbd>
+      ) : !aside && (
+        <CornerDownLeft aria-hidden="true" className="workspace-search-open-icon" />
       )}
     </ListRow>
   );

@@ -19,8 +19,6 @@ class PreferencePatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     theme_mode: Literal["system", "light", "dark"] | None = None
-    app_palette: Literal["bw", "mono", "soft", "rich"] | None = None
-    accent: Literal["blue", "teal", "green", "amber", "orange", "rose", "purple"] | None = None
     text_size: Literal["small", "default", "large"] | None = None
     show_turn_tokens: bool | None = None
 

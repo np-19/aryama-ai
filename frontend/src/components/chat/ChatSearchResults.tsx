@@ -1,9 +1,9 @@
 import { useNavigate } from 'react-router';
-import { MessageCircle } from 'lucide-react';
+import { AlertCircle, ArrowRight, MessageCircle, Search } from 'lucide-react';
 import { useShowVersion } from '../../hooks/useSessions';
 import { formatRelative } from '../../lib/format';
 import { ListRow } from '../ui/ListRow';
-import { Skeleton } from '../ui/Skeleton';
+import { LoadingState } from '../ui/LoadingState';
 
 export interface ChatSearchHit {
   session_id: string;
@@ -37,18 +37,21 @@ export const ChatSearchResults = ({
   const { mutateAsync: showVersion } = useShowVersion();
 
   if (isPending) {
-    return (
-      <div className="space-y-2" role="status" aria-label="Searching chats">
-        {[1, 2, 3].map((item) => <Skeleton key={item} className="block h-12 w-full rounded-bench" />)}
-      </div>
-    );
+    return <LoadingState>Searching chats…</LoadingState>;
   }
-  if (isError) return <p className="text-body text-muted" role="alert">Could not search chats.</p>;
+  if (isError) return (
+    <div className="chat-collection-state" role="alert">
+      <AlertCircle aria-hidden="true" />
+      <p>Could not search chats.</p>
+      <p className="chat-context-copy">Try changing your search.</p>
+    </div>
+  );
   if (!results.length) {
     return (
-      <div className="workspace-empty">
-        <h2 className="text-title font-semibold">No matches for “{query}”</h2>
-        <p className="mt-1 text-body text-muted">Try different words. Search looks at titles, messages and topics.</p>
+      <div className="chat-collection-state">
+        <Search aria-hidden="true" />
+        <h2 className="chat-context-heading">No matches for “{query}”</h2>
+        <p className="chat-context-copy">Try different words. Search looks at titles, messages and topics.</p>
       </div>
     );
   }
@@ -62,12 +65,12 @@ export const ChatSearchResults = ({
   };
 
   return (
-    <ul aria-label="Search results">
+    <ul className="chat-history-list" aria-label="Search results">
       {results.map((hit) => (
-        <li key={hit.session_id} className="workspace-list-row">
-          <ListRow density="compact" className="workspace-list-link" onClick={() => open(hit)}>
-            <span className="workspace-row-glyph"><MessageCircle aria-hidden="true" /></span>
-            <span className="min-w-0 flex-1">
+        <li key={hit.session_id} className="chat-history-row">
+          <ListRow density="compact" className="chat-history-result" onClick={() => open(hit)}>
+            <MessageCircle aria-hidden="true" />
+            <span className="chat-history-info">
               <span className="block truncate text-small font-medium">{hit.title || 'Untitled chat'}</span>
               {hit.snippet && <span className="block truncate text-caption text-muted">{hit.snippet}</span>}
             </span>
@@ -79,6 +82,7 @@ export const ChatSearchResults = ({
                 {formatRelative(hit.updated_at)}
               </time>
             )}
+            <ArrowRight aria-hidden="true" />
           </ListRow>
         </li>
       ))}

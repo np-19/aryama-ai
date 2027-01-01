@@ -94,24 +94,6 @@ export const useSessionsPreview = (options: SessionsListOptions = {}) => {
   });
 };
 
-export const usePinnedSessions = (accountId: string | null | undefined, ids: string[]) =>
-  useQuery<ChatSession[], ApiError>({
-    queryKey: ['sessions', 'pinned', accountId, ids],
-    queryFn: async ({ signal }) => {
-      const requests: Array<Promise<ChatSession[]>> = [];
-      for (let offset = 0; offset < ids.length; offset += 50) {
-        const params = new URLSearchParams();
-        for (const id of ids.slice(offset, offset + 50)) params.append('ids', id);
-        requests.push(apiRequest<ChatSession[]>(`/api/chat/sessions?${params}`, { signal }));
-      }
-      return (await Promise.all(requests)).flat();
-    },
-    enabled: Boolean(accountId && ids.length),
-    placeholderData: (previous) => previous,
-    staleTime: 30 * 1000,
-    retry: (count, error) => error?.status !== 401 && count < 1
-  });
-
 export const useInfiniteSessions = (options: SessionsListOptions = {}) => {
   const authenticated = useAuthStore(isAuthenticated);
   const { limit = 25, spaceId = null, quickOnly = false, enabled = true } = options;

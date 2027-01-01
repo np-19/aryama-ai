@@ -4,7 +4,7 @@ import { useFilesSummary } from '../../hooks/useFiles';
 import { formatBytes } from '../../lib/format';
 import type { StorageOrigin } from '../../types/api';
 import { Button } from '../ui/Button';
-import { Skeleton } from '../ui/Skeleton';
+import { LoadingState } from '../ui/LoadingState';
 
 const ORIGIN_LABELS: Array<[StorageOrigin, string]> = [
   ['space_file', 'Space files'],
@@ -26,54 +26,50 @@ export const StorageUsageSection = ({ onClose }: StorageUsageSectionProps) => {
   const pct = Math.min(100, Math.round((used / quota) * 100));
 
   return (
-    <section className="settings-group" aria-labelledby="settings-storage-overview">
+    <section className="settings-group settings-storage-overview" aria-labelledby="settings-storage-overview">
       <div className="settings-section-heading">
-        <h4 id="settings-storage-overview">File storage</h4>
-        {summary && (
-          <span>
-            {formatBytes(used)} / {formatBytes(summary.quota_bytes)} · {summary.file_count} / {summary.max_files} files
-          </span>
-        )}
+        <h3 id="settings-storage-overview">File storage</h3>
+        {summary && <Button variant="ghost" onClick={() => { onClose?.(); navigate('/files'); }}>
+          <FolderOpen aria-hidden="true" /> Manage files
+        </Button>}
       </div>
 
       {isLoading ? (
-        <Skeleton className="block h-20 w-full rounded-surface" />
+        <LoadingState>Loading storage usage…</LoadingState>
       ) : isError && !summary ? (
         <div className="settings-status" role="alert">
           <p>Could not load storage usage.</p>
           <Button variant="outline" onClick={() => refetch()}>Retry</Button>
         </div>
       ) : summary ? (
-        <div className="space-y-3 rounded-surface border border-line bg-canvas p-3">
-          <div className="h-2 w-full overflow-hidden rounded-full bg-surface-tertiary">
+        <div className="settings-storage-report">
+          <p><strong>{formatBytes(used)}</strong> of {formatBytes(summary.quota_bytes)}</p>
+          <div
+            className="settings-storage-track"
+            role="meter"
+            aria-labelledby="settings-storage-overview"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={pct}
+            aria-valuetext={`${formatBytes(used)} / ${formatBytes(summary.quota_bytes)}`}
+          >
             <div
-              className={`h-full transition-all ${pct >= 90 ? 'bg-danger' : 'bg-accent'}`}
+              className={pct >= 90 ? 'is-near-quota' : undefined}
               style={{ width: `${pct}%` }}
             />
           </div>
-          <div className="flex flex-wrap items-center justify-between gap-2 text-caption text-muted">
-            <div className="flex flex-wrap gap-x-3 gap-y-1">
-              {ORIGIN_LABELS.map(([origin, label]) => {
-                const entry = summary.by_origin[origin];
-                return (
-                  <span key={origin}>
-                    {label}: {formatBytes(entry?.bytes ?? 0)} ({entry?.count ?? 0})
-                  </span>
-                );
-              })}
-            </div>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => {
-                onClose?.();
-                navigate('/files');
-              }}
-            >
-              <FolderOpen className="size-3.5" aria-hidden="true" />
-              Manage files
-            </Button>
-          </div>
+          <p>{summary.file_count} of {summary.max_files} files</p>
+          <dl className="settings-storage-breakdown">
+            {ORIGIN_LABELS.map(([origin, label]) => {
+              const entry = summary.by_origin[origin];
+              return (
+                <div key={origin}>
+                  <dt>{label}</dt>
+                  <dd>{formatBytes(entry?.bytes ?? 0)} ({entry?.count ?? 0})</dd>
+                </div>
+              );
+            })}
+          </dl>
         </div>
       ) : null}
     </section>

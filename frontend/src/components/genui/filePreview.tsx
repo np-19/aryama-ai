@@ -172,7 +172,7 @@ export function MarkdownPreview({ content }: { content: string }) {
       elements.push(
         <blockquote
           key={elements.length}
-          className="my-2 border-l-2 border-accent pl-3 text-small italic text-muted"
+          className="my-2 rounded-bench border border-line bg-rail px-3 py-2 text-small text-muted"
         >
           {renderInlineMarkdown(trimmed.slice(2))}
         </blockquote>,

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link, useNavigate, useOutletContext, useSearchParams } from 'react-router';
+import { useNavigate, useOutletContext, useSearchParams } from 'react-router';
 import { ChevronRight, LogIn, MessageCircle, MessageCircleMore, SquarePen } from 'lucide-react';
 import { useActiveSession } from '../../hooks/useActiveSession';
 import { useFilteredChatSearch, useSessionsPreview } from '../../hooks/useSessions';
@@ -7,14 +7,16 @@ import { useStartQuickChat } from '../../hooks/useStartQuickChat';
 import { getGuestSessionId } from '../../lib/api';
 import { QUICK_CHAT_PATH } from '../../lib/constants';
 import { usePendingDeletes } from '../../lib/deleteWithUndo';
-import { groupSessions } from '../../lib/format';
+import { Workbench, WorkbenchHeader } from '../layout/Workbench';
 import { Button } from '../ui/Button';
+import { EmptyState } from '../ui/EmptyState';
 import { SearchField } from '../ui/Field';
-import { Skeleton } from '../ui/Skeleton';
+import { LoadingState } from '../ui/LoadingState';
 import { Tabs } from '../ui/Tabs';
 import { ChatArchiveModal } from './ChatArchiveModal';
 import { ChatLandingStart, type ChatTurnState } from './ChatLandingStart';
-import { ChatHistoryList, type ChatHistorySession } from './ChatHistoryList';
+import { ChatHistoryGroups } from './ChatHistoryGroups';
+import { type ChatHistorySession } from './ChatHistoryList';
 import { ChatSearchResults, type ChatSearchHit } from './ChatSearchResults';
 
 const PREVIEW_LIMIT = 5;
@@ -78,73 +80,84 @@ export const QuickChatHistory = () => {
   const showSearch = authenticated && (sessions.length > 0 || Boolean(search));
 
   return (
-    <div className="quick-chat-page">
-      <div className="quick-chat-scroll">
-        <div className="quick-chat-upper motion-content">
-          <header className="quick-chat-head">
-            <div className="min-w-0">
-              <h1 className="workspace-title">Quick Chat</h1>
-              <p className="mt-1.5 text-body text-muted">
-                {authenticated ? 'Standalone threads outside your Spaces.' : 'Try Aryama without an account.'}
-              </p>
-            </div>
-          </header>
-
-          {authenticated && (
-            <Tabs
-              items={QUICK_CHAT_SECTIONS}
-              value={section}
-              onChange={selectSection}
-              ariaLabel="Quick Chat sections"
-              idPrefix="quick-chat-section"
-              panelId="quick-chat-section-panel"
-              className="workspace-tabs"
-            />
-          )}
-          <div
-            id={authenticated ? 'quick-chat-section-panel' : undefined}
-            role={authenticated ? 'tabpanel' : undefined}
-            aria-labelledby={authenticated ? `quick-chat-section-${section}` : undefined}
-            tabIndex={authenticated ? 0 : undefined}
-            className="chat-landing-panel"
+    <Workbench>
+      <WorkbenchHeader
+        title="Quick Chat"
+        hideTitle
+        description={authenticated ? 'Standalone threads outside your Spaces.' : 'Try Aryama without an account.'}
+        actions={!authenticated && !guestSessionId ? (
+          <Button
+            variant="outline"
+            onClick={() => navigate('/login', { state: { from: QUICK_CHAT_PATH } })}
           >
-            {section === 'start' && !guestSessionId && (
-              <ChatLandingStart
-                chatTurn={chatTurn}
-                latestChat={authenticated ? sessions[0] : undefined}
-                onShowChats={showChats}
+            <LogIn aria-hidden="true" /> Sign in to keep your history
+          </Button>
+        ) : undefined}
+      >
+
+            {authenticated && (
+              <Tabs
+                items={QUICK_CHAT_SECTIONS}
+                value={section}
+                onChange={selectSection}
+                ariaLabel="Quick Chat sections"
+                idPrefix="quick-chat-section"
+                panelId="quick-chat-section-panel"
+                className="workbench-tabs"
               />
             )}
 
-            {section === 'chats' && showSearch && (
-              <div className="workspace-toolbar mb-4">
-                <SearchField
-                  aria-label="Search Quick Chats"
-                  placeholder="Search titles, messages, or topics…"
-                  value={search}
-                  onChange={(event) => setSearch(event.target.value)}
-                  className="quick-chat-search"
-                />
-              </div>
-            )}
+      </WorkbenchHeader>
 
-            {!authenticated ? (
-              guestSessionId ? (
-                <section className="border-y border-line py-5">
-                  <div className="flex flex-wrap items-start justify-between gap-4">
-                    <div className="min-w-0">
-                      <h2 className="text-title font-semibold">You have an active guest chat</h2>
-                      <p className="mt-1 text-body text-muted">
+          <div
+              id={authenticated ? 'quick-chat-section-panel' : undefined}
+              role={authenticated ? 'tabpanel' : undefined}
+              aria-labelledby={authenticated ? `quick-chat-section-${section}` : undefined}
+              tabIndex={authenticated ? 0 : undefined}
+              className="quick-desk-panel"
+            >
+              {section === 'start' && !guestSessionId && (
+                <ChatLandingStart
+                  chatTurn={chatTurn}
+                  latestChat={authenticated ? sessions[0] : undefined}
+                  showHistory={authenticated}
+                  onShowChats={showChats}
+                />
+              )}
+
+              {section === 'chats' && showSearch && (
+                <div className="chat-history-toolbar">
+                  <SearchField
+                    aria-label="Search Quick Chats"
+                    placeholder="Search chats…"
+                    value={search}
+                    onChange={(event) => setSearch(event.target.value)}
+                  />
+                  {hasMore && !term && (
+                    <Button variant="outline" aria-haspopup="dialog" onClick={() => setArchiveOpen(true)}>
+                      More chats <ChevronRight aria-hidden="true" />
+                    </Button>
+                  )}
+                </div>
+              )}
+
+              {!authenticated ? (
+                guestSessionId ? (
+                  <section className="chat-guest-resume">
+                    <MessageCircle aria-hidden="true" />
+                    <div>
+                      <h2 className="chat-context-heading">You have an active guest chat</h2>
+                      <p className="chat-context-copy">
                         Resume in this browser within 48 hours of your last activity, or sign in to save it.
                       </p>
                     </div>
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="chat-guest-actions">
                       <Button
                         variant="primary"
+                        className="study-action"
                         size="lg"
                         onClick={() => navigate(`/uc/${encodeURIComponent(guestSessionId)}`)}
                       >
-                        <MessageCircle aria-hidden="true" />
                         Resume guest chat
                       </Button>
                       <Button
@@ -159,86 +172,65 @@ export const QuickChatHistory = () => {
                         Start new chat
                       </Button>
                     </div>
-                  </div>
-                </section>
+                  </section>
+                ) : (
+                  <p className="quick-desk-guest-note">
+                    Guest chats can be resumed in this browser for 48 hours after your last activity.
+                  </p>
+                )
+              ) : section !== 'chats' ? null : previewQuery.isPending ? (
+                <LoadingState variant="list">Loading chats…</LoadingState>
+              ) : previewQuery.isError && !previewQuery.data ? (
+                <EmptyState
+                  framed
+                  tone="error"
+                  description="Could not load your chats."
+                  action={
+                    <Button variant="outline" onClick={() => previewQuery.refetch()}>
+                      Retry
+                    </Button>
+                  }
+                />
+              ) : sessions.length === 0 ? (
+                <EmptyState
+                  framed
+                  icon={MessageCircleMore}
+                  description="No saved Quick Chats yet. Start a new chat to begin."
+                  action={
+                    <Button variant="primary" className="study-action" onClick={() => selectSection('start')}>
+                      <SquarePen aria-hidden="true" /> Start a chat
+                    </Button>
+                  }
+                />
+              ) : isHybrid ? (
+                <ChatSearchResults
+                  query={term}
+                  results={results as ChatSearchHit[]}
+                  isPending={isPending}
+                  isError={isError}
+                />
+              ) : localMatches.length === 0 ? (
+                <EmptyState
+                  framed
+                  title="No matching chats"
+                  description={`No recent Quick Chat titles matched “${term}”.`}
+                  action={
+                    <>
+                      <Button variant="outline" onClick={() => setSearch('')}>
+                        Clear search
+                      </Button>
+                      {hasMore && (
+                        <Button variant="quiet" onClick={() => setArchiveOpen(true)}>
+                          Search all chats
+                        </Button>
+                      )}
+                    </>
+                  }
+                />
               ) : (
-                <p className="border-t border-line pt-4 text-small text-muted">
-                  Guest chats can be resumed in this browser for 48 hours after your last activity.{' '}
-                  <Link
-                    to="/login"
-                    state={{ from: QUICK_CHAT_PATH }}
-                    className="font-medium text-ink underline underline-offset-4 hover:text-accent"
-                  >
-                    Sign in
-                  </Link>{' '}
-                  to save your Quick Chat history across devices.
-                </p>
-              )
-            ) : section !== 'chats' ? null : previewQuery.isPending ? (
-              <div className="space-y-2 border-t border-line pt-4" role="status" aria-label="Loading chats">
-                {[1, 2, 3].map((item) => (
-                  <Skeleton key={item} className="block h-11 w-full rounded-bench" />
-                ))}
-              </div>
-            ) : previewQuery.isError && !previewQuery.data ? (
-              <div className="workspace-empty" role="alert">
-                <p className="text-body text-muted">Could not load your chats.</p>
-                <Button variant="outline" className="mt-3" onClick={() => previewQuery.refetch()}>
-                  Retry
-                </Button>
-              </div>
-            ) : sessions.length === 0 ? (
-              <p className="border-t border-line pt-4 text-small text-muted">
-                No saved Quick Chats yet. Start a new chat to begin.
-              </p>
-            ) : isHybrid ? (
-              <ChatSearchResults
-                query={term}
-                results={results as ChatSearchHit[]}
-                isPending={isPending}
-                isError={isError}
-              />
-            ) : localMatches.length === 0 ? (
-              <div className="workspace-empty">
-                <h2 className="text-title font-semibold">No matching chats</h2>
-                <p className="mt-1 text-body text-muted">
-                  No recent Quick Chat titles matched “{term}”.
-                </p>
-                <div className="mt-3 flex flex-wrap items-center gap-2">
-                  <Button variant="outline" onClick={() => setSearch('')}>
-                    Clear search
-                  </Button>
-                  {hasMore && (
-                    <Button variant="quiet" onClick={() => setArchiveOpen(true)}>
-                      Search all chats
-                    </Button>
-                  )}
-                </div>
-              </div>
-            ) : (
-              <>
-                <div className="quick-chat-groups">
-                  {groupSessions(localMatches as ChatHistorySession[]).map(({ label, sessions: group }) => (
-                    <section key={label} className="quick-chat-group">
-                      <h2 className="label mb-1.5">{label}</h2>
-                      <ChatHistoryList sessions={group} />
-                    </section>
-                  ))}
-                </div>
-
-                {hasMore && !term && (
-                  <div className="mt-3 flex items-center justify-between border-t border-line pt-3">
-                    <Button variant="outline" size="md" onClick={() => setArchiveOpen(true)}>
-                      More
-                      <ChevronRight aria-hidden="true" />
-                    </Button>
-                  </div>
-                )}
-              </>
-            )}
-          </div>
-        </div>
-      </div>
+                <ChatHistoryGroups sessions={localMatches as ChatHistorySession[]} />
+              )}
+            </div>
 
       {authenticated && (
         <ChatArchiveModal
@@ -249,6 +241,6 @@ export const QuickChatHistory = () => {
           scopeLabel="Quick Chats"
         />
       )}
-    </div>
+    </Workbench>
   );
 };

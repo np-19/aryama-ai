@@ -11,7 +11,7 @@ export function CalloutBody({ text, className = '' }: CalloutBodyProps) {
   const lines = String(text ?? '').replace(/[ \t]+(?=•[ \t])/g, '\n');
 
   return (
-    <div className={`whitespace-pre-line ${className}`}>
+    <div className={`genui-callout-copy whitespace-pre-line ${className}`}>
       {lines.split(boldMarkup).map((part, index) =>
         index % 2 === 0 ? part : (
           <strong key={index}>{part.slice(part.indexOf('>') + 1, part.lastIndexOf('<'))}</strong>

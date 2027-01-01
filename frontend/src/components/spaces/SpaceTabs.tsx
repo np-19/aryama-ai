@@ -15,6 +15,6 @@ export const SpaceTabs = ({ value, onChange, idPrefix = 'space-section' }: Space
     ariaLabel="Space sections"
     idPrefix={idPrefix}
     panelId={`${idPrefix}-panel`}
-    className="workspace-tabs"
+    className="workbench-tabs"
   />
 );

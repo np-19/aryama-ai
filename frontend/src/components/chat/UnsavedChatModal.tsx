@@ -1,10 +1,10 @@
 import { useMatch, useNavigate } from 'react-router';
-import { AlertCircle, LogIn, Trash2, X } from 'lucide-react';
+import { AlertCircle, LogIn, Trash2 } from 'lucide-react';
 import { Modal } from '../ui/Modal';
 import { Button } from '../ui/Button';
+import { DialogHeader } from '../ui/DialogHeader';
 import { useUIStore } from '../../store/useUIStore';
 import { clearGuestSessionId, getGuestSessionId } from '../../lib/api';
-import { IconButton } from '../ui/IconButton';
 import { QUICK_CHAT_PATH } from '../../lib/constants';
 
 export const UnsavedChatModal = () => {
@@ -50,32 +50,23 @@ export const UnsavedChatModal = () => {
       open={open}
       onClose={() => setOpen(false)}
       ariaLabel="Start new chat confirmation"
-      className="w-full max-w-md border border-line bg-panel p-6"
+      className="w-full max-w-md"
     >
-      <div className="flex items-start justify-between gap-4">
-        <div className="flex items-center gap-2 text-ink">
-          <AlertCircle className="h-5 w-5 text-note" />
-          <h2 className="text-title font-semibold tracking-[-0.015em]">
-            Start new chat?
-          </h2>
-        </div>
-        <IconButton
-          onClick={() => setOpen(false)}
-          label="Close"
-        >
-          <X />
-        </IconButton>
-      </div>
+      <DialogHeader
+        title="Start new chat?"
+        icon={AlertCircle}
+        closeLabel="Close"
+        onClose={() => setOpen(false)}
+      />
 
-      <p className="mt-3 text-small leading-relaxed text-muted">
+      <p className="chat-confirm-body text-small text-muted">
         Starting a new guest chat removes your current chat from Quick Chat on this browser.
       </p>
 
-      <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+      <footer className="chat-confirm-footer">
         <Button
           variant="danger"
           onClick={handleClear}
-          className="w-full sm:w-auto"
         >
           <Trash2 className="size-3.5" />
           Discard chat
@@ -83,12 +74,12 @@ export const UnsavedChatModal = () => {
         <Button
           variant="primary"
           onClick={handleSignIn}
-          className="w-full sm:w-auto"
+          className="study-action"
         >
           <LogIn className="size-3.5" />
           Sign in to save
         </Button>
-      </div>
+      </footer>
     </Modal>
   );
 };

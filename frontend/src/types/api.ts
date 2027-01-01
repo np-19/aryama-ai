@@ -267,8 +267,6 @@ export interface MemoryConflict {
 
 export interface UserPreferences {
   theme_mode?: 'system' | 'light' | 'dark' | null;
-  app_palette?: 'bw' | 'mono' | 'soft' | 'rich' | null;
-  accent?: 'blue' | 'teal' | 'green' | 'amber' | 'orange' | 'rose' | 'purple' | null;
   text_size?: 'small' | 'default' | 'large' | null;
   show_turn_tokens?: boolean | null;
   favorites?: string[] | null;

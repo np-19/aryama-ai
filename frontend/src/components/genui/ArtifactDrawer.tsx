@@ -9,6 +9,7 @@ import { Button } from '../ui/Button';
 import { IconButton } from '../ui/IconButton';
 import { DockedPanel } from '../ui/DockedPanel';
 import { Modal } from '../ui/Modal';
+import { Select } from '../ui/Select';
 import { CodeBlock } from '../chat/renderer/CodeBlock';
 import { ChatRenderer as Markdown } from '../chat/renderer/ChatRenderer';
 import type { GenUIArtifact } from './ArtifactSandbox';
@@ -115,60 +116,55 @@ export const ArtifactDrawer = ({ sessionQuery }: ArtifactDrawerProps) => {
   };
 
   const body = artifact ? (
-    <div className="flex h-full min-h-0 flex-col bg-panel text-ink">
-      <div className="flex items-center gap-2 border-b border-line px-3 py-2.5">
-        <div className="min-w-0 flex-1">
-          <div className="truncate text-small font-semibold text-ink">{artifact.title}</div>
-          <div className="flex items-center gap-2 font-mono text-caption text-muted">
-            <span className="uppercase">{artifact.tier}</span>
+    <div className="artifact-workbench">
+      <header className="artifact-workbench-header">
+        <div className="min-w-0">
+          <h2>{artifact.title || 'Artifact'}</h2>
+          <div className="mt-1 flex flex-wrap items-center gap-2 text-caption text-muted">
+            <span>{(artifact.tier ?? 'html').toUpperCase()}</span>
             {versions.length > 1 ? (
-              <select
+              <Select
                 aria-label="Artifact version"
-                value={artifact.version}
-                onChange={(e) => setSelectedVersion(Number(e.target.value))}
-                className="rounded border border-line bg-canvas px-1.5 py-0.5 text-caption text-ink"
-              >
-                {versions.map((v) => (
-                  <option key={v.version} value={v.version}>
-                    v{v.version}
-                  </option>
-                ))}
-              </select>
+                size="sm"
+                value={String(artifact.version)}
+                onChange={(val) => setSelectedVersion(Number(val))}
+                className="artifact-version"
+                options={versions.map((v) => ({
+                  value: String(v.version),
+                  label: `v${v.version}`,
+                }))}
+              />
             ) : (
               <span>v{artifact.version || 1}</span>
             )}
           </div>
         </div>
-        <div className="flex items-center gap-1">
+        <IconButton size="lg" label="Close artifact" onClick={closeArtifact}>
+          <X />
+        </IconButton>
+      </header>
+      <div className="artifact-workbench-toolbar">
+        <div className="genui-toggle-strip" role="group" aria-label="Artifact display">
           <Button
-            size="xs"
-            variant={mode === 'preview' ? 'primary' : 'ghost'}
+            variant="ghost"
+            aria-pressed={mode === 'preview'}
             onClick={() => setMode('preview')}
           >
             <Eye className="size-3.5" />
             Preview
           </Button>
           <Button
-            size="xs"
-            variant={mode === 'code' ? 'primary' : 'ghost'}
+            variant="ghost"
+            aria-pressed={mode === 'code'}
             onClick={() => setMode('code')}
           >
             <CodeXml className="size-3.5" />
             Code
           </Button>
-          <IconButton label={copied ? 'Copied' : 'Copy source'} onClick={handleCopy}>
-            {copied ? <Check /> : <Copy />}
-          </IconButton>
-          <IconButton label="Download artifact" onClick={() => downloadArtifact(artifact)}>
-            <Download />
-          </IconButton>
-          <IconButton label="Close artifact" onClick={closeArtifact}>
-            <X />
-          </IconButton>
         </div>
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-col overflow-auto">
+      <div className="artifact-workbench-content">
         {mode === 'code' ? (
           <div className="p-3">
             <CodeBlock language={artifact.tier === 'markdown' ? 'markdown' : artifact.tier}>
@@ -191,6 +187,16 @@ export const ArtifactDrawer = ({ sessionQuery }: ArtifactDrawerProps) => {
           </div>
         )}
       </div>
+      <footer className="artifact-workbench-footer" aria-label="Artifact actions">
+        <Button variant="ghost" onClick={handleCopy}>
+          {copied ? <Check /> : <Copy />}
+          {copied ? 'Copied' : 'Copy source'}
+        </Button>
+        <Button variant="outline" onClick={() => downloadArtifact(artifact)}>
+          <Download />
+          Download artifact
+        </Button>
+      </footer>
     </div>
   ) : null;
 
@@ -212,7 +218,7 @@ export const ArtifactDrawer = ({ sessionQuery }: ArtifactDrawerProps) => {
     <DockedPanel
       open={Boolean(artifact)}
       label={artifact?.title || 'Artifact workspace'}
-      className="w-[min(46vw,640px)] border-l border-line"
+      className="artifact-workbench-dock"
     >
       {body}
     </DockedPanel>

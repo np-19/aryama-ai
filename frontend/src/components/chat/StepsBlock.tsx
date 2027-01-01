@@ -44,7 +44,7 @@ const StepLine = ({ tool, onOpen }: StepLineProps) => {
         title={`Open ${toolLabel(tool.name)} in the Inspector`}
         data-status={status}
         className={cn(
-          'group flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1 text-left transition-colors hover:bg-hover',
+          'chat-step-row group',
           status === 'running' ? 'text-ink' : 'text-ink-soft'
         )}
       >
@@ -96,13 +96,13 @@ export const StepsBlock = ({ tools = [], isStreaming = false }: StepsBlockProps)
     <section
       data-testid="steps"
       data-kind="steps"
-      className="mb-3"
+      className="chat-disclosure"
     >
       <div data-testid="steps-toggle" className="flex items-center">
         <PlainButton
           onClick={() => setUserOpen(!open)}
           aria-expanded={open}
-          className="inline-flex min-w-0 items-center gap-2 rounded-md py-1 pr-2 text-left text-small text-muted transition-colors hover:text-ink"
+          className="chat-disclosure-toggle"
         >
           <span
             aria-hidden="true"

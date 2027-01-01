@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { FolderPlus } from 'lucide-react';
+import { FileText, FolderPlus, Image as ImageIcon } from 'lucide-react';
 import { toast } from 'sonner';
+import { formatBytes } from '../../lib/format';
 import { useSaveFileToSpace } from '../../hooks/useFiles';
 import { useSpaces } from '../../hooks/useSpaces';
 import type { UserFileItem } from '../../types/api';
@@ -8,6 +9,8 @@ import { Button } from '../ui/Button';
 import { DialogHeader } from '../ui/DialogHeader';
 import { FieldLabel, Select } from '../ui/Field';
 import { Modal } from '../ui/Modal';
+import '../../study-panels.css';
+import './files-study.css';
 
 export interface SaveToSpaceDialogProps {
   file: UserFileItem | null;
@@ -15,15 +18,18 @@ export interface SaveToSpaceDialogProps {
 }
 
 export const SaveToSpaceDialog = ({ file, onClose }: SaveToSpaceDialogProps) => {
-  const { data: rawSpaces, isPending } = useSpaces();
+  const { data: rawSpaces, isPending, isError, refetch } = useSpaces();
   const spaces = Array.isArray(rawSpaces) ? rawSpaces : [];
   const [selectedSpaceId, setSelectedSpaceId] = useState<string>('');
   const saveToSpace = useSaveFileToSpace();
 
-  const targetSpaceId = selectedSpaceId || spaces[0]?.id || '';
+  const targetSpaceId = spaces.find((space) => space.id === selectedSpaceId)?.id ?? spaces[0]?.id ?? '';
+  const close = () => {
+    if (!saveToSpace.isPending) onClose();
+  };
 
   const submit = () => {
-    if (!file || !targetSpaceId) return;
+    if (!file || !targetSpaceId || saveToSpace.isPending) return;
     saveToSpace.mutate(
       { fileId: file.id, spaceId: targetSpaceId },
       {
@@ -37,19 +43,32 @@ export const SaveToSpaceDialog = ({ file, onClose }: SaveToSpaceDialogProps) => 
   };
 
   return (
-    <Modal open={Boolean(file)} onClose={onClose} ariaLabel="Save to Space" className="w-full max-w-md">
+    <Modal open={Boolean(file)} onClose={close} ariaLabel="Save to Space" className="study-utility-dialog max-w-md">
       <DialogHeader
         title="Save to Space"
         icon={FolderPlus}
-        onClose={onClose}
+        onClose={close}
         closeLabel="Close Save to Space dialog"
       />
-      <div className="space-y-3 p-4">
+      <div className="study-utility-body space-y-4">
         {file && (
-          <p className="text-small text-muted">Copy {file.filename} into a Space knowledge base.</p>
+          <div className="study-file-save-summary">
+            <span className="study-picker-icon" aria-hidden="true">
+              {file.is_image ? <ImageIcon /> : <FileText />}
+            </span>
+            <div>
+              <p><strong>{file.filename}</strong></p>
+              <p>{formatBytes(file.size_bytes)} · The original stays in Your Files.</p>
+            </div>
+          </div>
         )}
         {isPending ? (
-          <p className="text-small text-muted">Loading Spaces…</p>
+          <p className="text-small text-muted" role="status">Loading Spaces…</p>
+        ) : isError ? (
+          <div className="study-file-save-status" role="alert">
+            <p>Could not load your Spaces.</p>
+            <Button variant="outline" size="sm" onClick={() => refetch()}>Retry</Button>
+          </div>
         ) : spaces.length === 0 ? (
           <p className="text-small text-muted">Create a Space first to save files to it.</p>
         ) : (
@@ -65,12 +84,12 @@ export const SaveToSpaceDialog = ({ file, onClose }: SaveToSpaceDialogProps) => 
           </div>
         )}
       </div>
-      <div className="workspace-dialog-footer justify-end!">
-        <Button variant="ghost" onClick={onClose}>Cancel</Button>
+      <div className="workspace-dialog-footer study-utility-actions">
+        <Button variant="ghost" onClick={close} disabled={saveToSpace.isPending}>Cancel</Button>
         <Button
           variant="primary"
           onClick={submit}
-          disabled={!targetSpaceId || saveToSpace.isPending}
+          disabled={isPending || isError || !targetSpaceId || saveToSpace.isPending}
         >
           {saveToSpace.isPending ? 'Saving…' : 'Save to Space'}
         </Button>

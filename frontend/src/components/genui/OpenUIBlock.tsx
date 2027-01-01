@@ -179,7 +179,7 @@ export default function OpenUIBlock({ code, title, isStreaming = false }: OpenUI
   if (fatal) {
     const firstErr = nonWarningErrors[0]?.message || parsed.meta.errors?.[0]?.message || 'Syntax error in OpenUI block';
     return (
-      <div className="my-3 rounded-surface border border-line bg-panel p-3 text-small text-muted">
+      <div className="study-notice my-3 text-small text-muted">
         <div className="flex items-center justify-between gap-2">
           <span className="font-medium text-ink">{panelTitle} could not render</span>
           <Button
@@ -216,7 +216,7 @@ export default function OpenUIBlock({ code, title, isStreaming = false }: OpenUI
         publishObservability={false}
       />
       {showSource && (
-        <div className="mt-2">
+        <div className="mt-3 border-t border-line pt-3">
           {nonWarningErrors[0]?.message && (
             <p className="mb-1 text-caption text-danger">{nonWarningErrors[0].message}</p>
           )}

@@ -427,6 +427,7 @@ describe('SpaceSources', () => {
 
     fireEvent.drop(dropTarget, { dataTransfer: { files: [first] } });
     expect(await screen.findByText('first.pdf')).toBeInTheDocument();
+    await waitFor(() => expect(uploadWithProgress).toHaveBeenCalledTimes(1));
 
     // Second drop during an active batch is ignored without starting a concurrent upload.
     fireEvent.drop(dropTarget, { dataTransfer: { files: [second] } });

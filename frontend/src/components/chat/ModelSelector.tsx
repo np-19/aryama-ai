@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import { ChevronDown, Eye, Wrench } from 'lucide-react';
+import { AlertCircle, ChevronDown, Eye, Wrench } from 'lucide-react';
 import { useComposerModel } from '../../hooks/useComposerModel';
 import { useChatStore } from '../../store/useChatStore';
 import { cn } from '../../lib/cn';
@@ -173,10 +173,10 @@ export const ModelSelector = ({ spaceId, spaceModelId }: ModelSelectorProps = {}
   };
 
   return (
-    <div className="relative flex items-center text-left">
+    <div className="chat-model">
       <Button
         ref={triggerRef}
-        variant="ghost"
+        variant="quiet"
         size="sm"
         disabled={isStreaming}
         onClick={() => (isOpen ? close() : open())}
@@ -189,7 +189,7 @@ export const ModelSelector = ({ spaceId, spaceModelId }: ModelSelectorProps = {}
         aria-controls={isOpen && !isError ? LIST_ID : undefined}
         aria-activedescendant={activeOptionId}
       >
-        <span className={cn('model-trigger-name ui-control-label truncate font-semibold', isError && 'text-danger')}>
+        <span className={cn('model-trigger-name truncate', isError && 'text-danger')}>
           {displayName}
         </span>
         {thinkingLabel && <span className="model-trigger-thinking ui-control-label text-note">{thinkingLabel}</span>}
@@ -201,20 +201,22 @@ export const ModelSelector = ({ spaceId, spaceModelId }: ModelSelectorProps = {}
         anchorRef={triggerRef}
         panelRef={panelRef}
         width={352}
-        height={canThink ? 432 : 378}
-        className="w-[352px] p-1"
+        height={canThink ? 470 : 400}
+        className="chat-popover chat-model-panel w-[352px]"
       >
+        <p className="chat-popover-heading">Choose model</p>
         {isError ? (
-          <div className="space-y-2 p-3 text-center">
+          <div className="chat-model-state" role="alert">
+            <AlertCircle aria-hidden="true" />
             <p className="text-small text-muted">Unable to reach model service.</p>
-            <Button variant="outline" size="xs" mono onClick={() => refetch()}>
+            <Button variant="outline" size="sm" onClick={() => refetch()}>
               Retry connection
             </Button>
           </div>
         ) : (
           <>
             {unavailable && (
-              <p role="status" className="px-3 pt-2 text-small text-muted">
+              <p role="status" className="chat-model-state">
                 Your preferred model is unavailable.{activeModel && ` Using ${activeModel.name}.`}
               </p>
             )}
@@ -244,7 +246,7 @@ export const ModelSelector = ({ spaceId, spaceModelId }: ModelSelectorProps = {}
               id={LIST_ID}
               role="listbox"
               aria-label="Available models"
-              className="min-h-0 max-h-80 overflow-y-auto"
+              className="chat-model-list min-h-0 max-h-80 overflow-y-auto"
             >
               {visibleGroups.map(([provider, items]) => (
                 <div key={provider} role="group" aria-label={provider}>
@@ -270,7 +272,7 @@ export const ModelSelector = ({ spaceId, spaceModelId }: ModelSelectorProps = {}
                         label={model.connection_id ? `${model.name} · Your key` : model.name}
                         aside={
                           // Fixed slots keep the icons in columns when a model lacks one.
-                          <span className="flex shrink-0 items-center gap-1.5 font-mono text-caption text-note">
+                          <span className="chat-model-capabilities">
                             <span className="flex size-3.5 items-center justify-center">
                               {model.supports_vision && (
                                 <Eye className="size-3.5" aria-label="Vision" role="img">
@@ -300,17 +302,17 @@ export const ModelSelector = ({ spaceId, spaceModelId }: ModelSelectorProps = {}
               ))}
             </div>
             {modelCount === 0 && (
-              <p role="status" className="px-3 py-2 text-small text-muted">
+              <p role="status" className="chat-model-state">
                 {isLoading ? 'Loading models…' : search.trim() ? 'No matching models or providers.' : 'No models available.'}
               </p>
             )}
           </>
         )}
         {canThink && !isError && (
-          <div className="mt-1 flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-line px-2 pb-1 pt-2">
+          <div className="chat-model-thinking">
             <span
               id="thinking-mode-label"
-              className="font-mono text-caption uppercase tracking-widest text-note"
+              className="text-small font-semibold text-ink"
             >
               Thinking
             </span>

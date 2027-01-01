@@ -1,8 +1,10 @@
 import type { ComponentType, ReactNode } from 'react';
+import { X } from 'lucide-react';
 import { useIsMobile } from '../../hooks/useIsMobile';
-import { DialogHeader } from '../ui/DialogHeader';
+import { handleTabKeyDown } from '../../lib/tabs';
+import { IconButton } from '../ui/IconButton';
+import { PlainButton } from '../ui/ListRow';
 import { Modal } from '../ui/Modal';
-import { Tabs } from '../ui/Tabs';
 
 export interface SettingsTabItem {
   id: string;
@@ -26,7 +28,7 @@ export interface TabbedSettingsDialogProps {
 export const TabbedSettingsDialog = ({
   open,
   title,
-  icon,
+  icon: SettingsIcon,
   onClose,
   tabs,
   activeTab,
@@ -36,7 +38,10 @@ export const TabbedSettingsDialog = ({
 }: TabbedSettingsDialogProps) => {
   const isMobile = useIsMobile();
   const tab = tabs.find((item) => item.id === activeTab) ?? tabs[0];
-  const panelId = `${idPrefix}-panel`;
+  const closeLabel = `Close ${title.toLowerCase()}`;
+  const tabId = (id: string) => `${idPrefix}-tab-${id}`;
+  const panelId = (id: string) => `${idPrefix}-panel-${id}`;
+  const ids = tabs.map(({ id }) => id);
 
   return (
     <Modal
@@ -44,29 +49,58 @@ export const TabbedSettingsDialog = ({
       align={isMobile ? 'fullscreen' : 'center'}
       onClose={onClose}
       ariaLabel={title}
-      className="settings-dialog"
+      className="settings-workbench"
     >
-      <DialogHeader title={title} icon={icon} closeLabel={`Close ${title.toLowerCase()}`} onClose={onClose} />
-      <div className="settings-layout">
-        <Tabs
-          variant="nav"
-          items={tabs}
-          value={tab.id}
-          onChange={onTabChange}
-          idPrefix={`${idPrefix}-tab`}
-          panelId={panelId}
-          ariaLabel={`${title} sections`}
-          className="settings-tabs"
-        />
-        <div key={tab.id} id={panelId} role="tabpanel" aria-labelledby={`${idPrefix}-tab-${tab.id}`} tabIndex={0} className="settings-panel motion-content">
-          <div className="settings-page">
-            <header className="settings-page-heading">
-              <h3>{tab.label}</h3>
-              <p>{tab.description}</p>
-            </header>
-            {children}
+      <header className="settings-titlebar">
+        <SettingsIcon aria-hidden={true} />
+        <h2>{title}</h2>
+        <IconButton size="lg" label={closeLabel} onClick={onClose}>
+          <X aria-hidden="true" />
+        </IconButton>
+      </header>
+      <div className="settings-workbench-body">
+        <aside className="settings-index">
+          <div
+            className="settings-index-list"
+            role="tablist"
+            aria-label={`${title} sections`}
+            aria-orientation={isMobile ? 'horizontal' : 'vertical'}
+          >
+            {tabs.map(({ id, label, icon: Icon }) => (
+              <PlainButton
+                key={id}
+                id={tabId(id)}
+                role="tab"
+                aria-selected={id === tab.id}
+                aria-controls={panelId(id)}
+                tabIndex={id === tab.id ? 0 : -1}
+                onClick={() => onTabChange(id)}
+                onKeyDown={(event) => {
+                  const crossAxis = isMobile
+                    ? ['ArrowUp', 'ArrowDown']
+                    : ['ArrowLeft', 'ArrowRight'];
+                  if (!crossAxis.includes(event.key)) handleTabKeyDown(event, ids, id, onTabChange, tabId);
+                }}
+              >
+                {Icon && <Icon aria-hidden={true} />}
+                <span>{label}</span>
+              </PlainButton>
+            ))}
           </div>
-        </div>
+        </aside>
+        {tabs.map(({ id }) => (
+          <div
+            key={id}
+            id={panelId(id)}
+            role="tabpanel"
+            aria-labelledby={tabId(id)}
+            hidden={id !== tab.id}
+            tabIndex={0}
+            className="settings-workspace"
+          >
+            {id === tab.id && children}
+          </div>
+        ))}
       </div>
     </Modal>
   );

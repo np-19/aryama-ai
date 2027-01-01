@@ -1,16 +1,47 @@
 import { Brand } from '../ui/Brand';
-import { Spinner } from '../ui/Spinner';
 
 export const BootScreen = () => (
-  <div className="flex min-h-[100dvh] flex-col bg-canvas text-ink">
-    <header className="workspace-topbar">
-      <Brand asLink={false} />
-    </header>
-    <main className="flex flex-1 items-center justify-center px-5">
-      <div className="workspace-card flex items-center gap-3 px-5 py-4" role="status">
-        <Spinner className="text-ink" />
-        <p className="text-body font-medium">Opening your workspace…</p>
+  <div className="boot-screen" role="status" aria-label="Opening your workspace">
+    <aside className="boot-screen-rail" aria-hidden="true">
+      <div className="boot-screen-brand">
+        <Brand asLink={false} />
       </div>
-    </main>
+      <span className="ui-loading-shape" />
+      <span className="ui-loading-shape" />
+      <span className="ui-loading-shape" />
+      <span className="ui-loading-shape" />
+      <span className="ui-loading-shape boot-screen-rail-end" />
+    </aside>
+    <div className="boot-screen-content" aria-hidden="true">
+      <div className="boot-screen-topbar">
+        <span className="ui-loading-shape boot-screen-title" />
+        <span className="ui-loading-shape boot-screen-search" />
+      </div>
+      <div className="boot-screen-main">
+        <div className="boot-screen-workbench">
+          <div className="boot-screen-head">
+            <span className="ui-loading-shape boot-screen-subtitle" />
+          </div>
+          <div className="boot-screen-panel">
+            <div className="boot-screen-list">
+              {[0, 1, 2, 3].map((item) => (
+                <div key={item} className="boot-screen-row">
+                  <span className="ui-loading-shape boot-screen-glyph" />
+                  <span className="ui-loading-shape boot-screen-row-label" />
+                  <span className="ui-loading-shape boot-screen-row-meta" />
+                </div>
+              ))}
+            </div>
+            <div className="boot-screen-preview">
+              <span className="ui-loading-shape boot-screen-preview-title" />
+              <span className="ui-loading-shape" />
+              <span className="ui-loading-shape boot-screen-preview-line" />
+              <span className="ui-loading-shape boot-screen-preview-cta" />
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <span className="sr-only">Opening your workspace…</span>
   </div>
 );

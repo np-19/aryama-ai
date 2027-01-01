@@ -444,7 +444,7 @@ function WidgetTabs({
     <div className="grid gap-3.5">
       <div
         role="tablist"
-        className="genui-tabs-rail inline-flex w-fit max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-[10px] border border-line/80 bg-surface-secondary p-1"
+        className="genui-tabs-rail genui-toggle-strip w-fit overflow-x-auto"
       >
         {tabs.map((tab, i) => {
           const selected = i === safe;
@@ -458,11 +458,7 @@ function WidgetTabs({
               tabIndex={selected ? 0 : -1}
               onClick={() => setActive(i)}
               onKeyDown={(event) => handleTabKeyDown(event, tabIds, String(safe), (next) => setActive(Number(next)), idFor)}
-              className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-[7px] px-3 py-1.5 text-small transition-colors ${
-                selected
-                  ? 'bg-accent-fill font-medium text-accent-fill-ink shadow-xs'
-                  : 'text-muted hover:bg-hover hover:text-ink'
-              }`}
+              className="shrink-0"
             >
               {tab.label}
             </button>

@@ -1,10 +1,8 @@
 import { Gauge } from 'lucide-react';
-import { formatDuration, formatModelLabel, formatTokens } from '../../lib/format';
+import { formatDuration, formatTokens, modelDisplayName } from '../../lib/format';
+import type { ModelSpec } from '../../types/api';
 import { Tag } from '../ui/Tag';
 import type { InspectorTurn, UsageSummary } from './TurnTimeline';
-
-const RADIUS = 64;
-const HALF_CIRCUMFERENCE = Math.PI * RADIUS;
 
 interface ProportionalBarProps {
   label: string;
@@ -35,9 +33,10 @@ export interface UsagePanelProps {
   turn?: InspectorTurn | null;
   usageSummary?: UsageSummary | null;
   totalTurns?: number;
+  models?: ModelSpec[];
 }
 
-export const UsagePanel = ({ turn, usageSummary, totalTurns = 0 }: UsagePanelProps) => {
+export const UsagePanel = ({ turn, usageSummary, totalTurns = 0, models }: UsagePanelProps) => {
   const usage = turn?.usage;
 
   if (!usage) {
@@ -64,67 +63,34 @@ export const UsagePanel = ({ turn, usageSummary, totalTurns = 0 }: UsagePanelPro
   const fillPct = Math.min(100, (contextTokens / contextWindow) * 100);
   const totalFrac = Math.min(1, contextTokens / contextWindow);
   const cachedFrac = Math.min(totalFrac, cachedTokens / contextWindow);
-  const totalArcLen = HALF_CIRCUMFERENCE * totalFrac;
-  const cachedArcLen = HALF_CIRCUMFERENCE * cachedFrac;
   const headroom = Math.max(0, contextWindow - contextTokens);
 
   const toolLatencyMs = (turn?.tools || []).reduce((sum, tool) => sum + (Number(tool.duration_ms) || 0), 0);
   const avgPerCall = Math.round(totalTokens / llmCalls);
-  const modelLabel = formatModelLabel(usage.model) || usage.model || 'Active model';
+  const modelLabel = modelDisplayName(usage.model, models) || usage.model || 'Active model';
   const turnLabel = String(turn?.turnNumber || 1).padStart(2, '0');
 
   return (
     <div className="inspector-usage-stack">
-      {/* Radial Capacity Arc */}
-      <section className="inspector-usage-card inspector-usage-radial" aria-label="Context window capacity">
-        <div className="inspector-radial-meta">
-          <span className="label">Context Window</span>
+      <div className="inspector-section-heading">
+        <h3>Turn {turnLabel} usage</h3>
+        <p title={usage.model || modelLabel}>{modelLabel}</p>
+      </div>
+      <section className="inspector-usage-card inspector-capacity" aria-label="Context window capacity">
+        <div className="inspector-capacity-heading">
+          <h4>Context window</h4>
           {usage.contextEstimated && <Tag tone="subtle">Est.</Tag>}
         </div>
-
-        <svg
-          className="inspector-radial-svg"
-          viewBox="0 0 180 104"
-          role="img"
-          aria-label={`${fillPct.toFixed(1)}% of ${formatTokens(contextWindow)} context window used`}
-        >
-          <path
-            d="M 26 88 A 64 64 0 0 1 154 88"
-            fill="none"
-            className="inspector-radial-track"
-            strokeWidth="11"
-            strokeLinecap="round"
-          />
-          {totalArcLen > 0 && (
-            <path
-              d="M 26 88 A 64 64 0 0 1 154 88"
-              fill="none"
-              className="inspector-radial-total"
-              strokeWidth="11"
-              strokeLinecap="round"
-              strokeDasharray={`${totalArcLen.toFixed(1)} ${HALF_CIRCUMFERENCE.toFixed(1)}`}
-            />
-          )}
-          {cachedArcLen > 0 && (
-            <path
-              d="M 26 88 A 64 64 0 0 1 154 88"
-              fill="none"
-              className="inspector-radial-cached"
-              strokeWidth="11"
-              strokeLinecap="round"
-              strokeDasharray={`${cachedArcLen.toFixed(1)} ${HALF_CIRCUMFERENCE.toFixed(1)}`}
-            />
-          )}
-          <text x="90" y="72" textAnchor="middle" className="inspector-radial-pct">
-            {fillPct.toFixed(1)}%
-          </text>
-          <text x="90" y="90" textAnchor="middle" className="inspector-radial-sub">
-            {formatTokens(contextTokens)} / {formatTokens(contextWindow)}
-          </text>
-        </svg>
-
-        <p className="inspector-radial-caption">
-          <strong className="font-mono text-ink">{formatTokens(headroom)}</strong> context headroom remaining
+        <p className="inspector-capacity-reading">
+          <strong>{formatTokens(contextTokens)}</strong> / {formatTokens(contextWindow)} tokens
+        </p>
+        <div className="inspector-capacity-track" aria-hidden="true">
+          <span className="inspector-capacity-cached" style={{ width: `${cachedFrac * 100}%` }} />
+          <span className="inspector-capacity-used" style={{ width: `${(totalFrac - cachedFrac) * 100}%` }} />
+        </div>
+        <p className="inspector-capacity-notes">
+          <span><strong>{fillPct.toFixed(1)}%</strong> used</span>
+          <span><strong>{formatTokens(headroom)}</strong> remaining</span>
         </p>
       </section>
 
@@ -155,9 +121,6 @@ export const UsagePanel = ({ turn, usageSummary, totalTurns = 0 }: UsagePanelPro
           <span className="label">{toolLatencyMs > 0 ? 'Tool Time' : 'Turn Total'}</span>
           <span className="inspector-usage-stat-val">
             {toolLatencyMs > 0 ? formatDuration(toolLatencyMs) : formatTokens(totalTokens)}
-          </span>
-          <span className="inspector-usage-stat-sub truncate" title={usage.model || modelLabel}>
-            {modelLabel}
           </span>
         </div>
       </div>

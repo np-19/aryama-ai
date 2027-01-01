@@ -4,15 +4,19 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
-    <meta name="theme-color" content="#fcfcfc" />
+    <meta name="theme-color" content="#f8f7f3" />
+    <style>
+      html { background: #f8f7f3; }
+      html[data-theme="dark"] { background: #171512; }
+    </style>
     <meta
       name="description"
-      content="Aryama AI is a precise workspace for an autonomous agent with tools, documents, and persistent memory."
+      content="Aryama is a calm, editorial workspace for thinking with an AI agent, your documents, and persistent memory."
     />
     <link rel="icon" type="image/svg+xml" href="/aryama.svg" />
     <link
       rel="preload"
-      href="/fonts/ibm-plex-sans-latin.woff2"
+      href="/fonts/instrument-sans-latin.woff2"
       as="font"
       type="font/woff2"
       crossorigin
@@ -28,34 +32,33 @@
       (function () {
         try {
           var mode = localStorage.getItem('bench.theme') || 'system';
+          if (localStorage.getItem('bench.accessToken') || localStorage.getItem('accessToken')) {
+            try {
+              var user = JSON.parse(localStorage.getItem('bench.user') || 'null');
+              var accountMode = user && user.id && localStorage.getItem('bench.accountTheme.' + user.id);
+              if (['light', 'system', 'dark'].indexOf(accountMode) >= 0) mode = accountMode;
+            } catch (_) { /* Fall back to the device preference. */ }
+          }
           if (mode === 'warm') mode = 'light';
           if (['light', 'system', 'dark'].indexOf(mode) < 0) mode = 'system';
           var dark =
             mode === 'dark' ||
             (mode === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
           var theme = dark ? 'dark' : 'light';
-          var colors = { light: '#fcfcfc', dark: '#1a1a1a' };
+          var colors = { light: '#f8f7f3', dark: '#171512' };
           document.documentElement.dataset.theme = theme;
           document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
           document.querySelector('meta[name="theme-color"]').setAttribute('content', colors[theme]);
-          var palettes = ['bw', 'mono', 'soft', 'rich'];
-          var app = localStorage.getItem('bench.appPalette');
-          document.documentElement.dataset.appPalette = palettes.indexOf(app) >= 0 ? app : 'bw';
-          var accents = ['blue', 'teal', 'green', 'amber', 'orange', 'rose', 'purple'];
-          var accent = localStorage.getItem('bench.accent');
-          document.documentElement.dataset.accent = accents.indexOf(accent) >= 0 ? accent : 'blue';
           var sizes = ['small', 'default', 'large'];
           var size = localStorage.getItem('bench.textSize');
           document.documentElement.dataset.textSize = sizes.indexOf(size) >= 0 ? size : 'default';
         } catch (error) {
           document.documentElement.dataset.theme = 'light';
-          document.documentElement.dataset.appPalette = 'bw';
-          document.documentElement.dataset.accent = 'blue';
           document.documentElement.dataset.textSize = 'default';
         }
       })();
     </script>
-    <title>Aryama AI — Agent Workspace</title>
+    <title>Aryama — A calm workspace for thinking</title>
   </head>
   <body>
     <div id="root"></div>

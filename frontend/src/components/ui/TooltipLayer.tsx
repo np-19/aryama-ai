@@ -132,7 +132,7 @@ export const TooltipLayer = () => {
     <div
       ref={tipRef}
       role="tooltip"
-      className="motion-content pointer-events-none fixed z-[100] max-w-[min(320px,calc(100vw-16px))] rounded-bench border border-line-strong bg-panel px-2 py-1 text-caption leading-4 break-words text-ink"
+      className="ui-tooltip motion-content pointer-events-none fixed z-[100]"
       style={place ? { top: place.top, left: place.left } : { top: -9999, left: -9999 }}
     >
       {tip.text}

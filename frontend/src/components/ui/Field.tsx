@@ -8,10 +8,7 @@ import {
 import { Search } from 'lucide-react';
 import { cn } from '../../lib/cn';
 
-// Shared text fields use a recessed rounded surface matching SearchField and AuthField.
 const FIELD = 'ui-field-text ui-input-field w-full disabled:opacity-50';
-const STATE = '';
-const INVALID = '';
 
 // sm: inline edits inside list rows · md: default · lg: standalone forms (auth)
 const INPUT_SIZES = {
@@ -36,7 +33,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
       ref={ref}
       type={type}
       aria-invalid={invalid || undefined}
-      className={cn(FIELD, invalid ? INVALID : STATE, INPUT_SIZES[size], className)}
+      className={cn(FIELD, INPUT_SIZES[size], className)}
       {...props}
     />
   );
@@ -55,7 +52,7 @@ export const SearchField = forwardRef<HTMLInputElement, SearchFieldProps>(functi
   return (
     <div
       className={cn(
-        'ui-search-field flex min-h-9 w-full items-center gap-2',
+        'ui-search-field grid min-h-9 w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2.5',
         className
       )}
     >
@@ -69,7 +66,7 @@ export const SearchField = forwardRef<HTMLInputElement, SearchFieldProps>(functi
         )}
         {...props}
       />
-      {trailing}
+      {trailing != null && <span className="ui-search-trailing">{trailing}</span>}
     </div>
   );
 });
@@ -88,7 +85,7 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(function 
       data-variant={variant}
       className={cn(
         'resize-none',
-        variant === 'bare' ? 'ui-field-text bg-transparent' : cn(FIELD, STATE, 'px-3 py-2 text-small leading-5'),
+        variant === 'bare' ? 'ui-field-text bg-transparent' : cn(FIELD, 'px-3 py-2.5 text-small leading-5'),
         className
       )}
       {...props}
@@ -105,7 +102,7 @@ export const Checkbox = forwardRef<HTMLInputElement, CheckboxProps>(function Che
   ref
 ) {
   return (
-    <label className={cn('inline-flex items-center gap-1.5', className)}>
+    <label className={cn('ui-checkbox-label inline-flex items-center gap-2', className)}>
       <input ref={ref} type="checkbox" className="ui-checkbox" {...props} />
       {children}
     </label>
@@ -117,7 +114,7 @@ export { Select } from './Select';
 export { DateField } from './DateField';
 
 export const FieldLabel = ({ className, children, ...props }: LabelHTMLAttributes<HTMLLabelElement>) => (
-  <label className={cn('label mb-1.5 block', className)} {...props}>
+  <label className={cn('ui-field-label mb-1.5 block', className)} {...props}>
     {children}
   </label>
 );

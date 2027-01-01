@@ -29,7 +29,7 @@ export const SpaceMemoryPanel = ({ space }: SpaceMemoryPanelProps) => {
   const data = query.data as SpaceMemoryData | undefined;
   return (
     <>
-      <section className="settings-group" aria-labelledby="space-memory-heading">
+      <section className="settings-group study-space-memory" aria-labelledby="space-memory-heading">
         <h4 id="space-memory-heading">Space memory</h4>
         {query.isError ? (
           <div className="settings-rows settings-status" role="alert">
@@ -61,26 +61,26 @@ export const SpaceMemoryPanel = ({ space }: SpaceMemoryPanelProps) => {
               />
             </SettingsRow>
             {(data?.progress?.length ?? 0) > 0 && (
-              <div className="border-t border-line px-4 py-3">
-                <details>
-                  <summary className="cursor-pointer text-small font-medium text-ink">Learning progress</summary>
+                <details className="study-space-memory-progress">
+                  <summary>Learning progress</summary>
+                  <ul>
                   {data?.progress?.map(({ topic, section, level, next, next_step }) => {
                     const nextText = next_step || next;
                     return (
-                      <div key={topic} className="mt-2 text-small text-muted">
-                        <span className="font-medium text-ink">{topic}</span>
+                      <li key={topic}>
+                        <strong>{topic}</strong>
                         {section ? ` (${section})` : ''} · {level}
                         {nextText && <p>Next · {nextText}</p>}
-                      </div>
+                      </li>
                     );
                   })}
+                  </ul>
                 </details>
-              </div>
             )}
           </div>
         )}
       </section>
-      <section className="settings-group settings-memory" aria-labelledby="space-saved-memory-heading">
+      <section className="settings-group settings-memory study-space-memory" aria-labelledby="space-saved-memory-heading">
         <h4 id="space-saved-memory-heading">Saved facts</h4>
         <MemoryManager spaceId={space.id} spaceName={space.name} />
       </section>

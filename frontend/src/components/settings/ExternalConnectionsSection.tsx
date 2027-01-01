@@ -54,18 +54,15 @@ export const ExternalConnectionsSection = () => {
 
   return (
     <section className="settings-group" aria-labelledby="settings-connected-apps-heading">
-      <div className="settings-section-heading">
-        <h4 id="settings-connected-apps-heading">Connected apps</h4>
-      </div>
-      <div className="settings-rows integration-surface">
-        <div className="integration-connection-row">
+      <h3 id="settings-connected-apps-heading">Connected apps</h3>
+      <article className="integration-app" aria-labelledby="settings-github-heading">
           <div className="integration-provider">
-            <span className="settings-avatar font-mono text-caption" aria-hidden="true">
+            <span className="integration-provider-mark" aria-hidden="true">
               <Github className="size-4" />
             </span>
             <div>
               <div className="integration-provider-title">
-                <h5>GitHub</h5>
+                <h4 id="settings-github-heading">GitHub</h4>
                 {githubConn && <Tag tone="strong">Connected</Tag>}
               </div>
               <p className="integration-provider-meta">
@@ -123,8 +120,7 @@ export const ExternalConnectionsSection = () => {
               </Button>
             )}
           </div>
-        </div>
-      </div>
+      </article>
 
       <ConfirmDialog
         open={Boolean(confirmTarget)}

@@ -66,7 +66,7 @@ export function DeckView({ entries = [], isCards = false }: DeckViewProps) {
       </div>
       <div className="h-1 w-full overflow-hidden rounded-full bg-surface-secondary">
         <div
-          className="h-full rounded-full bg-accent transition-[width] duration-300 motion-reduce:transition-none"
+          className="h-full rounded-full bg-[var(--study-action)] transition-[width] duration-300 motion-reduce:transition-none"
           style={{ width: `${pct}%` }}
         />
       </div>
@@ -101,7 +101,7 @@ export function ChecklistView({ props: { tasks = [] } }: ComponentRenderProps<{ 
       <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-secondary">
         <div
           className={`h-full rounded-full transition-[width] duration-300 motion-reduce:transition-none ${
-            complete ? 'bg-success' : 'bg-accent'
+            complete ? 'bg-success' : 'bg-[var(--study-action)]'
           }`}
           style={{ width: `${pct}%` }}
         />
@@ -123,7 +123,7 @@ export function ChecklistView({ props: { tasks = [] } }: ComponentRenderProps<{ 
               <span
                 className={`mt-0.5 flex size-[18px] shrink-0 items-center justify-center rounded-[5px] border transition-colors peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-accent ${
                   checked
-                    ? 'border-accent bg-accent text-accent-ink'
+                    ? 'genui-selection-marker'
                     : 'border-line-strong bg-canvas group-hover/item:border-ink'
                 }`}
                 aria-hidden="true"
@@ -297,7 +297,7 @@ export function TabsView({
     <div className="grid gap-4">
       <div
         role="tablist"
-        className="genui-tabs-rail inline-flex w-fit max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-[10px] border border-line/80 bg-surface-secondary p-1"
+        className="genui-tabs-rail genui-toggle-strip w-fit overflow-x-auto"
       >
         {tabs.map((tab, i) => {
           const tabLabel = tab?.props?.label || `Tab ${i + 1}`;
@@ -312,11 +312,7 @@ export function TabsView({
               tabIndex={selected ? 0 : -1}
               onClick={() => setActive(i)}
               onKeyDown={(event) => handleTabKeyDown(event, tabIds, String(safe), (next) => setActive(Number(next)), idFor)}
-              className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-[7px] px-3 py-1.5 text-small transition-colors ${
-                selected
-                  ? 'bg-accent-fill font-medium text-accent-fill-ink shadow-xs'
-                  : 'text-muted hover:bg-hover hover:text-ink'
-              }`}
+              className="shrink-0"
             >
               {tabLabel}
             </button>
@@ -374,11 +370,13 @@ export function PanelView({
   return (
     <section
       aria-label={props.title}
-      className={`${standalone ? 'genui-inline' : 'genui-surface overflow-hidden'} min-w-0 [overflow-wrap:anywhere]`}
+      className={`${standalone ? 'genui-inline' : 'genui-surface'} genui-sheet min-w-0 [overflow-wrap:anywhere]`}
     >
-      <h4 className="genui-title mb-4 text-ink">{props.title}</h4>
+      <header className="genui-panel-header">
+        <h4>{props.title}</h4>
+      </header>
       <PanelTitleContext.Provider value={props.title}>
-        <div className="grid gap-4">
+        <div className="genui-panel-body grid gap-4">
           {props.items.map((item, i) => (
             <div key={i} className="min-w-0">
               {renderNode(item)}

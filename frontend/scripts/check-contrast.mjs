@@ -104,8 +104,7 @@ for (const theme of THEMES) {
   }
 }
 
-// App accent: used as link text on every surface, and as a fill under --accent-ink.
-const APP_PALETTES = ['bw', 'mono', 'soft', 'rich'];
+// Default monochrome ink accent: used as link text on every surface, and as a fill under --accent-ink.
 const check = (label, foreground, background, minimum) => {
   if (!foreground || !background) {
     console.error(`✗ ${label}: unresolved colour`);
@@ -118,28 +117,30 @@ const check = (label, foreground, background, minimum) => {
   console.log(`${ok ? '✓' : '✗'} ${label.padEnd(42)} ${value.toFixed(2)} (min ${minimum})`);
 };
 
-const ACCENTS = ['blue', 'teal', 'green', 'amber', 'orange', 'rose', 'purple'];
+for (const { name, tokens } of THEMES) {
+  for (const [ink, surface] of [
+    ['rail-ink', 'rail'],
+    ['rail-mute', 'rail'],
+    ['ink', 'study-selection'],
+    ['ink', 'study-preview'],
+    ['muted', 'study-preview'],
+    ['study-ink', 'study-selection'],
+    ['study-ink', 'study-preview'],
+    ['study-ink', 'canvas'],
+    ['study-action-ink', 'study-action'],
+    ['study-action-ink', 'study-action-hover']
+  ]) {
+    check(`${name} --${ink} on ${surface}`, resolve(tokens, ink), resolve(tokens, surface), 4.5);
+  }
+}
 
 for (const theme of THEMES) {
-  for (const palette of APP_PALETTES) {
-    const selector = `[data-app-palette="${palette}"]`;
-    // Dark palettes inherit light values unless the dark rule overrides them (mono uses var() refs).
-    const darkRule = theme.paletteScope ? RULES.get(`${theme.paletteScope}${selector}`) || {} : {};
-    // B&W and Mono ignore the hue; soft and rich are checked for every hue.
-    const isNeutral = palette === 'bw' || palette === 'mono';
-    for (const hue of isNeutral ? ['blue'] : ACCENTS) {
-      const hueSelector = `[data-accent="${hue}"]`;
-      const darkHue = theme.paletteScope ? RULES.get(`${theme.paletteScope}${hueSelector}`) || {} : {};
-      const tokens = { ...theme.tokens, ...block(hueSelector), ...darkHue, ...block(selector), ...darkRule };
-      const accent = resolve(tokens, 'accent');
-      const accentInk = resolve(tokens, 'accent-ink');
-      const name = isNeutral ? `${theme.name} ${palette}` : `${theme.name} ${palette} ${hue}`;
-      for (const surface of SURFACES) {
-        check(`${name} --accent on ${surface}`, accent, resolve(tokens, surface), 4.5);
-      }
-      check(`${name} --accent-ink on --accent`, accentInk, accent, 4.5);
-    }
+  const accent = resolve(theme.tokens, 'accent');
+  const accentInk = resolve(theme.tokens, 'accent-ink');
+  for (const surface of SURFACES) {
+    check(`${theme.name} --accent on ${surface}`, accent, resolve(theme.tokens, surface), 4.5);
   }
+  check(`${theme.name} --accent-ink on --accent`, accentInk, accent, 4.5);
 }
 
 // Code colours, on the code sheet and on every surface a code block can sit on.

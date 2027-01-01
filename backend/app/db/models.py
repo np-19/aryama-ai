@@ -429,8 +429,6 @@ class UserPreference(Base):
 
     user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
     theme_mode = Column(String(12))
-    app_palette = Column(String(12))
-    accent = Column(String(12))
     text_size = Column(String(12))
     show_turn_tokens = Column(Boolean)
     favorites = Column(JSONB)

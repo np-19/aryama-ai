@@ -8,8 +8,7 @@ import {
 import { cn } from '../../lib/cn';
 
 // The one clickable list row: sidebar chats, menu items, inspector rows, palette results.
-// selected: accent tint. active: keyboard highlight (listboxes).
-// density: compact 28px · default 32px · roomy (two-line cards).
+// selected: sage tint. active: keyboard highlight (listboxes).
 // as="div" for a row that holds its own buttons (pair with PlainButton inside).
 
 const DENSITY = {
@@ -41,6 +40,7 @@ export const ListRow = forwardRef<HTMLElement, ListRowProps>(function ListRow(
       ...(as === 'button' ? { type: 'button' } : null),
       'data-selected': selected || undefined,
       'data-highlighted': active || undefined,
+      'data-density': density,
       className: cn(
         'ui-row group flex w-full min-w-0 items-center text-left text-muted',
         DENSITY[density] || DENSITY.default,

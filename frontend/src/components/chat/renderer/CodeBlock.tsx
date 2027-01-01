@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { Check, Copy, WrapText } from 'lucide-react';
+import { Check, CodeXml, Copy, WrapText } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '../../ui/Button';
 import { Highlighted } from '../../ui/Highlighted';
@@ -15,7 +15,7 @@ export interface CodeViewProps {
 export const CodeView = ({ language, wrapped = false, children }: CodeViewProps) => (
   <pre
     className={cn(
-      'm-0 overflow-x-auto bg-surface-secondary/30 px-3.5 py-3 font-mono text-[calc(12.5px*var(--fs))] leading-[1.7] text-code-ink',
+      'm-0 overflow-x-auto bg-code-bg px-3.5 py-3 font-mono text-[calc(13px*var(--fs))] leading-[1.65] text-code-ink',
       wrapped ? 'whitespace-pre-wrap break-words' : 'whitespace-pre'
     )}
   >
@@ -46,11 +46,9 @@ export const CodeBlock = ({ language, children }: CodeBlockProps) => {
   };
 
   return (
-    <div className="chat-block">
-      <div className="chat-block-bar">
-        <span className="font-mono text-caption text-code-muted">
-          {language || 'text'}
-        </span>
+    <figure className="chat-block">
+      <figcaption className="chat-block-bar study-block-toolbar">
+        <span className="study-block-label"><CodeXml aria-hidden="true" /> {language || 'Plain text'}</span>
         <div className="flex items-center gap-1">
           <Button
             variant="code"
@@ -73,10 +71,10 @@ export const CodeBlock = ({ language, children }: CodeBlockProps) => {
             {copied ? 'Copied' : 'Copy'}
           </Button>
         </div>
-      </div>
+      </figcaption>
       <CodeView language={language} wrapped={wrapped}>
         {codeText}
       </CodeView>
-    </div>
+    </figure>
   );
 };

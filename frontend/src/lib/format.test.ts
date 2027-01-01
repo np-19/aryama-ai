@@ -40,4 +40,8 @@ describe('formatModelLabel', () => {
     expect(formatModelLabel('connected:2ab13cd3-fc47-430e-99eb-dabe758625be:anthropic/claude-sonnet-4-5')).toBe('CLAUDE SONNET 4 5');
     expect(formatModelLabel('connected:2ab13cd3-fc47-430e-99eb-dabe758625be:gpt-4o')).toBe('GPT 4O');
   });
+
+  it('prefers the provider catalog display name over the id', () => {
+    expect(formatModelLabel('gemini-3.5-flash-lite', 'Gemini 3.5 Flash Lite')).toBe('Gemini 3.5 Flash Lite');
+  });
 });

@@ -6,7 +6,7 @@ import { Button } from '../ui/Button';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { DialogHeader } from '../ui/DialogHeader';
 import { Modal } from '../ui/Modal';
-import { Skeleton } from '../ui/Skeleton';
+import { LoadingState } from '../ui/LoadingState';
 import { EditSpaceModal } from './EditSpaceModal';
 import type { Space } from '../../types/api';
 
@@ -66,7 +66,7 @@ export const SpaceManagementDialogs = ({
           initialTab={initialTab}
         />
       )}
-      <Modal open={mode === 'edit' && !editSpace} onClose={close} ariaLabel="Project settings" className="workspace-form-dialog workspace-form-dialog-compact">
+      <Modal open={mode === 'edit' && !editSpace} onClose={close} ariaLabel="Project settings" className="workspace-form-dialog workspace-form-dialog-compact study-space-form">
         <DialogHeader
           title="Project settings"
           icon={getSpaceIcon(space.icon).Icon}
@@ -74,15 +74,11 @@ export const SpaceManagementDialogs = ({
           onClose={close}
         />
         <div className="workspace-form-dialog-body">
-          <div className="settings-rows settings-padded">
+          <div className="study-space-form-notice">
             {query.isError ? (
               <p role="alert" className="text-small text-muted">Could not load this Space.</p>
             ) : (
-              <div role="status" aria-label="Loading Space" className="space-y-2.5">
-                <Skeleton className="h-4 w-2/3" />
-                <Skeleton className="h-9 w-full" />
-                <span className="sr-only">Loading Space…</span>
-              </div>
+              <LoadingState>Loading Space…</LoadingState>
             )}
           </div>
         </div>

@@ -65,13 +65,21 @@ describe('ChatComposer attachments', () => {
     useChatStore.setState({ prompt: '', attachments: [], isStreaming: false });
   });
 
-  it('hides upload controls for guests and blocks file drops with sign-in toast', () => {
+  it('shows disabled attach button for guests and shows sign-in toast on click and drop', () => {
     useAuthStore.setState({ status: 'guest', token: null, user: null });
     renderComposer();
 
-    expect(screen.queryByRole('button', { name: 'Attach files' })).not.toBeInTheDocument();
+    const attachButton = screen.getByRole('button', { name: 'Attach files' });
+    expect(attachButton).toHaveAttribute('aria-disabled', 'true');
     expect(screen.queryByRole('button', { name: 'Attach from My Files' })).not.toBeInTheDocument();
 
+    fireEvent.click(attachButton);
+    expect(toast.error).toHaveBeenCalledWith(
+      'Sign in to attach files or images.',
+      expect.objectContaining({ action: expect.objectContaining({ label: 'Sign in' }) }),
+    );
+
+    vi.mocked(toast.error).mockClear();
     const file = new File(['hello'], 'notes.txt', { type: 'text/plain' });
     fireEvent.drop(screen.getByRole('form', { name: 'Message composer' }), {
       dataTransfer: { files: [file] },

@@ -6,14 +6,16 @@ import { SPACE_SECTIONS } from '../../lib/spaceSections';
 import { SpaceIcon } from './SpaceIcon';
 import { SpaceTabs } from './SpaceTabs';
 import { SpaceChatSearch } from './SpaceChatSearch';
-import { Skeleton } from '../ui/Skeleton';
+import { LoadingState } from '../ui/LoadingState';
 import { ChatLandingStart, type ChatTurnState } from '../chat/ChatLandingStart';
+import { Workbench, WorkbenchHeader } from '../layout/Workbench';
 import { useSpaceDetail } from '../../hooks/useSpaces';
 import { SpaceManagementDialogs, type SpaceDialogMode } from './SpaceManagementDialogs';
 import { SpaceProgress } from './SpaceProgress';
 import { SpaceSources } from './SpaceSources';
 import { usePendingDeletes } from '../../lib/deleteWithUndo';
 import type { ChatSession, Space, SpaceDocument, SpaceSource } from '../../types/api';
+import './space-study.css';
 
 interface SpaceDetailResponse {
   space: Space;
@@ -75,96 +77,83 @@ export const SpaceView = () => {
 
   if (spaceQuery.isLoading) {
     return (
-      <div className="workspace-page flex-1 space-y-6">
-        <Skeleton className="h-8 w-56" />
-        <Skeleton className="h-24 w-full" />
-        <Skeleton className="h-44 w-full" />
-      </div>
+      <Workbench>
+        <WorkbenchHeader title="Space" />
+        <LoadingState>Loading Space…</LoadingState>
+      </Workbench>
     );
   }
 
   if (!space) {
     const errorStatus = (spaceQuery.error as { status?: number } | null)?.status;
     return (
-      <div className="flex flex-1 items-center justify-center p-6">
-        <div className="workspace-card w-full max-w-md p-6">
-          <h1 className="text-title font-semibold">Space unavailable</h1>
-          <p className="mt-1 text-body text-muted">Could not load this Space.</p>
-          {spaceQuery.isError && errorStatus !== 404 && (
-            <Button variant="outline" size="sm" className="mr-2 mt-4" onClick={() => spaceQuery.refetch()}>
-              Retry
-            </Button>
-          )}
-          <Button variant="primary" size="sm" className="mt-4" onClick={() => navigate('/')}>
-            Back to Spaces
-          </Button>
-        </div>
-      </div>
+      <Workbench className="study-directory">
+          <WorkbenchHeader title="Space unavailable" />
+          <div className="study-directory-state">
+            <p>Could not load this Space.</p>
+            <div className="study-collection-actions">
+              <Button variant="outline" onClick={() => navigate('/spaces')}>Back to Spaces</Button>
+              {spaceQuery.isError && errorStatus !== 404 && (
+                <Button variant="primary" onClick={() => spaceQuery.refetch()}>Retry</Button>
+              )}
+            </div>
+          </div>
+      </Workbench>
     );
   }
 
   const resolvedSpaceId = spaceId ?? space.id;
-
   return (
-    <div className="quick-chat-page">
-      <div className="quick-chat-scroll">
-        <div className="quick-chat-upper motion-content">
-          <header className="quick-chat-head">
-            <div className="space-project-heading w-full">
-              <div className="flex min-w-0 items-start gap-2.5">
-                <span className="space-row-icon shrink-0"><SpaceIcon name={space.icon} /></span>
-                <div className="min-w-0">
-                  <h1 className="workspace-title [overflow-wrap:anywhere]">{space.name}</h1>
-                  {space.description && (
-                    <p className="mt-1.5 whitespace-pre-wrap [overflow-wrap:anywhere] text-body text-muted">{space.description}</p>
-                  )}
-                </div>
-              </div>
-              <Button
-                className="space-project-edit"
-                variant="outline"
-                size="md"
-                aria-haspopup="dialog"
-                onClick={() => changeSpaceMode('edit')}
-              >
-                <Pencil aria-hidden="true" />
-                Edit Space
+    <Workbench className="study-directory motion-content">
+      <WorkbenchHeader
+        title={space.name}
+        description={space.description}
+        icon={<SpaceIcon name={space.icon} />}
+        actions={
+              <Button variant="outline" aria-haspopup="dialog" onClick={() => changeSpaceMode('edit')}>
+                <Pencil aria-hidden="true" /> Edit Space
               </Button>
-            </div>
-          </header>
+        }
+      >
+        <SpaceTabs value={section} onChange={selectSection} />
+      </WorkbenchHeader>
 
-          <SpaceTabs value={section} onChange={selectSection} />
-          <div id="space-section-panel" role="tabpanel" aria-labelledby={`space-section-${section}`}
-            tabIndex={0} className="chat-landing-panel">
-            {section === 'start' && (
-              <ChatLandingStart
-                chatTurn={chatTurn}
-                latestChat={latestChat}
-                onShowChats={showChats}
-                spaceId={resolvedSpaceId}
-                spaceName={space.name}
-                spaceModelId={space.default_model_id}
-              />
-            )}
-            {section === 'chats' && (
-              sessions.length > 0 ? (
-                <SpaceChatSearch
-                  spaceIcon={space.icon}
+            <div
+              id="space-section-panel"
+              role="tabpanel"
+              aria-labelledby={`space-section-${section}`}
+              tabIndex={0}
+              className="study-project-panel"
+            >
+              {section === 'start' && (
+                <ChatLandingStart
+                  chatTurn={chatTurn}
+                  latestChat={latestChat}
+                  onShowChats={showChats}
                   spaceId={resolvedSpaceId}
                   spaceName={space.name}
-                  sessions={sessions}
-                  hasMore={Boolean(data?.sessions_has_more)}
+                  spaceModelId={space.default_model_id}
                 />
-              ) : (
-                <p className="text-small text-muted">No chats yet. Start a new chat to begin.</p>
-              )
-            )}
-            <SpaceSources space={space} files={files} sources={sources} hidden={section !== 'sources'} />
-            <SpaceProgress space={space} hidden={section !== 'progress'} />
-          </div>
-        </div>
-      </div>
-
+              )}
+              {section === 'chats' && (
+                sessions.length > 0 ? (
+                  <SpaceChatSearch
+                    spaceIcon={space.icon}
+                    spaceId={resolvedSpaceId}
+                    spaceName={space.name}
+                    sessions={sessions}
+                    hasMore={Boolean(data?.sessions_has_more)}
+                  />
+                ) : (
+                  <div className="study-directory-state">
+                    <h2 className="study-row-title">No chats yet</h2>
+                    <p>Start a new chat to begin.</p>
+                  </div>
+                )
+              )}
+              <SpaceSources space={space} files={files} sources={sources} hidden={section !== 'sources'} />
+              <SpaceProgress space={space} hidden={section !== 'progress'} />
+            </div>
       <SpaceManagementDialogs
         space={space}
         detail={space}
@@ -173,6 +162,6 @@ export const SpaceView = () => {
         onModeChange={changeSpaceMode}
         initialTab={legacyInstructions ? 'instructions' : 'general'}
       />
-    </div>
+    </Workbench>
   );
 };

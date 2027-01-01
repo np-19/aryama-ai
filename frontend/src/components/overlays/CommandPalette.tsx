@@ -9,7 +9,6 @@ import {
   MessageCircle,
   Monitor,
   Moon,
-  PanelLeft,
   ListTree,
   Cog as SettingsIcon,
   SquarePen,
@@ -81,7 +80,6 @@ export const CommandPalette = () => {
   const open = useUIStore((state) => state.commandOpen);
   const setCommandOpen = useUIStore((state) => state.setCommandOpen);
   const closeSearch = useCallback(() => setCommandOpen(false), [setCommandOpen]);
-  const toggleSidebar = useUIStore((state) => state.toggleSidebar);
   const toggleInspector = useUIStore((state) => state.toggleInspector);
   const openSettings = useUIStore((state) => state.openSettings);
   const setThemeMode = useUIStore((state) => state.setThemeMode);
@@ -145,21 +143,12 @@ export const CommandPalette = () => {
         run: closeThen(() => window.dispatchEvent(new Event(OPEN_MODEL_SELECTOR_EVENT)))
       },
       {
-        id: 'toggle-sidebar',
-        label: 'Toggle sidebar',
-        hint: shortcut('mod', 'B'),
-        detail: 'Show or hide your chats',
-        icon: PanelLeft,
-        keywords: 'sidebar panel layout navigation sessions',
-        run: closeThen(toggleSidebar)
-      },
-      {
         id: 'toggle-inspector',
         label: 'Toggle inspector',
         hint: shortcut('mod', 'J'),
-        detail: 'Live tools and sources',
+        detail: 'Turn timeline, usage, and sources',
         icon: ListTree,
-        keywords: 'inspector tools activity sources trace audit',
+        keywords: 'inspector tools activity sources trace audit library',
         run: closeThen(() => toggleInspector())
       },
       ...[
@@ -228,8 +217,7 @@ export const CommandPalette = () => {
     setCommandOpen,
     setThemeMode,
     startQuickChat,
-    toggleInspector,
-    toggleSidebar
+    toggleInspector
   ]);
 
   const normalizedQuery = query.trim().toLowerCase();

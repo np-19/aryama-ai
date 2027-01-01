@@ -57,12 +57,12 @@ export const ThinkingTrace = ({
   const latest = text.trim().split('\n').filter(Boolean).pop() || '';
 
   return (
-    <div data-testid="thinking-trace" className="mb-3">
+    <div data-testid="thinking-trace" className="chat-disclosure">
       <div className="flex items-center">
         <PlainButton
           aria-expanded={open}
           onClick={() => setOpen((value) => !value)}
-          className="inline-flex min-w-0 items-center gap-2 rounded-md py-1 pr-2 text-left text-small text-muted transition-colors hover:text-ink"
+          className="chat-disclosure-toggle"
         >
           <span
             className={cn(
@@ -93,7 +93,7 @@ export const ThinkingTrace = ({
           {text.trim()}
         </div>
       ) : (
-        thinking && <p className="mt-0.5 truncate pl-3.5 text-small text-faint">{latest}</p>
+        thinking && <p className="chat-trace-preview">{latest}</p>
       )}
     </div>
   );

@@ -96,7 +96,7 @@ export function GitHubSourceDialog({ spaceId, onClose }: Props) {
       open
       onClose={closeModal}
       ariaLabel="Add GitHub repository"
-      className="workspace-form-dialog"
+      className="workspace-form-dialog study-space-form"
     >
       <DialogHeader
         title="Add GitHub repository"
@@ -134,7 +134,7 @@ export function GitHubSourceDialog({ spaceId, onClose }: Props) {
               <div className="workspace-field-row border-t border-line">
                 {ghTab === 'connected' ? (
                   !githubConn ? (
-                    <div className="rounded-bench border border-dashed border-line-strong bg-canvas px-4 py-5 text-center">
+                    <div className="study-space-form-notice">
                       <p className="text-small text-muted">
                         {appConfigured
                           ? 'Connect your GitHub account to browse private and public repositories.'
@@ -165,11 +165,12 @@ export function GitHubSourceDialog({ spaceId, onClose }: Props) {
                   ) : (
                     <div className="space-y-2">
                       <SearchField
+                        aria-label="Filter repositories"
                         placeholder="Filter repositories…"
                         value={ghFilter}
                         onChange={(e) => setGhFilter(e.target.value)}
                       />
-                      <div className="max-h-44 divide-y divide-line overflow-y-auto rounded-bench border border-line bg-panel">
+                      <div className="study-repo-choices">
                         {reposQuery.isLoading ? (
                           <p className="p-3 text-small text-muted">Loading repositories…</p>
                         ) : (reposQuery.data?.repos ?? []).length === 0 ? (
@@ -197,13 +198,14 @@ export function GitHubSourceDialog({ spaceId, onClose }: Props) {
                               <button
                                 key={r.full_name}
                                 type="button"
+                                aria-pressed={active}
                                 onClick={() => {
                                   setSelectedRepo(r);
                                   setGhBranch(r.default_branch);
                                 }}
                                 className={cn(
                                   'flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-small transition-colors hover:bg-hover',
-                                  active && 'bg-accent-tint font-medium text-accent',
+                                  active && 'study-repo-selected',
                                 )}
                               >
                                 <span className="flex min-w-0 items-center gap-2">

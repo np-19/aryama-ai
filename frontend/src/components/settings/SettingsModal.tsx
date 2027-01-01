@@ -3,20 +3,19 @@ import { useShallow } from 'zustand/react/shallow';
 import { accountAppearance, appearanceFields, usePreferencesStore } from '../../store/usePreferencesStore';
 import { useNavigate } from 'react-router';
 import {
-  Activity, AlertTriangle, Bookmark, Keyboard, LogOut, Plug, Cog as SettingsIcon, SlidersHorizontal, UserRound
+  Activity, AlertTriangle, Bookmark, Cpu, Keyboard, LogOut, Monitor, Moon,
+  Cog as SettingsIcon, SlidersHorizontal, Sun, UserRound
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { IntegrationsPanel } from './IntegrationsPanel';
+import { SettingsChoices } from './SettingsChoices';
 import { SettingsRow } from './SettingsRow';
 import { StorageUsageSection } from './StorageUsageSection';
 import { TabbedSettingsDialog, type SettingsTabItem } from './TabbedSettingsDialog';
 import { Button } from '../ui/Button';
 import { Kbd } from '../ui/Kbd';
 import { Modal } from '../ui/Modal';
-import { Skeleton } from '../ui/Skeleton';
-import { SegmentedControl } from '../ui/SegmentedControl';
-import { Swatch } from '../ui/Swatch';
-import { ThemeSwitch } from '../ui/ThemeSwitch';
+import { LoadingState } from '../ui/LoadingState';
 import { ToggleSwitch } from '../ui/ToggleSwitch';
 import { MemoryManager } from '../memory/MemoryManager';
 import { useUIStore } from '../../store/useUIStore';
@@ -24,13 +23,15 @@ import { useAuthStore } from '../../store/useAuthStore';
 import { useLogout } from '../../hooks/useAuth';
 import { useMemoryActions, useMemorySettings, useUpdateMemorySettings } from '../../hooks/useMemories';
 import { useAccountUsage } from '../../hooks/useUsage';
-import { formatModelLabel, formatTokens, initialsFor, pluralize } from '../../lib/format';
-import { ACCENTS, PALETTES, PALETTE_LABELS, TEXT_SIZES } from '../../lib/palette';
+import { useModels } from '../../hooks/useModels';
+import { formatTokens, initialsFor, modelDisplayName, pluralize } from '../../lib/format';
+import { TEXT_SIZES } from '../../lib/palette';
 import { shortcut } from '../../lib/keys';
 import { QUICK_CHAT_PATH } from '../../lib/constants';
 import type { User } from '../../types/api';
+import '../../study-panels.css';
 
-type AppearanceField = 'themeMode' | 'appPalette' | 'accent' | 'textSize';
+type AppearanceField = 'themeMode' | 'textSize';
 
 interface UsageByModelItem {
   model: string;
@@ -61,10 +62,16 @@ interface MemorySettingsData {
 
 const TABS: SettingsTabItem[] = [
   { id: 'general', label: 'General', icon: SlidersHorizontal, description: 'Personalize how Aryama looks and works.' },
-  { id: 'usage', label: 'Usage', icon: Activity, description: 'See token usage across your saved chats.' },
-  { id: 'account', label: 'Account', icon: UserRound, description: 'View the account you’re using and manage this session.' },
+  { id: 'account', label: 'Accounts', icon: UserRound, description: 'Manage your account, connected model providers, and external apps.' },
+  { id: 'usage', label: 'Usage', icon: Activity, description: 'Review file storage and token usage across your saved chats.' },
   { id: 'memory', label: 'Memory', icon: Bookmark, description: 'Manage the facts and preferences Aryama remembers across chats.' },
-  { id: 'integrations', label: 'Integrations', icon: Plug, description: 'Choose your default model and connect your own providers.' }
+  { id: 'models', label: 'Models', icon: Cpu, description: 'Choose your default model and manage the models available from connected providers.' },
+];
+
+const THEME_OPTIONS = [
+  { value: 'light', label: 'Light', icon: Sun, ariaLabel: 'Light theme' },
+  { value: 'system', label: 'System', icon: Monitor, ariaLabel: 'System theme' },
+  { value: 'dark', label: 'Dark', icon: Moon, ariaLabel: 'Dark theme' },
 ];
 
 const choiceOptions = (values: readonly string[]) => values.map((value) => ({
@@ -73,10 +80,6 @@ const choiceOptions = (values: readonly string[]) => values.map((value) => ({
 }));
 
 const TEXT_SIZE_OPTIONS = choiceOptions(TEXT_SIZES);
-const ACCENT_STYLE_OPTIONS = PALETTES.map((value) => ({
-  value,
-  label: PALETTE_LABELS[value]
-}));
 
 export interface TextSizeSectionProps {
   onPreview?: (field: 'textSize', value: string) => void;
@@ -87,8 +90,8 @@ export const TextSizeSection = ({ onPreview }: TextSizeSectionProps = {}) => {
   const setTextSize = useUIStore((state) => state.setTextSize);
   return (
     <SettingsRow title="Text size" description="Adjust text throughout the workspace.">
-      <SegmentedControl
-        ariaLabel="Text size"
+      <SettingsChoices
+        label="Text size"
         options={TEXT_SIZE_OPTIONS}
         value={textSize}
         onChange={onPreview ? (value) => onPreview('textSize', value) : setTextSize}
@@ -97,47 +100,10 @@ export const TextSizeSection = ({ onPreview }: TextSizeSectionProps = {}) => {
   );
 };
 
-export interface ColoursSectionProps {
-  onPreview?: (field: 'appPalette' | 'accent', value: string) => void;
-}
-
-export const ColoursSection = ({ onPreview }: ColoursSectionProps = {}) => {
-  const appPalette = useUIStore((state) => state.appPalette);
-  const setAppPalette = useUIStore((state) => state.setAppPalette);
-  const accent = useUIStore((state) => state.accent);
-  const setAccent = useUIStore((state) => state.setAccent);
-  const isNeutral = appPalette === 'bw' || appPalette === 'mono';
-
-  return (
-    <>
-      <SettingsRow title="App accent" description="Used for active items, buttons, links, user messages and focus.">
-        <SegmentedControl
-          ariaLabel="App accent"
-          options={ACCENT_STYLE_OPTIONS}
-          value={appPalette}
-          onChange={onPreview ? (value) => onPreview('appPalette', value) : setAppPalette}
-        />
-      </SettingsRow>
-      <SettingsRow
-        title="Accent hue"
-        description={isNeutral ? `${PALETTE_LABELS[appPalette as keyof typeof PALETTE_LABELS]} has no hue. Pick Soft or Rich for a colour.` : 'Choose the colour for your accent.'}
-      >
-        <div className="settings-hues" role="group" aria-label="Accent hue">
-          {ACCENTS.map((hue) => (
-            <Swatch key={hue} label={hue} pressed={accent === hue} disabled={isNeutral}
-              onClick={() => onPreview ? onPreview('accent', hue) : setAccent(hue)} data-accent={hue} data-app-palette={isNeutral ? 'soft' : appPalette} />
-          ))}
-        </div>
-      </SettingsRow>
-    </>
-  );
-};
-
 interface GeneralPanelProps {
   saving: boolean;
   saveError: string | null;
   changes: Record<string, unknown>;
-  saved?: Record<string, unknown>;
   onPreview: (field: AppearanceField, value: string) => void;
   onApply: () => void;
   onDiscard: () => void;
@@ -147,39 +113,45 @@ const GeneralPanel = ({ saving, saveError, changes, onPreview, onApply, onDiscar
   const closeSettings = useUIStore((state) => state.closeSettings);
   const setShortcutsOpen = useUIStore((state) => state.setShortcutsOpen);
   const status = usePreferencesStore((state) => state.status);
+  const themeMode = useUIStore((state) => state.themeMode);
+  const hasChanges = Object.keys(changes).length > 0;
 
   return (
     <>
-      <section className="settings-group" aria-labelledby="settings-appearance-heading">
-        <h4 id="settings-appearance-heading">Appearance</h4>
-        <fieldset disabled={saving || status !== 'ready'} className="settings-rows min-w-0">
-          <SettingsRow title="Theme" description="Use a light or dark theme, or follow your device.">
-            <ThemeSwitch textOnly onChange={(value: string) => onPreview('themeMode', value)} />
-          </SettingsRow>
-          <TextSizeSection onPreview={onPreview} />
-          <ColoursSection onPreview={onPreview} />
+      <section className="settings-group settings-appearance" aria-labelledby="settings-appearance-heading">
+        <h3 id="settings-appearance-heading">Appearance</h3>
+        <fieldset disabled={saving || status !== 'ready'} className="settings-appearance-grid">
+          <div>
+            <SettingsRow title="Theme" description="Use a light or dark theme, or follow your device.">
+              <SettingsChoices label="Appearance" options={THEME_OPTIONS} value={themeMode}
+                onChange={(value) => onPreview('themeMode', value)} />
+            </SettingsRow>
+            <TextSizeSection onPreview={onPreview} />
+          </div>
         </fieldset>
         {status === 'error' && <p role="alert" className="settings-note">Account preferences could not load.</p>}
         {saveError && <p role="alert" className="settings-note">{saveError}</p>}
         {status === 'ready' && (
-          <div className="mt-3 flex justify-end gap-2">
-            <Button variant="ghost" disabled={saving || !Object.keys(changes).length}
-              onClick={onDiscard}>Cancel preview</Button>
-            <Button variant="primary" disabled={saving || !Object.keys(changes).length} onClick={onApply}>
-              {saving ? 'Saving…' : 'Apply'}
-            </Button>
+          <div className="settings-appearance-actions">
+            <p role="status">{hasChanges ? 'Previewing unapplied changes' : 'Appearance is up to date'}</p>
+            <div className="settings-actions">
+              <Button variant="ghost" disabled={saving || !hasChanges} onClick={onDiscard}>Cancel preview</Button>
+              <Button variant="primary" disabled={saving || !hasChanges} onClick={onApply}>
+                {saving ? 'Saving…' : 'Apply'}
+              </Button>
+            </div>
           </div>
         )}
       </section>
-      <section className="settings-group" aria-labelledby="settings-shortcuts-heading">
-        <h4 id="settings-shortcuts-heading">Keyboard</h4>
-        <div className="settings-rows">
-          <SettingsRow title="Keyboard shortcuts" description={<>Open the shortcut list with <Kbd>{shortcut('mod', '/')}</Kbd>.</>}>
-            <Button variant="outline" onClick={() => { onDiscard(); closeSettings(); setShortcutsOpen(true); }}>
-              <Keyboard aria-hidden="true" /> Show shortcuts
-            </Button>
-          </SettingsRow>
+      <section className="settings-group settings-shortcuts" aria-labelledby="settings-shortcuts-heading">
+        <Keyboard aria-hidden="true" />
+        <div>
+          <h3 id="settings-shortcuts-heading">Keyboard shortcuts</h3>
+          <p>Open the shortcut list with <Kbd>{shortcut('mod', '/')}</Kbd>.</p>
         </div>
+        <Button variant="outline" onClick={() => { onDiscard(); closeSettings(); setShortcutsOpen(true); }}>
+          Show shortcuts
+        </Button>
       </section>
     </>
   );
@@ -187,6 +159,7 @@ const GeneralPanel = ({ saving, saveError, changes, onPreview, onApply, onDiscar
 
 const UsageSettingsPanel = ({ onClose }: { onClose: () => void }) => {
   const { data: rawUsage, isLoading, isError, refetch } = useAccountUsage();
+  const { data: models = [] } = useModels();
   const usage = rawUsage as AccountUsageData | undefined;
   const showTurnTokens = useUIStore((state) => state.showTurnTokens);
   const status = usePreferencesStore((state) => state.status);
@@ -204,39 +177,41 @@ const UsageSettingsPanel = ({ onClose }: { onClose: () => void }) => {
   const byModel = usage?.by_model || [];
   const estimated = usage?.estimated_turns || 0;
   const prefix = estimated ? '~' : '';
-  const totals: Array<[string, string]> = [
+  const breakdown: Array<[string, string]> = [
     ['Input', prefix + formatTokens(usage?.input_tokens || 0)],
     ['Output', prefix + formatTokens(usage?.output_tokens || 0)],
     ['Cached', formatTokens(usage?.cached_tokens || 0)],
-    ['Total', prefix + formatTokens(usage?.total_tokens || 0)],
   ];
 
   return (
     <>
-      <StorageUsageSection onClose={onClose} />
-      <section className="settings-group" aria-labelledby="settings-usage-overview">
+      <div className="settings-usage-grid">
+        <section className="settings-group settings-token-overview" aria-labelledby="settings-usage-overview">
         <div className="settings-section-heading">
-          <h4 id="settings-usage-overview">Token usage</h4>
-          {usage && <span>{pluralize(usage.sessions_count || 0, 'chat')} · {pluralize(usage.turns_count || 0, 'turn')}</span>}
+          <h3 id="settings-usage-overview">Token usage</h3>
         </div>
         {isLoading ? (
-          <div aria-label="Loading token usage" role="status">
-            <Skeleton className="block h-24 w-full rounded-surface" />
-          </div>
+          <LoadingState>Loading token usage…</LoadingState>
         ) : isError && !usage ? (
           <div className="settings-status" role="alert">
             <p>Could not load token usage.</p><Button variant="outline" onClick={() => refetch()}>Retry</Button>
           </div>
         ) : (
-          <dl className="settings-metrics">
-            {totals.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
-          </dl>
+          <div className="settings-token-report">
+            <p><strong>{prefix + formatTokens(usage?.total_tokens || 0)}</strong> total tokens</p>
+            {usage && <p>{pluralize(usage.sessions_count || 0, 'chat')} · {pluralize(usage.turns_count || 0, 'turn')}</p>}
+            <dl className="settings-token-breakdown">
+              {breakdown.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+            </dl>
+          </div>
         )}
         {estimated > 0 && <p className="settings-note">Includes {pluralize(estimated, 'older or estimated turn')} at about one token per four characters.</p>}
-      </section>
+        </section>
+        <StorageUsageSection onClose={onClose} />
+      </div>
       {byModel.length > 0 && (
         <section className="settings-group" aria-labelledby="settings-usage-models">
-          <h4 id="settings-usage-models">Usage by model</h4>
+          <h3 id="settings-usage-models">Usage by model</h3>
           <div className="settings-model-table">
             <table>
               <thead><tr><th scope="col">Model</th><th scope="col">Total tokens</th></tr></thead>
@@ -245,7 +220,7 @@ const UsageSettingsPanel = ({ onClose }: { onClose: () => void }) => {
                 return (
                   <tr key={item.model}>
                     <th scope="row">
-                      <span>{formatModelLabel(item.model)}</span>
+                      <span>{modelDisplayName(item.model, models)}</span>
                       <small>{pluralize(item.turns_count, 'turn')} · {estimate}{formatTokens(item.input_tokens)} in · {estimate}{formatTokens(item.output_tokens)} out</small>
                     </th>
                     <td>{estimate}{formatTokens(item.total_tokens)}</td>
@@ -256,9 +231,9 @@ const UsageSettingsPanel = ({ onClose }: { onClose: () => void }) => {
           </div>
         </section>
       )}
-      <section className="settings-group" aria-labelledby="settings-in-chat">
-        <h4 id="settings-in-chat">Chat display</h4>
-        <div className="settings-rows settings-padded">
+      <section className="settings-group settings-chat-display" aria-labelledby="settings-in-chat">
+        <h3 id="settings-in-chat">Chat display</h3>
+        <div className="settings-switches">
           <ToggleSwitch
             id="settings-usage-turn-tokens"
             checked={showTurnTokens}
@@ -283,31 +258,28 @@ const AccountPanel = ({ onClose }: AccountPanelProps) => {
   const logout = useLogout();
 
   return (
-    <>
-      <section className="settings-group" aria-labelledby="settings-profile-heading">
-        <h4 id="settings-profile-heading">Signed-in account</h4>
-        <div className="settings-identity">
-          <span className="settings-avatar" aria-hidden="true">{initialsFor(user?.name, user?.email)}</span>
-          <div>
-            <p>{user?.name?.trim() || user?.email || 'Signed in'}</p>
-            {user?.name?.trim() && user?.email ? <small>{user.email}</small> : user?.plan ? <small>{user.plan}</small> : null}
-          </div>
+    <div className="settings-account">
+      <section className="settings-account-profile" aria-labelledby="settings-profile-heading">
+        <span className="settings-profile-monogram" aria-hidden="true">{initialsFor(user?.name, user?.email)}</span>
+        <div>
+          <h3 id="settings-profile-heading">{user?.name?.trim() || user?.email || 'Signed in'}</h3>
+          {user?.name?.trim() && user?.email && <p>{user.email}</p>}
+          {user?.plan && <p>{user.plan}</p>}
         </div>
       </section>
-      <section className="settings-group" aria-labelledby="settings-session-heading">
-        <h4 id="settings-session-heading">This device</h4>
-        <div className="settings-rows">
-          <SettingsRow title="Sign out" description="Your chats, files and memory stay saved in your account.">
-            <Button variant="danger" onClick={() => {
-              onClose();
-              logout();
-              navigate(QUICK_CHAT_PATH, { replace: true });
-              toast.success('Signed out.');
-            }}><LogOut aria-hidden="true" /> Sign out</Button>
-          </SettingsRow>
+      <section className="settings-account-session" aria-labelledby="settings-session-heading">
+        <div>
+          <h3 id="settings-session-heading">This device</h3>
+          <p>Signing out keeps your chats, files and memory saved in your account.</p>
         </div>
+        <Button variant="danger" onClick={() => {
+          onClose();
+          logout();
+          navigate(QUICK_CHAT_PATH, { replace: true });
+          toast.success('Signed out.');
+        }}><LogOut aria-hidden="true" /> Sign out</Button>
       </section>
-    </>
+    </div>
   );
 };
 
@@ -327,45 +299,48 @@ const MemoryPanelTab = () => {
   return (
     <>
       <section className="settings-group" aria-labelledby="settings-global-memory">
-        <h4 id="settings-global-memory">Global memory</h4>
-        <div className="settings-rows settings-padded">
+        <h3 id="settings-global-memory">Global memory</h3>
+        <div className="settings-switches settings-memory-preferences">
           {isLoading ? (
-            <div aria-label="Loading memory settings" role="status">
-              <Skeleton className="block h-12 w-full rounded-bench" />
-            </div>
+            <LoadingState>Loading memory settings…</LoadingState>
           ) : isError && !data ? (
             <div className="settings-status" role="alert">
               <p>Could not load memory settings.</p><Button variant="outline" onClick={() => refetch()}>Retry</Button>
             </div>
           ) : (
             <>
-              <ToggleSwitch
+              <div className="settings-memory-master"><ToggleSwitch
                 id="settings-memory-toggle"
                 checked={enabled}
                 onChange={(checked: boolean) => update.mutate({ memory_enabled: checked })}
                 disabled={update.isPending}
                 label="Use memory"
                 description="Use saved facts and enable the memory controls below."
-              />
-              {MEMORY_TOGGLES.map(([key, label, description]) => (
-                <ToggleSwitch key={key} id={key} checked={Boolean(data?.[key])}
-                  label={label} description={description} disabled={!enabled || update.isPending}
-                  onChange={(value: boolean) => update.mutate({ [key]: value })} />
-              ))}
+              /></div>
+              <div className="settings-memory-options">
+                {MEMORY_TOGGLES.map(([key, label, description]) => (
+                  <ToggleSwitch key={key} id={key} checked={Boolean(data?.[key])}
+                    label={label} description={description} disabled={!enabled || update.isPending}
+                    onChange={(value: boolean) => update.mutate({ [key]: value })} />
+                ))}
+              </div>
               {!enabled && <p className="settings-note text-muted">Memory is off. Your saved facts are kept.</p>}
             </>
           )}
         </div>
       </section>
-      <section className="settings-group settings-memory" aria-labelledby="settings-saved-memory">
-        <h4 id="settings-saved-memory">Saved facts</h4>
+      <section className="settings-group" aria-labelledby="settings-saved-memory">
+        <h3 id="settings-saved-memory">Saved facts</h3>
         <MemoryManager />
-        <div className="mt-5 flex flex-wrap items-center gap-2">
+      </section>
+      <section className="settings-group settings-memory-data" aria-labelledby="settings-memory-data">
+        <h3 id="settings-memory-data">Manage memory data</h3>
+        <div className="settings-actions">
           <Button variant="outline" disabled={download.isPending} onClick={() => download.mutate()}>Export all saved facts</Button>
           {!confirmClear && <Button variant="danger" onClick={() => setConfirmClear(true)}>Clear all memory</Button>}
         </div>
         {confirmClear && (
-          <div className="mt-3 space-y-3">
+          <div className="settings-confirmation space-y-3">
             <p className="text-small text-ink">Delete saved and pending facts, conflicts and learning progress across all Spaces? Existing chats stay in history and will be excluded from future personalization. This cannot be undone.</p>
             <div className="flex flex-wrap gap-2">
               <Button onClick={() => setConfirmClear(false)}>Cancel</Button>
@@ -474,37 +449,45 @@ export const SettingsModal = () => {
         onTabChange={setSettingsTab}
         idPrefix="settings"
       >
-        {open && tab.id === 'general' && (
-          <GeneralPanel
-            saving={saving}
-            saveError={saveError}
-            changes={changes}
-            saved={saved}
-            onPreview={preview}
-            onApply={() => applyChanges()}
-            onDiscard={discardPreview}
-          />
-        )}
-        {tab.id === 'usage' && <UsageSettingsPanel onClose={() => { discardPreview(); closeSettings(); }} />}
-        {tab.id === 'account' && <AccountPanel onClose={() => { discardPreview(); closeSettings(); }} />}
-        {tab.id === 'integrations' && <IntegrationsPanel />}
-        {tab.id === 'memory' && <MemoryPanelTab />}
+        <div className="settings-content">
+          {open && tab.id === 'general' && (
+            <GeneralPanel
+              saving={saving}
+              saveError={saveError}
+              changes={changes}
+              onPreview={preview}
+              onApply={() => applyChanges()}
+              onDiscard={discardPreview}
+            />
+          )}
+          {tab.id === 'usage' && <UsageSettingsPanel onClose={() => { discardPreview(); closeSettings(); }} />}
+          {tab.id === 'account' && (
+            <>
+              <AccountPanel onClose={() => { discardPreview(); closeSettings(); }} />
+              <div className="mt-6">
+                <IntegrationsPanel view="integrations" />
+              </div>
+            </>
+          )}
+          {tab.id === 'models' && <IntegrationsPanel view="models" />}
+          {tab.id === 'memory' && <MemoryPanelTab />}
+        </div>
       </TabbedSettingsDialog>
 
       <Modal
         open={open && confirmCloseOpen}
         onClose={() => { if (!saving) setConfirmCloseOpen(false); }}
         ariaLabel="Unsaved settings"
-        className="max-w-sm"
+        className="study-utility-dialog max-w-sm"
       >
         <header className="workspace-dialog-header py-2">
           <AlertTriangle aria-hidden="true" className="size-4 shrink-0 text-accent" />
           <h2 className="break-words">Unapplied settings</h2>
         </header>
-        <p className="px-4 py-4 text-body text-muted">
+        <p className="study-utility-body text-body text-muted">
           You have appearance changes that haven’t been applied yet. Do you want to apply them before closing?
         </p>
-        <div className="workspace-dialog-footer justify-end!">
+        <div className="workspace-dialog-footer study-utility-actions">
           <Button variant="ghost" size="sm" onClick={confirmDiscardAndClose} disabled={saving}>
             Discard
           </Button>

@@ -5,7 +5,7 @@ import { IconButton } from '../ui/IconButton';
 import { Modal } from '../ui/Modal';
 import { PlainButton } from '../ui/ListRow';
 import { CodeBlock } from '../chat/renderer/CodeBlock';
-import { getThemeVizTokens, getVizHue, type ThemeVizVars } from './bridge';
+import { getThemeVizTokens, type ThemeVizVars } from './bridge';
 import { addSvgNodeLogos, colorSvgNodes, fitSvgNodeLabels } from './svgNodeLabels';
 
 const BLOCKED_TAGS = new Set(['script', 'foreignobject', 'iframe', 'object', 'embed']);
@@ -135,7 +135,7 @@ export function sanitizeSvg(raw: string, streaming = false, isDark = false): San
     root.setAttribute('width', '100%');
     root.removeAttribute('height');
     if (!root.getAttribute('font-family')) {
-      root.setAttribute('font-family', '"Overpass", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif');
+      root.setAttribute('font-family', '"Instrument Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif');
     }
     root.style.display = 'block';
     root.style.maxWidth = '100%';
@@ -230,7 +230,7 @@ export default function SvgBlock({ code, title, streaming = false }: SvgBlockPro
 
   useEffect(() => {
     const observer = new MutationObserver(() => setThemeTick((t) => t + 1));
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-accent'] });
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
     return () => observer.disconnect();
   }, []);
 
@@ -286,28 +286,17 @@ export default function SvgBlock({ code, title, streaming = false }: SvgBlockPro
     );
   }
 
-  const headerHue = getVizHue(5, tokens.isDark);
-
   return (
     <section
       aria-label={displayTitle}
       style={tokens.vars as CSSProperties}
-      className="genui-inline relative min-w-0"
+      className="genui-inline genui-workbench"
     >
-      <div className="mb-4 flex min-h-8 items-center justify-between gap-3">
+      <header className="genui-panel-header">
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-          {(title || frame?.title) && (
-            <h4 className="genui-title min-w-0 text-ink">{displayTitle}</h4>
-          )}
+          <h4>{displayTitle}</h4>
           {streaming && (
-            <span
-              role="status"
-              className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11.5px] font-medium"
-              style={{ backgroundColor: headerHue.badgeBg, color: headerHue.badgeText }}
-            >
-              <span className="size-1.5 animate-pulse rounded-full" style={{ backgroundColor: headerHue.dot }} />
-              Drawing…
-            </span>
+            <span role="status" className="genui-status">Drawing…</span>
           )}
         </div>
         {!streaming && (
@@ -323,8 +312,9 @@ export default function SvgBlock({ code, title, streaming = false }: SvgBlockPro
             </IconButton>
           </div>
         )}
-      </div>
+      </header>
 
+      <div className="genui-panel-body">
       {showCode && !streaming ? (
         <CodeBlock language="svg">{code}</CodeBlock>
       ) : (
@@ -337,6 +327,7 @@ export default function SvgBlock({ code, title, streaming = false }: SvgBlockPro
           dangerouslySetInnerHTML={{ __html: safeSvg }}
         />
       )}
+      </div>
 
       <Modal
         open={open}
@@ -348,8 +339,9 @@ export default function SvgBlock({ code, title, streaming = false }: SvgBlockPro
         ariaLabel={displayTitle}
         className="flex flex-col"
       >
-        <div className="flex items-center gap-1 border-b border-line p-3">
-          <span className="mr-auto truncate font-medium">{displayTitle}</span>
+        <header className="genui-preview-header">
+          <h2>{displayTitle}</h2>
+          <div className="genui-actions">
           <IconButton label="Zoom out" disabled={zoom <= 0.5} onClick={() => setZoom((z) => z - 0.25)}>
             <Minus />
           </IconButton>
@@ -365,8 +357,9 @@ export default function SvgBlock({ code, title, streaming = false }: SvgBlockPro
           <IconButton label="Close" onClick={() => { setOpen(false); setZoom(1); }}>
             <X />
           </IconButton>
-        </div>
-        <div className="min-h-0 flex-1 overflow-auto bg-panel p-6" style={tokens.vars as CSSProperties}>
+          </div>
+        </header>
+        <div className="genui-preview-stage" style={tokens.vars as CSSProperties}>
           <div
             className="mx-auto transition-transform"
             style={{ width: `${zoom * 100}%`, maxWidth: zoom === 1 ? '920px' : 'none' }}

@@ -21,13 +21,13 @@ interface MockApiOptions {
   };
 }
 
-const renderPanel = () => {
+const renderPanel = (view: 'models' | 'integrations' = 'models') => {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   return render(
     <QueryClientProvider client={client}>
-      <IntegrationsPanel />
+      <IntegrationsPanel view={view} />
     </QueryClientProvider>
   );
 };
@@ -36,6 +36,18 @@ describe('IntegrationsPanel', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     useAuthStore.setState({ user: { id: 'u1', email: 'test@aryama.ai' } });
+  });
+
+  it('keeps model management out of the provider connections view', async () => {
+    vi.mocked(apiRequest).mockImplementation((async (url: string) => url === '/api/integrations'
+      ? [{ id: 'conn-1', provider: 'openai', name: 'OpenAI Work', base_url: 'api.openai.com', models: [] }]
+      : []) as typeof apiRequest);
+
+    renderPanel('integrations');
+
+    expect(await screen.findByText('OpenAI Work')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Replace key for OpenAI Work' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Models' })).not.toBeInTheDocument();
   });
 
   it('loads provider catalog models, filters, toggles, and saves changes', async () => {

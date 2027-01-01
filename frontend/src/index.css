@@ -22,8 +22,8 @@
     background-color: var(--canvas);
     color: var(--ink);
     font-family: var(--font-sans);
-    font-size: calc(14px * var(--fs));
-    line-height: 1.5;
+    font-size: calc(15px * var(--fs));
+    line-height: 1.55;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
@@ -48,14 +48,13 @@
     background: var(--ink);
     color: var(--canvas);
   }
-/* SVG text keeps its own fill when selected, so it gets a light tint, not the dark bar. */
-svg ::selection {
-  background: color-mix(in srgb, var(--accent) 28%, transparent);
-}
-
+  /* SVG text keeps its own fill when selected, so it gets a light tint, not the dark bar. */
+  svg ::selection {
+    background: color-mix(in srgb, var(--accent) 28%, transparent);
+  }
 
   :focus-visible {
-    outline: 1px solid var(--accent);
+    outline: 2px solid color-mix(in srgb, var(--accent) 72%, transparent);
     outline-offset: 2px;
   }
 
@@ -76,11 +75,15 @@ svg ::selection {
     -webkit-text-fill-color: var(--ink);
     box-shadow: 0 0 0 1000px var(--canvas) inset;
   }
+
+  h1, h2, h3, h4 {
+    text-wrap: pretty;
+  }
 }
 
-/* Scrollbars: a slim thumb with no track, arrows or corner box. It sits quiet until
- * the pointer is over the scroller, then darkens, and thickens under the pointer.
- * --scroll-thumb is the base colour; dark code surfaces set their own.
+/* Scrollbars: slim thumb with no track, arrows or corner box. It stays quiet
+ * until hovered and thickens under the pointer. --scroll-thumb is the base
+ * colour; dark code surfaces set their own.
  *
  * Chromium ignores ::-webkit-scrollbar on any element that has the standard
  * scrollbar-width/scrollbar-color set, so those two are given to Firefox only. */
@@ -100,8 +103,8 @@ svg ::selection {
 }
 
 ::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
+  width: 9px;
+  height: 9px;
 }
 
 ::-webkit-scrollbar-track,
@@ -119,19 +122,19 @@ svg ::selection {
   min-height: 32px;
   min-width: 32px;
   border: 3px solid transparent;
-  border-radius: 5px;
+  border-radius: 6px;
   background-clip: padding-box;
-  background-color: color-mix(in srgb, var(--scroll-thumb) 14%, transparent);
+  background-color: color-mix(in srgb, var(--scroll-thumb) 13%, transparent);
 }
 
 :hover::-webkit-scrollbar-thumb {
-  background-color: color-mix(in srgb, var(--scroll-thumb) 26%, transparent);
+  background-color: color-mix(in srgb, var(--scroll-thumb) 24%, transparent);
 }
 
 ::-webkit-scrollbar-thumb:hover,
 ::-webkit-scrollbar-thumb:active {
   border-width: 2px;
-  background-color: color-mix(in srgb, var(--scroll-thumb) 42%, transparent);
+  background-color: color-mix(in srgb, var(--scroll-thumb) 40%, transparent);
 }
 
 /* Number fields: no OS spinner arrows (type the value; arrow keys still step). */
@@ -155,17 +158,17 @@ input[type='search']::-webkit-search-decoration {
 .label {
   font-family: var(--font-mono);
   font-size: calc(11px * var(--fs));
-  line-height: 1;
-  letter-spacing: 0.14em;
+  line-height: 1.2;
+  letter-spacing: 0.085em;
   text-transform: uppercase;
   color: var(--muted);
 }
 
 .meta {
   font-family: var(--font-mono);
-  font-size: calc(11px * var(--fs));
+  font-size: calc(11.5px * var(--fs));
   line-height: 1.45;
-  letter-spacing: 0.03em;
+  letter-spacing: 0.01em;
   color: var(--muted);
 }
 
@@ -182,8 +185,8 @@ input[type='search']::-webkit-search-decoration {
 [data-motion-exiting] { pointer-events: none; }
 
 @keyframes content-enter {
-  from { opacity: 0.84; }
-  to { opacity: 1; }
+  from { opacity: 0.82; transform: translateY(2px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 @media (prefers-reduced-motion: no-preference) {

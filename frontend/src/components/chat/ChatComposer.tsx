@@ -11,7 +11,7 @@ import {
   type SyntheticEvent
 } from 'react';
 import { useNavigate } from 'react-router';
-import { CircleStop, Paperclip, Send } from 'lucide-react';
+import { ArrowUp, Check, CircleStop, Paperclip, Timer } from 'lucide-react';
 import { toast } from 'sonner';
 import { useChatStore } from '../../store/useChatStore';
 import { useUIStore } from '../../store/useUIStore';
@@ -20,18 +20,16 @@ import { useComposerModel } from '../../hooks/useComposerModel';
 import { useFloatingDismiss } from '../../hooks/useFloating';
 import { ChatColumn } from '../layout/ChatColumn';
 import { Button } from '../ui/Button';
+import { PlainButton } from '../ui/ListRow';
 import { Textarea } from '../ui/Field';
 import { ComposerAttachmentList } from './ComposerAttachmentList';
 import { ComposerAttachMenu } from './ComposerAttachMenu';
 import { ModelSelector } from './ModelSelector';
-import { ContextUsage } from './ContextUsage';
-import { useContextUsage } from '../../hooks/useContextUsage';
 import { ALL_UPLOAD_ACCEPT, chatInputLimitError, MAX_CHAT_FILE_BYTES, MAX_CHAT_IMAGE_BYTES, MAX_UPLOAD_FILES } from '../../lib/constants';
 import { compressChatImage } from '../../lib/imageCompression';
 import { cn } from '../../lib/cn';
 import { shortcut } from '../../lib/keys';
 import type { UserFileItem } from '../../types/api';
-import type { ChatMessageItem } from './MessageItem';
 
 const GUEST_MAX_CHARS = 3000;
 
@@ -61,7 +59,6 @@ export interface ChatComposerProps {
   placeholder?: string;
   isEmpty?: boolean;
   variant?: 'docked' | 'centered';
-  messages?: ChatMessageItem[];
   columnWide?: boolean;
   columnClassName?: string;
 }
@@ -79,7 +76,6 @@ export const ChatComposer = ({
   placeholder,
   isEmpty = false,
   variant = 'docked',
-  messages,
   columnWide = false,
   columnClassName
 }: ChatComposerProps) => {
@@ -105,7 +101,6 @@ export const ChatComposer = ({
   const isStreaming = useChatStore((state) => state.isStreaming);
   const abortStream = useChatStore((state) => state.abortStream);
   const { activeModel } = useComposerModel(spaceId, spaceModelId);
-  const contextUsage = useContextUsage(messages, activeModel);
 
   const supportsVision = activeModel?.supports_vision ?? true;
 
@@ -365,6 +360,7 @@ export const ChatComposer = ({
         onDrop={handleDrop as (event: DragEvent<HTMLElement>) => void}
         className={cn(
           'composer-form',
+          centered && 'composer-form--draft',
           isDragging && 'composer-dragging',
           columnClassName
         )}
@@ -377,11 +373,7 @@ export const ChatComposer = ({
           </div>
         )}
 
-        {authenticated && (
-          <ComposerAttachmentList attachments={attachments} onRemove={removeAttachment} />
-        )}
-
-        <div className="composer-row">
+        {authenticated && <ComposerAttachmentList attachments={attachments} onRemove={removeAttachment} />}
           {authenticated && (
             <input
               ref={fileInputRef}
@@ -409,32 +401,34 @@ export const ChatComposer = ({
             className="composer-input"
           />
 
-          {authenticated && (
-            <Button
-              ref={attachBtnRef}
-              variant="ghost"
-              size="sm"
-              aria-label="Attach files"
-              aria-haspopup="menu"
-              aria-expanded={attachMenuOpen}
-              title={`Attach up to ${MAX_UPLOAD_FILES} files and 64 MiB total (20 MiB per image, 50 MiB per document)`}
-              onClick={() => setAttachMenuOpen((open) => !open)}
-              disabled={isStreaming}
-              className="composer-attach"
-            >
-              <Paperclip aria-hidden="true" />
-            </Button>
-          )}
+        <div className="composer-row">
+          <Button
+            ref={attachBtnRef}
+            variant="quiet"
+            size="sm"
+            aria-label="Attach files"
+            aria-haspopup={authenticated ? 'menu' : undefined}
+            aria-expanded={authenticated ? attachMenuOpen : undefined}
+            aria-disabled={!authenticated || undefined}
+            title={authenticated
+              ? `Attach up to ${MAX_UPLOAD_FILES} files and 64 MiB total (20 MiB per image, 50 MiB per document)`
+              : 'Sign in to attach files or images'}
+            onClick={() => (authenticated ? setAttachMenuOpen((open) => !open) : promptSignInForUploads())}
+            disabled={isStreaming}
+            className={cn('composer-attach', !authenticated && 'opacity-50')}
+          >
+            <Paperclip aria-hidden="true" />
+            <span className="composer-control-label">Attach</span>
+          </Button>
 
-          <ModelSelector spaceId={spaceId} spaceModelId={spaceModelId} />
-
-          <div className="shrink-0">
+          <div className="composer-send-group">
+            <ModelSelector spaceId={spaceId} spaceModelId={spaceModelId} />
             {isStreaming ? (
               // Separate keys keep Send and Stop distinct so stopping mid-click never submits.
               <Button
                 key="stop"
                 size="sm"
-                variant="quiet"
+                variant="outline"
                 className="composer-submit"
                 aria-label="Stop generation"
                 onClick={(event) => {
@@ -450,12 +444,12 @@ export const ChatComposer = ({
                 key="send"
                 type="submit"
                 size="sm"
-                variant={canSend ? 'primary' : 'ghost'}
-                className="composer-submit"
+                variant="primary"
+                className="composer-submit study-action"
                 aria-label="Send message"
                 disabled={!canSend}
               >
-                <Send aria-hidden="true" />
+                <ArrowUp aria-hidden="true" />
                 <span className="composer-control-label">Send</span>
               </Button>
             )}
@@ -464,24 +458,31 @@ export const ChatComposer = ({
       </ChatColumn>
 
       {authenticated && variant === 'centered' && (
-        <ChatColumn className={cn('mt-2 px-1 text-small text-muted', columnClassName)}>
-          <label className="inline-flex cursor-pointer items-center gap-2">
-            <input
-              type="checkbox"
-              checked={temporaryMemory}
-              onChange={(e) => setTemporaryMemory(e.target.checked)}
-            />
-            Temporary chat
-          </label>
-          {temporaryMemory && <p>Hidden from history. Memory stays off. Expires after 24 hours.</p>}
+        <ChatColumn className={cn('composer-draft-settings', columnClassName)}>
+          <PlainButton
+            type="button"
+            className="composer-temporary"
+            aria-pressed={temporaryMemory}
+            title="Hidden from history. Memory stays off. Expires after 24 hours."
+            onClick={() => setTemporaryMemory((value) => !value)}
+          >
+            <Timer aria-hidden="true" />
+            <span>Temporary chat</span>
+            <span className="composer-temporary-mark" aria-hidden="true">
+              {temporaryMemory && <Check />}
+            </span>
+          </PlainButton>
+          {temporaryMemory && (
+            <p className="composer-temporary-note">Hidden from history. Memory stays off. Expires after 24 hours.</p>
+          )}
         </ChatColumn>
       )}
-      {(showGuestCount || showHint || contextUsage) && (
+      {(showGuestCount || showHint) && (
         <ChatColumn
           wide={columnWide}
           className={cn(
             'mt-1.5 flex items-center justify-between gap-3 px-1 text-caption text-note',
-            !showGuestCount && !contextUsage && 'hidden sm:flex',
+            !showGuestCount && 'hidden sm:flex',
             columnClassName
           )}
         >
@@ -493,12 +494,8 @@ export const ChatComposer = ({
               </span>
             )}
           </span>
-          {contextUsage ? (
-            <ContextUsage usage={contextUsage} />
-          ) : (
-            showHint && (
-              <span className="hidden shrink-0 sm:inline">{shortcut('mod', '/')} shortcuts</span>
-            )
+          {showHint && (
+            <span className="hidden shrink-0 sm:inline">{shortcut('mod', '/')} shortcuts</span>
           )}
         </ChatColumn>
       )}

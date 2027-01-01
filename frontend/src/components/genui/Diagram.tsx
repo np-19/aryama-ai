@@ -57,7 +57,7 @@ async function renderMermaid(source: string): Promise<RenderedDiagram> {
     theme: 'base',
     themeVariables: {
       darkMode: isDark,
-      fontFamily: '"Overpass", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif',
+      fontFamily: '"Instrument Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif',
       fontSize: '14px',
       background: 'transparent',
       primaryColor: vars['--viz-accent-fill'],
@@ -141,7 +141,7 @@ export default function Diagram({ source, title = 'Diagram' }: DiagramProps) {
 
   useEffect(() => {
     const observer = new MutationObserver(() => setThemeTick((t) => t + 1));
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-accent'] });
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
     return () => observer.disconnect();
   }, []);
 
@@ -178,11 +178,9 @@ export default function Diagram({ source, title = 'Diagram' }: DiagramProps) {
   const readableWidth = image.width > 760 ? Math.min(image.width, Math.round(image.width * 0.82)) : undefined;
 
   return (
-    <div className="relative min-w-0">
-      <div className="mb-2.5 flex items-center justify-between gap-2">
-        <span className="font-medium text-ink [overflow-wrap:anywhere]">
-          {title === 'Diagram' ? null : title}
-        </span>
+    <div className="genui-workbench">
+      <header className="genui-panel-header">
+        <h5>{title}</h5>
         <div className="genui-actions">
           <IconButton size="sm" label="Show diagram source" pressed={code} onClick={() => setCode(!code)}>
             <CodeXml className="size-3.5" />
@@ -192,11 +190,11 @@ export default function Diagram({ source, title = 'Diagram' }: DiagramProps) {
             <Expand className="size-3.5" />
           </IconButton>
         </div>
-      </div>
+      </header>
       {code ? (
         raw
       ) : (
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto p-3">
           <PlainButton
             aria-label="Open diagram"
             className="block w-full cursor-zoom-in"
@@ -221,8 +219,9 @@ export default function Diagram({ source, title = 'Diagram' }: DiagramProps) {
         ariaLabel={title}
         className="flex flex-col"
       >
-        <div className="flex items-center gap-1 border-b border-line p-3">
-          <span className="mr-auto truncate font-medium">{title}</span>
+        <header className="genui-preview-header">
+          <h2>{title}</h2>
+          <div className="genui-actions">
           <IconButton label="Zoom out" disabled={zoom <= 0.5} onClick={() => setZoom(zoom - 0.25)}><Minus /></IconButton>
           <PlainButton className="shrink-0 text-small tabular-nums" aria-label="Fit diagram" onClick={() => setZoom(1)}>
             {zoom * 100}%
@@ -230,8 +229,9 @@ export default function Diagram({ source, title = 'Diagram' }: DiagramProps) {
           <IconButton label="Zoom in" disabled={zoom >= 4} onClick={() => setZoom(zoom + 0.25)}><Plus /></IconButton>
           {save}
           <IconButton label="Close diagram" onClick={() => { setOpen(false); setZoom(1); }}><X /></IconButton>
-        </div>
-        <div className="min-h-0 flex-1 overflow-auto bg-panel p-4" tabIndex={0}>
+          </div>
+        </header>
+        <div className="genui-preview-stage" tabIndex={0}>
           <img
             className="mx-auto max-w-none object-contain"
             style={{ width: zoom * 100 + '%', height: zoom * 100 + '%' }}

@@ -10,11 +10,11 @@ export interface SettingsRowProps {
 }
 
 export const SettingsRow = ({ title, titleId, description, className, children }: SettingsRowProps) => (
-  <div className={cn('settings-row', className)}>
-    <div>
-      <div id={titleId} className="settings-row-title">{title}</div>
+  <div className={cn('settings-item', className)}>
+    <div className="settings-item-heading">
+      <span id={titleId}>{title}</span>
       {description && <p>{description}</p>}
     </div>
-    {children && <div className="settings-row-control">{children}</div>}
+    {children && <div className="settings-item-control">{children}</div>}
   </div>
 );

@@ -57,7 +57,7 @@ function Question({
             : showWrong
               ? 'border-danger/45 bg-danger/[0.07] font-medium'
               : isSelected
-                ? 'border-accent bg-accent-tint font-medium'
+                ? 'genui-choice-current border-[var(--study-action)]'
                 : 'border-line bg-canvas hover:border-line-strong hover:bg-hover';
 
           return (
@@ -80,10 +80,10 @@ function Question({
                 <span
                   aria-hidden="true"
                   className={`flex size-4 shrink-0 items-center justify-center rounded-full border transition-colors ${
-                    isSelected ? 'border-accent bg-accent' : 'border-line-strong bg-canvas'
+                    isSelected ? 'genui-selection-marker' : 'border-line-strong bg-canvas'
                   }`}
                 >
-                  {isSelected && <span className="size-1.5 rounded-full bg-accent-ink" />}
+                  {isSelected && <span className="size-1.5 rounded-full bg-current" />}
                 </span>
               )}
               <span className="min-w-0 [overflow-wrap:anywhere]">{choice}</span>

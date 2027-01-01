@@ -205,8 +205,8 @@ export function GenUITreeView({ data, title, defaultExpandDepth = 2 }: GenUITree
     });
 
   return (
-    <div className="genui-stage overflow-hidden">
-      <div className="flex items-center justify-between gap-2 border-b border-line bg-surface-secondary/50 px-3 py-1.5">
+    <div className="genui-workbench">
+      <header className="genui-panel-header">
         <span className="truncate font-mono text-caption font-medium text-muted">
           {title || 'Tree'}
         </span>
@@ -222,7 +222,7 @@ export function GenUITreeView({ data, title, defaultExpandDepth = 2 }: GenUITree
             Collapse all
           </Button>
         </div>
-      </div>
+      </header>
       <div className="max-h-80 overflow-auto py-1.5">{renderNodes(nodes)}</div>
     </div>
   );

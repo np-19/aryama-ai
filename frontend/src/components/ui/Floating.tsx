@@ -47,7 +47,7 @@ export const FloatingPanel = ({
           initial="initial"
           animate="animate"
           exit="exit"
-          className={cn('fixed z-[90] flex flex-col rounded-surface border border-line bg-panel shadow-surface', className)}
+          className={cn('ui-popover fixed z-[90] flex flex-col', className)}
           style={{ ...pos, ...style }}
           {...props}
         >

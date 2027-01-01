@@ -7,5 +7,5 @@ export interface SpaceIconProps {
 
 export const SpaceIcon = ({ name, className }: SpaceIconProps) => {
   const { Icon } = getSpaceIcon(name);
-  return <Icon aria-hidden="true" className={className} />;
+  return <Icon aria-hidden="true" focusable="false" strokeWidth={1.85} className={className} />;
 };

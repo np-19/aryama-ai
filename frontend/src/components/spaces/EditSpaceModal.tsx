@@ -100,13 +100,14 @@ export const EditSpaceModal = ({ open, space, onClose, onDelete, initialTab = 'g
       {tab === 'memory' ? (
         <SpaceMemoryPanel space={space} />
       ) : (
-        <form onSubmit={saveEdit} noValidate className="space-y-6">
+        <form onSubmit={saveEdit} noValidate className="study-space-edit">
           {tab === 'general' ? (
             <>
               <section className="settings-group" aria-labelledby="space-details-heading">
                 <h4 id="space-details-heading">Details</h4>
-                <div className="settings-rows">
-                  <div className="workspace-field-row">
+                <div className="study-space-form-section settings-rows">
+                  <div className="study-space-form-columns">
+                    <div>
                     <label htmlFor="space-edit-name" className="workspace-field-label">Name</label>
                     <Input
                       id="space-edit-name"
@@ -116,8 +117,8 @@ export const EditSpaceModal = ({ open, space, onClose, onDelete, initialTab = 'g
                       maxLength={120}
                       className="font-semibold"
                     />
-                  </div>
-                  <div className="workspace-field-row">
+                    </div>
+                    <div>
                     <label htmlFor="space-edit-desc" className="workspace-field-label">Description</label>
                     <Input
                       id="space-edit-desc"
@@ -126,10 +127,9 @@ export const EditSpaceModal = ({ open, space, onClose, onDelete, initialTab = 'g
                       placeholder="One line about this Space"
                       maxLength={1000}
                     />
+                    </div>
                   </div>
-                  <div className="workspace-field-row">
-                    <SpaceIconPicker value={editIcon} onChange={setEditIcon} />
-                  </div>
+                  <SpaceIconPicker value={editIcon} onChange={setEditIcon} />
                 </div>
               </section>
 
@@ -177,13 +177,9 @@ export const EditSpaceModal = ({ open, space, onClose, onDelete, initialTab = 'g
               </section>
             </>
           ) : (
-            <section className="settings-group">
-              <div className="settings-rows">
-                <SpaceInstructionsField id="space-edit-inst" rows={8} value={editInst} onChange={setEditInst} />
-              </div>
-            </section>
+            <SpaceInstructionsField id="space-edit-inst" rows={8} value={editInst} onChange={setEditInst} />
           )}
-          <div className="flex justify-end gap-2 pt-1">
+          <div className="study-space-edit-actions">
             <Button type="button" variant="ghost" onClick={onClose} disabled={updateSpace.isPending}>
               Cancel
             </Button>
@@ -195,7 +191,7 @@ export const EditSpaceModal = ({ open, space, onClose, onDelete, initialTab = 'g
       )}
 
       {tab === 'general' && (
-        <section className="settings-group mt-6 border-t border-line pt-4" aria-labelledby="space-danger-heading">
+        <section className="settings-group study-space-danger" aria-labelledby="space-danger-heading">
           <h4 id="space-danger-heading">Danger zone</h4>
           <div className="settings-rows">
             <SettingsRow title="Delete Space" description="Permanently remove this Space, its files, and its chats.">

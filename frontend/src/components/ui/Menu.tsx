@@ -37,7 +37,7 @@ export const MenuPopover = ({ open, placement = 'down', className, children, ...
           initial="initial"
           animate="animate"
           exit="exit"
-          className={cn('z-50 rounded-surface border border-line bg-panel p-1 shadow-surface', PLACEMENT[placement], className)}
+          className={cn('ui-popover z-50 p-1.5', PLACEMENT[placement], className)}
           {...props}
         >
           {children}
@@ -50,7 +50,7 @@ export const MenuPopover = ({ open, placement = 'down', className, children, ...
 export const MenuLabel = ({ children }: { children: ReactNode }) => (
   <p
     aria-hidden="true"
-    className="px-2 pb-0.5 pt-2 font-mono text-caption uppercase tracking-widest text-note first:pt-1"
+    className="ui-menu-label"
   >
     {children}
   </p>
@@ -66,13 +66,13 @@ export interface MenuItemProps extends Omit<ListRowProps, 'children'> {
 }
 
 // One choice. Selected shows a tint and a check; `detail` adds a second line.
-export const MenuItem = ({ selected = false, active = false, label, detail, aside, as, ...props }: MenuItemProps) => (
+export const MenuItem = ({ selected = false, active = false, label, detail, aside, as, className, ...props }: MenuItemProps) => (
   <ListRow
     as={as}
     selected={selected}
     active={active}
     density="default"
-    className="cursor-pointer"
+    className={cn('ui-menu-item cursor-pointer', className)}
     {...props}
   >
     <span className="min-w-0 flex-1">
@@ -80,10 +80,8 @@ export const MenuItem = ({ selected = false, active = false, label, detail, asid
       {detail && <span className="mt-0.5 block text-small leading-4 text-muted">{detail}</span>}
     </span>
     {aside}
-    {selected ? (
-      <Check className="size-3.5 shrink-0 text-accent" />
-    ) : (
-      <span className="size-3.5 shrink-0" />
-    )}
+    <span aria-hidden="true" className="ui-menu-mark">
+      {selected && <Check className="size-3.5" />}
+    </span>
   </ListRow>
 );

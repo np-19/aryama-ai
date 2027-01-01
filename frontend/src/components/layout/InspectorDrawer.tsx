@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { X } from 'lucide-react';
+import { ListTree, Paperclip, X } from 'lucide-react';
 import { useLocation } from 'react-router';
-import { useUIStore } from '../../store/useUIStore';
+import { useUIStore, type InspectorTab } from '../../store/useUIStore';
 import { useChatStore } from '../../store/useChatStore';
 import { useInspectorTimeline } from '../../hooks/useInspectorTimeline';
 import type { TimelineMessageLike } from '../../lib/inspector';
-import type { ChatMessage } from '../../types/api';
+import type { ChatMessage, ModelSpec } from '../../types/api';
 import { useIsMobile } from '../../hooks/useIsMobile';
 import { INSPECTOR_OVERLAY_QUERY } from '../../lib/constants';
 import { ActivityPanel } from '../inspector/ActivityPanel';
@@ -15,8 +15,8 @@ import { UsagePanel } from '../inspector/UsagePanel';
 import { IconButton } from '../ui/IconButton';
 import { DockedPanel } from '../ui/DockedPanel';
 import { Modal } from '../ui/Modal';
-
-export type InspectorTab = 'usage' | 'activity' | 'sources';
+import { Tabs } from '../ui/Tabs';
+import { LoadingState } from '../ui/LoadingState';
 
 export interface InspectorSessionQuery {
   isLoading?: boolean;
@@ -26,14 +26,14 @@ export interface InspectorSessionQuery {
   } | null;
 }
 
-const TABS: ReadonlyArray<{ id: InspectorTab; label: string }> = [
+const TABS = [
   { id: 'usage', label: 'Usage' },
   { id: 'activity', label: 'Timeline' },
   { id: 'sources', label: 'Sources' }
-];
+] as const;
 
-export const InspectorDrawer = ({ sessionQuery }: { sessionQuery: InspectorSessionQuery }) => {
-  const tab = useUIStore((state) => state.inspectorTab) as InspectorTab | null;
+export const InspectorDrawer = ({ sessionQuery, spaceId, models }: { sessionQuery: InspectorSessionQuery; spaceId?: string | null; models?: ModelSpec[] }) => {
+  const tab = useUIStore((state) => state.inspectorTab);
   const closeInspector = useUIStore((state) => state.closeInspector);
   const clearActiveTool = useUIStore((state) => state.clearActiveTool);
   const clearActiveSource = useUIStore((state) => state.clearActiveSource);
@@ -57,7 +57,7 @@ export const InspectorDrawer = ({ sessionQuery }: { sessionQuery: InspectorSessi
   }, [closeInspector]);
 
   const body = tab ? (
-    <InspectorDrawerBody tab={tab} sessionQuery={sessionQuery} pathname={pathname} />
+    <InspectorDrawerBody tab={tab} sessionQuery={sessionQuery} pathname={pathname} spaceId={spaceId} models={models} />
   ) : null;
 
   return isOverlay ? (
@@ -82,9 +82,11 @@ interface InspectorDrawerBodyProps {
   tab: InspectorTab;
   sessionQuery: InspectorSessionQuery;
   pathname: string;
+  spaceId?: string | null;
+  models?: ModelSpec[];
 }
 
-const InspectorDrawerBody = ({ tab, sessionQuery, pathname }: InspectorDrawerBodyProps) => {
+const InspectorDrawerBody = ({ tab, sessionQuery, pathname, spaceId, models }: InspectorDrawerBodyProps) => {
   const setInspectorTab = useUIStore((state) => state.setInspectorTab);
   const closeInspector = useUIStore((state) => state.closeInspector);
   const clearActiveTool = useUIStore((state) => state.clearActiveTool);
@@ -179,56 +181,60 @@ const InspectorDrawerBody = ({ tab, sessionQuery, pathname }: InspectorDrawerBod
 
   const reversedTurns = useMemo(() => [...navTurns].reverse(), [navTurns]);
   const hasAnyData = activityCount > 0 || sourcesCount > 0 || turns.length > 0;
+  const tabs = TABS.map((item) => ({
+    id: item.id,
+    label: spaceId && item.id === 'sources' ? 'Turn sources' : item.label
+  }));
 
   return (
     <div id="chat-inspector" className="workspace-inspector-sheet">
       <header className="workspace-inspector-header">
-        <h2 className="sr-only">Inspector</h2>
-        <div className="inspector-modes" role="tablist" aria-label="Inspector sections">
-          {TABS.map((item) => {
-            const active = tab === item.id;
-            return (
-              <button
-                key={item.id}
-                id={`inspector-tab-${item.id}`}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                aria-controls="inspector-panel"
-                className="inspector-mode-btn"
-                onClick={() => handleTabChange(item.id)}
-              >
-                {item.label}
-              </button>
-            );
-          })}
+        <div className="workspace-inspector-title">
+          <ListTree aria-hidden="true" className="workspace-inspector-icon" />
+          <h2>Inspector</h2>
+          {isStreaming && (
+            <span className="workspace-inspector-live">
+              <span aria-hidden="true" className="workspace-inspector-live-dot" />
+              Live
+            </span>
+          )}
+          <IconButton label="Close inspector" size="lg" onClick={closeInspector}>
+            <X />
+          </IconButton>
         </div>
-        {isStreaming && (
-          <span className="workspace-inspector-live-dot" title="Response in progress" aria-label="Live" />
-        )}
-        <IconButton label="Close inspector" size="md" onClick={closeInspector}>
-          <X />
-        </IconButton>
+        <Tabs
+          items={tabs}
+          value={tab}
+          onChange={handleTabChange}
+          idPrefix="inspector-tab"
+          panelId="inspector-panel"
+          ariaLabel="Inspector sections"
+          className="inspector-modes"
+        />
       </header>
 
       <div className="inspector-body-wrap">
         {reversedTurns.length > 0 && (
           <nav className="inspector-scrubber" aria-label="Turn scrubber">
-            {reversedTurns.map((turn) => {
-              const active = selectedTurn?.id === turn.id;
-              return (
-                <button
-                  key={turn.id}
-                  type="button"
-                  className="inspector-turn-pill"
-                  aria-pressed={active}
-                  title={turn.isStaged ? 'Staged attachments' : `Turn ${turn.turnNumber}`}
-                  onClick={() => handleTurnSelect(turn.id)}
-                >
-                  {turn.isStaged ? '+' : `T${turn.turnNumber}`}
-                </button>
-              );
-            })}
+            <span className="label inspector-scrubber-label" title="Newest turns first">Turns</span>
+            <div className="inspector-turn-list">
+              {reversedTurns.map((turn) => {
+                const active = selectedTurn?.id === turn.id;
+                return (
+                  <button
+                    key={turn.id}
+                    type="button"
+                    className="inspector-turn-pill"
+                    aria-pressed={active}
+                    aria-label={turn.isStaged ? 'Staged attachments' : `Turn ${turn.turnNumber}`}
+                    title={turn.isStaged ? 'Staged attachments' : `Turn ${turn.turnNumber}`}
+                    onClick={() => handleTurnSelect(turn.id)}
+                  >
+                    {turn.isStaged ? <Paperclip size={15} aria-hidden="true" /> : String(turn.turnNumber).padStart(2, '0')}
+                  </button>
+                );
+              })}
+            </div>
           </nav>
         )}
 
@@ -241,7 +247,7 @@ const InspectorDrawerBody = ({ tab, sessionQuery, pathname }: InspectorDrawerBod
           className="motion-content inspector-scroll-pane"
         >
           {sessionQuery.isLoading && !hasAnyData ? (
-            <p role="status" className="py-3 text-small text-muted">Loading chat history…</p>
+            <LoadingState>Loading chat history…</LoadingState>
           ) : tab === 'activity' ? (
             <ActivityPanel turn={selectedTurn} />
           ) : tab === 'sources' ? (
@@ -251,6 +257,7 @@ const InspectorDrawerBody = ({ tab, sessionQuery, pathname }: InspectorDrawerBod
               turn={selectedTurn}
               usageSummary={usageSummary}
               totalTurns={turns.length}
+              models={models}
             />
           )}
         </div>

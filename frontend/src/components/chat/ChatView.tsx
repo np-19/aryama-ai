@@ -1,7 +1,8 @@
 import { useEffect, useMemo } from 'react';
 import { Link, useNavigate, useOutletContext } from 'react-router';
+import { AlertCircle, Clock3, LockKeyhole, LogIn } from 'lucide-react';
 import { Button } from '../ui/Button';
-import { Skeleton } from '../ui/Skeleton';
+import { LoadingState } from '../ui/LoadingState';
 import { ChatColumn } from '../layout/ChatColumn';
 import { MessageList } from './MessageList';
 import { ChatTurnError } from './ChatTurnError';
@@ -11,6 +12,7 @@ import { useChatStore } from '../../store/useChatStore';
 import { useUIStore } from '../../store/useUIStore';
 import { normalizeTurnUsage, type NormalizedTool } from '../../lib/inspector';
 import { clearGuestSessionId, getGuestSessionId } from '../../lib/api';
+import { useModels } from '../../hooks/useModels';
 import { QUICK_CHAT_PATH } from '../../lib/constants';
 import { SEND_PROMPT_EVENT, type SendPromptEventDetail } from '../genui/bridge';
 import type { ChatSession, Space, TurnUsage } from '../../types/api';
@@ -66,6 +68,7 @@ export const ChatView = () => {
   const currentImages = useChatStore((state) => state.currentImages) as string[];
   const currentUsage = useChatStore((state) => state.currentUsage) as TurnUsage | null;
   const selectedModel = useChatStore((state) => state.selectedModel) as string | null;
+  const { data: models } = useModels();
 
   const requestComposerFocus = useUIStore((state) => state.requestComposerFocus);
 
@@ -139,27 +142,29 @@ export const ChatView = () => {
 
   if (isPrivateRoute) {
     return (
-      <div className="flex flex-1 items-center justify-center p-6">
-        <div className="workspace-card w-full max-w-md p-6">
-          <p className="label">Private chat</p>
-          <h2 className="mt-2 text-title font-semibold tracking-[-0.02em]">
+      <div className="chat-route-state">
+        <section className="chat-route-notice" aria-label="Private chat">
+          <LockKeyhole aria-hidden="true" />
+          <h1 className="workspace-title">
             Sign in to open this chat.
-          </h2>
+          </h1>
           <p className="mt-2 text-small leading-6 text-muted">
             Chats, files and memory belong to your account. After you sign in, you'll
             come back to this chat if it's yours.
           </p>
-          <Button
+          <div className="chat-route-actions">
+            <Button
             variant="primary"
-            className="mt-5 w-full"
+            className="study-action"
             onClick={() => navigate('/login', { state: { from: `/c/${sessionId}` } })}
           >
-            Sign in
+            <LogIn aria-hidden="true" /> Sign in
           </Button>
-          <Button variant="ghost" className="mt-1 w-full" onClick={() => navigate(QUICK_CHAT_PATH)}>
+          <Button variant="outline" onClick={() => navigate(QUICK_CHAT_PATH)}>
             Back to Quick Chat
           </Button>
-        </div>
+          </div>
+        </section>
       </div>
     );
   }
@@ -170,15 +175,14 @@ export const ChatView = () => {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
         <div className="min-h-0 flex-1 overflow-y-auto">
-          <ChatColumn className="space-y-8 py-8">
-            {[0, 1, 2].map((item) => (
-              <div key={item} className="space-y-3">
-                <Skeleton className="h-3 w-24" />
-                <Skeleton className="h-4 w-full" />
-                <Skeleton className="h-4 w-5/6" />
-                <Skeleton className="h-4 w-2/3" />
-              </div>
-            ))}
+          <ChatColumn className="py-6">
+            <div className="chat-air-message--user">
+              <LoadingState>Loading conversation…</LoadingState>
+            </div>
+            <div className="chat-air-message--model" aria-hidden="true">
+              <span className="ui-loading-shape" />
+              <span className="ui-loading-shape mt-2" />
+            </div>
           </ChatColumn>
         </div>
         <ChatComposer
@@ -203,12 +207,12 @@ export const ChatView = () => {
       navigate(returnToSpace ? `/s/${spaceId}` : QUICK_CHAT_PATH, { replace: true });
     };
     return (
-      <div className="flex flex-1 items-center justify-center p-6">
-        <div className="workspace-card w-full max-w-md p-6">
-          <p className="label">{notFound ? 'Chat not found' : 'Connection error'}</p>
-          <h2 className="mt-2 text-title font-semibold tracking-[-0.02em]">
+      <div className="chat-route-state">
+        <section className="chat-route-notice" aria-label={notFound ? 'Chat not found' : 'Connection error'}>
+          <AlertCircle aria-hidden="true" />
+          <h1 className="workspace-title">
             {notFound ? 'Chat unavailable' : 'Could not load the chat.'}
-          </h2>
+          </h1>
           <p className="mt-2 text-small leading-6 text-muted">
             {notFound && (authenticated
               ? 'This chat may have been removed, or the link may be incorrect.'
@@ -217,12 +221,12 @@ export const ChatView = () => {
           </p>
           <Button
             variant="primary"
-            className="mt-5 w-full"
+            className="study-action mt-4"
             onClick={recover}
           >
             {!notFound ? 'Retry' : returnToSpace ? 'Back to Space' : 'Back to Quick Chat'}
           </Button>
-        </div>
+        </section>
       </div>
     );
   }
@@ -233,6 +237,7 @@ export const ChatView = () => {
     <div className="flex h-full min-h-0 flex-col">
       <MessageList
         messages={displayMessages}
+        models={models}
         isStreaming={isStreaming}
         onEditPrompt={handleEditPrompt}
         onRegenerate={handleRegenerate}
@@ -241,7 +246,7 @@ export const ChatView = () => {
       />
 
       {turnError && (
-        <div className="shrink-0 border-t border-line bg-raised py-2">
+        <div className="shrink-0 py-2">
           <ChatColumn>
             <ChatTurnError
               message={turnError}
@@ -255,8 +260,8 @@ export const ChatView = () => {
       )}
 
       {!authenticated && sessionId && (
-        <ChatColumn className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 px-1 text-small text-muted">
-          <p>Guest chats expire after 48 hours of inactivity.</p>
+        <ChatColumn className="chat-session-note">
+          <p><Clock3 aria-hidden="true" /> Guest chats expire after 48 hours of inactivity.</p>
           <Link
             to="/login"
             state={{ claimSessionId: sessionId, from: `/c/${sessionId}` }}
@@ -267,7 +272,7 @@ export const ChatView = () => {
                 // The sign-in route also receives the chat ID.
               }
             }}
-            className="inline-flex min-h-9 items-center font-medium text-accent underline underline-offset-4"
+            className="quick-desk-signin"
           >
             Save this chat
           </Link>
@@ -276,15 +281,14 @@ export const ChatView = () => {
 
       <div className="chat-air-composer-fade">
         {sessionQuery.data?.session?.temporary_until && (
-          <p className="mb-1 text-center text-caption text-muted">
-            Temporary chat · Memory off · Expires {new Date(sessionQuery.data.session.temporary_until).toLocaleString()}
-          </p>
+          <ChatColumn className="chat-session-note">
+            <p><Clock3 aria-hidden="true" /> Temporary chat · Memory off · Expires {new Date(sessionQuery.data.session.temporary_until).toLocaleString()}</p>
+          </ChatColumn>
         )}
         <ChatComposer
           onSend={handleSend}
           spaceId={spaceId}
           spaceModelId={space?.default_model_id}
-          messages={displayMessages}
           isEmpty={empty}
           placeholder={composerPlaceholder}
         />

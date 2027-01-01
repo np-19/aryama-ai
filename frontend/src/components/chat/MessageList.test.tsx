@@ -2,8 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 
 vi.mock('./MessageItem', () => ({
-  MessageItem: ({ message }: { message: { id: string; content: string } }) => (
-    <div data-testid={`message-${message.id}`}>{message.content}</div>
+  MessageItem: ({ message, modelLabel }: { message: { id: string; content: string }; modelLabel?: string }) => (
+    <div data-testid={`message-${message.id}`}>{message.content}{modelLabel && <span>{modelLabel}</span>}</div>
   )
 }));
 
@@ -49,6 +49,20 @@ describe('MessageList', () => {
     expect(screen.getByTestId('message-u1')).toHaveTextContent('Question');
     expect(screen.getByTestId('message-m1')).toHaveTextContent('Answer');
     expect(screen.queryByRole('button', { name: /jump to latest/i })).not.toBeInTheDocument();
+  });
+
+  it('shows the model display name rather than its id at the end of a reply', () => {
+    const reply = { ...messages[1], model: 'gemini-3.5-flash-lite' };
+    render(
+      <MessageList
+        messages={[messages[0], reply]}
+        models={[{ id: 'gemini-3.5-flash-lite', name: 'Gemini 3.5 Flash Lite', provider: 'gemini', model_name: 'gemini-3.5-flash-lite' }]}
+        isStreaming={false}
+      />
+    );
+
+    expect(screen.getByTestId('message-m1')).toHaveTextContent('Gemini 3.5 Flash Lite');
+    expect(screen.queryByText('gemini-3.5-flash-lite')).not.toBeInTheDocument();
   });
 
   it('marks the log busy while a turn streams', () => {

@@ -12,8 +12,6 @@ import { IconButton } from './IconButton';
 // Focus stays on the trigger while the calendar is open; arrows move a day or a week,
 // PageUp/PageDown a month, Home/End the week's ends, Enter picks, Escape closes.
 
-const STATE = '';
-const INVALID = '';
 const SIZES = { sm: 'h-7 px-2.5 text-small', md: 'h-9 px-3 text-small', lg: 'h-10 px-3 text-body' } as const;
 const WEEKDAYS = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'] as const;
 
@@ -139,8 +137,8 @@ export const DateField = forwardRef<HTMLButtonElement, DateFieldProps>(function 
         onClick={() => (open ? setOpen(false) : show())}
         onKeyDown={onKeyDown}
         className={cn(
-          'flex min-w-0 items-center gap-2 text-left',
-          variant === 'bare' ? null : cn(FIELD_LOOK, invalid ? INVALID : STATE, SIZES[size] || SIZES.md),
+          'ui-picker-trigger flex min-w-0 items-center gap-2 text-left',
+          variant === 'bare' ? null : cn(FIELD_LOOK, SIZES[size] || SIZES.md),
           className
         )}
         {...props}
@@ -148,23 +146,25 @@ export const DateField = forwardRef<HTMLButtonElement, DateFieldProps>(function 
         <span className={cn('min-w-0 flex-1 truncate tabular-nums', !selected && 'text-note')}>
           {selected ? formatDate(selected) : placeholder}
         </span>
-        <CalendarDays aria-hidden="true" className="size-3.5 shrink-0 text-muted" />
+        <span aria-hidden="true" className="ui-picker-icon">
+          <CalendarDays className="size-3.5" />
+        </span>
       </button>
-      <FloatingPanel open={open} anchorRef={triggerRef} panelRef={panelRef} width={248} height={300} className="w-[248px] p-2">
-        <div className="mb-1.5 flex items-center justify-between">
+      <FloatingPanel open={open} anchorRef={triggerRef} panelRef={panelRef} width={326} height={400} className="ui-calendar">
+        <div className="ui-calendar-heading">
           <IconButton size="sm" label="Previous month" onMouseDown={(e) => e.preventDefault()} onClick={() => setCursor(addMonths(cursor, -1))}>
             <ChevronLeft />
           </IconButton>
-          <span aria-live="polite" className="font-mono text-caption tracking-[0.08em] text-ink uppercase">
+          <span aria-live="polite" className="text-center font-serif text-title leading-none text-ink">
             {monthLabel}
           </span>
           <IconButton size="sm" label="Next month" onMouseDown={(e) => e.preventDefault()} onClick={() => setCursor(addMonths(cursor, 1))}>
             <ChevronRight />
           </IconButton>
         </div>
-        <div id={gridId} role="grid" aria-label={monthLabel} className="grid grid-cols-7 gap-px">
+        <div id={gridId} role="grid" aria-label={monthLabel} className="grid grid-cols-7">
           {WEEKDAYS.map((d) => (
-            <span key={d} role="columnheader" className="flex h-6 items-center justify-center font-mono text-tiny text-note uppercase">
+            <span key={d} role="columnheader" className="grid h-7 place-items-center text-caption font-medium text-muted">
               {d}
             </span>
           ))}
@@ -182,27 +182,22 @@ export const DateField = forwardRef<HTMLButtonElement, DateFieldProps>(function 
                 tabIndex={-1}
                 aria-selected={isSelected}
                 aria-current={isToday ? 'date' : undefined}
+                data-highlighted={isCursor || undefined}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => pick(d)}
-                className={cn(
-                  'flex h-8 items-center justify-center rounded-bench border text-small tabular-nums transition-colors',
-                  isSelected
-                    ? 'border-accent bg-accent text-accent-ink'
-                    : cn('text-ink hover:bg-hover', isCursor ? 'border-line-strong bg-hover' : 'border-transparent'),
-                  isToday && !isSelected && 'font-semibold underline decoration-accent underline-offset-4'
-                )}
+                className="ui-calendar-day text-small tabular-nums"
               >
                 {d.getDate()}
               </button>
             );
           })}
         </div>
-        <div className="mt-1.5 flex items-center justify-between border-t border-line pt-1.5">
-          <Button variant="ghost" size="mini" mono onMouseDown={(e) => e.preventDefault()} onClick={() => pick(new Date())}>
+        <div className="ui-calendar-footer">
+          <Button variant="quiet" size="sm" onMouseDown={(e) => e.preventDefault()} onClick={() => pick(new Date())}>
             Today
           </Button>
           {value ? (
-            <Button variant="ghost" size="mini" mono onMouseDown={(e) => e.preventDefault()} onClick={() => pick(null)}>
+            <Button variant="ghost" size="sm" onMouseDown={(e) => e.preventDefault()} onClick={() => pick(null)}>
               Clear
             </Button>
           ) : null}

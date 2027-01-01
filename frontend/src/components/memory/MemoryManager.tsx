@@ -3,16 +3,18 @@ import { Link } from 'react-router';
 import {
   AlertTriangle,
   ArrowUpToLine,
+  Bookmark,
   Check,
   CheckCircle,
   Clock,
   Lock,
   Pencil,
+  Plus,
   Trash2,
   Unlock
 } from 'lucide-react';
 import { Button } from '../ui/Button';
-import { Skeleton } from '../ui/Skeleton';
+import { LoadingState } from '../ui/LoadingState';
 import { FieldLabel, SearchField, Select, Textarea } from '../ui/Field';
 import { deleteWithUndo, usePendingDeletes } from '../../lib/deleteWithUndo';
 import {
@@ -26,9 +28,9 @@ import {
 import { MEMORY_CATEGORIES } from '../../lib/constants';
 import { formatRelative } from '../../lib/format';
 import { IconButton } from '../ui/IconButton';
-import { SegmentedControl } from '../ui/SegmentedControl';
-import { Tag } from '../ui/Tag';
+import { SettingsChoices } from '../settings/SettingsChoices';
 import type { MemoryConflict, MemoryItem } from '../../types/api';
+import '../../study-panels.css';
 
 interface MemoryEntry extends MemoryItem {
   source_session_id?: string | null;
@@ -166,35 +168,39 @@ export const MemoryManager = ({ active = true, spaceId = null, spaceName = null 
   };
 
   return (
-    <div className="space-y-4">
-      <div className="memory-toolbar flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <SegmentedControl
-          ariaLabel="Memory view"
-          value={subTab}
-          onChange={(value) => setSubTab(value as MemorySubTab)}
-          className="self-start"
-          options={[
-            { value: 'facts', label: 'Facts' },
-            {
-              value: 'conflicts',
-              label: 'Conflicts',
-              badge: conflicts.length > 0 ? conflicts.length : undefined
+    <div className="memory-workbench">
+      <header className="memory-register-header">
+        <div className="memory-register-tools">
+          <SettingsChoices
+            label="Memory view"
+            value={subTab}
+            onChange={setSubTab}
+            options={[
+              { value: 'facts', label: 'Facts', icon: Bookmark },
+              { value: 'conflicts', label: 'Conflicts', icon: AlertTriangle, badge: conflicts.length },
+            ]}
+          />
+          <Button variant={showForm ? 'ghost' : 'primary'} aria-expanded={showForm}
+            onClick={() => setShowForm((v) => !v)}>
+            {!showForm && <Plus aria-hidden="true" />}
+            {showForm ? 'Cancel' : 'Add fact'}
+          </Button>
+        </div>
+        {subTab === 'facts' && (
+          <SearchField
+            className="memory-search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder={
+              isSpaceMode ? `Search ${spaceName || 'Space'} facts…` : 'Search facts or categories…'
             }
-          ]}
-        />
-
-        <Button
-          variant="primary"
-          size="sm"
-          className="shrink-0 self-start sm:self-auto"
-          onClick={() => setShowForm((v) => !v)}
-        >
-          {showForm ? 'Cancel' : 'Add fact'}
-        </Button>
-      </div>
+            aria-label="Search memories"
+          />
+        )}
+      </header>
 
       {showForm && (
-        <form onSubmit={handleSubmit} noValidate className="space-y-3 rounded-surface border border-line bg-raised p-3.5">
+        <form onSubmit={handleSubmit} noValidate className="memory-fact-editor">
           <FieldLabel htmlFor={`memory-fact-input-${spaceId || 'global'}`}>
             {isSpaceMode ? `New fact for ${spaceName || 'this Space'}` : 'New fact or preference'}
           </FieldLabel>
@@ -211,7 +217,7 @@ export const MemoryManager = ({ active = true, spaceId = null, spaceName = null 
             }
           />
 
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <div className="memory-fact-fields">
             <div>
               <FieldLabel htmlFor="memory-category">Category</FieldLabel>
               <Select
@@ -233,12 +239,11 @@ export const MemoryManager = ({ active = true, spaceId = null, spaceName = null 
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <footer className="memory-form-footer">
             <Button
-              variant="ghost"
-              size="xs"
+              variant="outline"
+              aria-pressed={formLocked}
               onClick={() => setFormLocked((v) => !v)}
-              className="-ml-2.5"
             >
               {formLocked ? (
                 <>
@@ -260,60 +265,57 @@ export const MemoryManager = ({ active = true, spaceId = null, spaceName = null 
             >
               {createMemory.isPending ? 'Saving…' : 'Save fact'}
             </Button>
-          </div>
+          </footer>
         </form>
       )}
 
       {subTab === 'conflicts' ? (
         <div className="space-y-3">
           {conflictsQuery.isLoading ? (
-            <div className="space-y-2">
-              <Skeleton className="h-16" />
-              <Skeleton className="h-16" />
-            </div>
+            <LoadingState>Loading conflicts…</LoadingState>
           ) : conflictsQuery.isError && !conflictsQuery.data ? (
-            <div className="memory-empty py-3" role="alert">
+            <div className="memory-empty" role="alert">
               <p className="text-small text-muted">Could not load memory conflicts.</p>
               <Button className="mt-2" variant="outline" onClick={() => conflictsQuery.refetch()}>Retry</Button>
             </div>
           ) : conflicts.length === 0 ? (
-            <div className="memory-empty py-6 text-center">
-              <CheckCircle className="mx-auto size-5 text-accent" />
-              <p className="mt-2 text-small font-medium text-ink">No unresolved conflicts</p>
+            <div className="memory-empty">
+              <CheckCircle aria-hidden="true" className="size-5" />
+              <p className="mt-2 text-body font-medium text-ink">No unresolved conflicts</p>
               <p className="mt-1 text-small text-note">
                 When a chat suggests changing a locked fact, it shows up here for you to review.
               </p>
             </div>
           ) : (
-            <div className="space-y-2.5">
+            <ul className="memory-conflicts">
               {conflicts.map((c) => (
-                <div key={c.id} className="space-y-2 rounded-surface border border-line bg-raised p-3.5">
-                  <div className="flex items-center justify-between">
-                    <span className="inline-flex items-center gap-1 text-small font-medium text-ink">
-                      <AlertTriangle className="size-3.5" />
+                <li key={c.id} className="memory-conflict">
+                  <header className="flex flex-wrap items-center justify-between gap-2">
+                    <h5 className="inline-flex items-center gap-2 text-body font-semibold text-ink">
+                      <AlertTriangle aria-hidden="true" className="size-4 shrink-0 text-warning" />
                       Conflict in {c.proposed_category || c.existing_category || 'rule'}
-                    </span>
-                    <span className="meta text-caption text-note">
+                    </h5>
+                    <time className="text-caption text-muted" dateTime={c.created_at}>
                       {formatRelative(c.created_at)}
-                    </span>
-                  </div>
+                    </time>
+                  </header>
 
-                  <div className="grid grid-cols-1 gap-2 text-small sm:grid-cols-2">
-                    <div className="rounded-bench border border-line bg-panel p-2">
-                      <span className="label block text-muted">Current (locked)</span>
-                      <p className="mt-1 text-ink">{c.existing_fact}</p>
+                  <dl className="memory-comparison">
+                    <div>
+                      <dt><Lock aria-hidden="true" /> Current (locked)</dt>
+                      <dd>{c.existing_fact}</dd>
                     </div>
-                    <div className="rounded-bench border border-line bg-panel p-2">
-                      <span className="label block text-accent">Suggested</span>
-                      <p className="mt-1 text-ink">{c.proposed_fact}</p>
+                    <div>
+                      <dt>Suggested</dt>
+                      <dd>{c.proposed_fact}</dd>
                     </div>
-                  </div>
+                  </dl>
 
                   {c.rationale && (
-                    <p className="text-small italic text-muted">Reason: {c.rationale}</p>
+                    <p className="text-small text-muted"><strong>Reason:</strong> {c.rationale}</p>
                   )}
 
-                  <div className="flex items-center justify-end gap-2 pt-1">
+                  <footer className="memory-form-footer">
                     <Button
                       variant="outline"
                       size="sm"
@@ -332,41 +334,25 @@ export const MemoryManager = ({ active = true, spaceId = null, spaceName = null 
                     >
                       Use suggested
                     </Button>
-                  </div>
-                </div>
+                  </footer>
+                </li>
               ))}
-            </div>
+            </ul>
           )}
         </div>
       ) : (
         <>
-          <SearchField
-            className="memory-search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder={
-              isSpaceMode ? `Search ${spaceName || 'Space'} facts…` : 'Search facts or categories…'
-            }
-            aria-label="Search memories"
-          />
-
           {memoriesQuery.isLoading ? (
-            <div className="space-y-2">
-              {[0, 1, 2].map((i) => (
-                <div key={i} className="space-y-2 rounded-surface border border-line bg-raised p-3">
-                  <Skeleton className="h-3 w-1/4" />
-                  <Skeleton className="h-4 w-3/4" />
-                </div>
-              ))}
-            </div>
+            <LoadingState>Loading saved facts…</LoadingState>
           ) : memoriesQuery.isError && !memoriesQuery.data ? (
-            <div className="memory-empty py-3" role="alert">
+            <div className="memory-empty" role="alert">
               <p className="text-small text-muted">Could not load saved facts.</p>
               <Button className="mt-2" variant="outline" onClick={() => memoriesQuery.refetch()}>Retry</Button>
             </div>
           ) : filteredMemories.length === 0 ? (
-            <div className="memory-empty py-6 text-center">
-              <p className="text-small text-muted">
+            <div className="memory-empty">
+              <Bookmark aria-hidden="true" />
+              <p className="font-medium text-ink">
                 {search
                   ? 'No memories match your search.'
                   : isSpaceMode
@@ -374,56 +360,24 @@ export const MemoryManager = ({ active = true, spaceId = null, spaceName = null 
                     : 'No facts saved yet.'}
               </p>
               <p className="mt-1 text-small text-note">
-                {isSpaceMode
+                {search ? 'Try a different fact or category.' : isSpaceMode
                   ? 'Facts about this project appear here as you chat in the Space. You can also add them.'
                   : 'Aryama picks up your preferences as you chat. You can also add them.'}
               </p>
             </div>
           ) : (
-            <div className="divide-y divide-line overflow-hidden rounded-surface border border-line">
+            <ul className="memory-records">
               {filteredMemories.map((m) => {
                 const isEditing = editingId === m.id;
 
                 return (
-                  <div
-                    key={m.id}
-                    className="memory-fact group flex flex-wrap items-start justify-between gap-3 bg-panel p-3 transition-colors hover:bg-hover"
-                  >
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <Tag>{m.category || 'general'}</Tag>
-
-                        {m.is_locked ? (
-                          <span className="inline-flex items-center gap-0.5 text-accent" title="Locked memory">
-                            <Lock className="size-2.5" />
-                            <span className="font-mono text-caption uppercase tracking-wider">Locked</span>
-                          </span>
-                        ) : null}
-
-                        <span className="font-mono text-caption text-muted">
-                          {m.confidence === 'inferred' ? 'Inferred from chat' : m.source_type === 'explicit' ? 'Added by you' : m.source_type === 'consolidated' ? 'Combined from chats' : 'Learned from chat'}
-                        </span>
-
-                        {(m.evidence_count ?? 0) > 1 ? (
-                          <span className="font-mono text-caption text-accent">
-                            ✓ {m.evidence_count} confirmations
-                          </span>
-                        ) : null}
-
-                        {m.expires_at ? (
-                          <span className="inline-flex items-center gap-0.5 font-mono text-caption text-note" title="Expires">
-                            <Clock className="size-2.5" />
-                            {formatRelative(m.expires_at)}
-                          </span>
-                        ) : null}
-
-                        <span className="meta ml-auto text-caption text-note">
-                          {formatRelative(m.updated_at || m.created_at)}
-                        </span>
-                      </div>
-
+                  <li key={m.id} className="memory-record">
+                    <header className="memory-record-heading">
+                      <span className="memory-category">{m.category || 'general'}</span>
+                      <time dateTime={m.updated_at || m.created_at}>{formatRelative(m.updated_at || m.created_at)}</time>
+                    </header>
                       {isEditing ? (
-                        <div className="mt-2 space-y-2">
+                        <div className="memory-inline-edit">
                           <Textarea
                             rows={2}
                             maxLength={500}
@@ -431,7 +385,7 @@ export const MemoryManager = ({ active = true, spaceId = null, spaceName = null 
                             aria-label="Fact"
                             onChange={(e) => setEditDraft(e.target.value)}
                           />
-                          <div className="flex items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
                             <Select
                               value={editCategory}
                               aria-label="Category"
@@ -461,17 +415,34 @@ export const MemoryManager = ({ active = true, spaceId = null, spaceName = null 
                           </div>
                         </div>
                       ) : (
-                        <p className="mt-1 text-small leading-5 text-ink">{m.fact}</p>
+                        <p className="memory-record-text">{m.fact}</p>
                       )}
-                      {!isEditing && m.source_session_id ? (
-                        <Link className="text-caption text-muted underline hover:text-ink" to={`/c/${m.source_session_id}`}>
-                          Open source chat
-                        </Link>
-                      ) : null}
-                    </div>
-
+                    <footer className="memory-record-footer">
+                      <div className="memory-record-meta">
+                        {m.is_locked && (
+                          <span title="Locked memory">
+                            <Lock aria-hidden="true" /> Locked
+                          </span>
+                        )}
+                        <span>
+                          {m.confidence === 'inferred' ? 'Inferred from chat' : m.source_type === 'explicit' ? 'Added by you' : m.source_type === 'consolidated' ? 'Combined from chats' : 'Learned from chat'}
+                        </span>
+                        {(m.evidence_count ?? 0) > 1 && (
+                          <span>
+                            <Check aria-hidden="true" /> {m.evidence_count} confirmations
+                          </span>
+                        )}
+                        {m.expires_at && (
+                          <span title="Expires">
+                            <Clock aria-hidden="true" /> {formatRelative(m.expires_at)}
+                          </span>
+                        )}
+                        {!isEditing && m.source_session_id && (
+                          <Link to={`/c/${m.source_session_id}`}>Open source chat</Link>
+                        )}
+                      </div>
                     {!isEditing && (
-                      <div className="memory-actions flex shrink-0 items-center gap-1 opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100">
+                      <div className="memory-record-actions">
                         <IconButton size="sm"
                           onClick={() => updateMemory.mutate({ id: m.id, is_locked: !m.is_locked })}
                           title={m.is_locked ? 'Unlock: let Aryama refine it' : "Lock: Aryama won't change it"}
@@ -508,18 +479,19 @@ export const MemoryManager = ({ active = true, spaceId = null, spaceName = null 
                         </IconButton>
                       </div>
                     )}
+                    </footer>
                     {deleteId === m.id && (
-                      <div className="mt-2 flex basis-full flex-wrap gap-2">
+                      <div className="memory-forget flex flex-wrap gap-2">
                         <p className="w-full text-small text-muted">Delete just this fact, or also remove matching copies and exclude linked chats from future personalization. Original messages remain in history.</p>
                         <Button size="sm" onClick={() => setDeleteId(null)}>Cancel</Button>
                         <Button size="sm" variant="outline" onClick={() => handleForget(m, false)}>Delete fact</Button>
                         <Button size="sm" variant="danger" onClick={() => handleForget(m, true)}>Forget across chats</Button>
                       </div>
                     )}
-                  </div>
+                  </li>
                 );
               })}
-            </div>
+            </ul>
           )}
         </>
       )}

@@ -22,7 +22,7 @@ export const CircleProgress = ({
   const center = size / 2;
 
   return (
-    <span className={cn('relative inline-flex shrink-0 items-center justify-center', className)}>
+    <span className={cn('ui-progress inline-grid shrink-0 place-items-center', className)}>
       <svg
         width={size}
         height={size}
@@ -37,7 +37,7 @@ export const CircleProgress = ({
           fill="none"
           stroke="currentColor"
           strokeWidth={strokeWidth}
-          className="opacity-20"
+          className="ui-progress-track"
         />
         <circle
           cx={center}
@@ -46,11 +46,11 @@ export const CircleProgress = ({
           fill="none"
           stroke="currentColor"
           strokeWidth={strokeWidth}
-          strokeLinecap="round"
-          strokeDasharray={determinate ? c : `${c * 0.28} ${c * 0.72}`}
+          strokeLinecap="butt"
+          strokeDasharray={determinate ? c : `${c * 0.36} ${c * 0.64}`}
           strokeDashoffset={determinate ? c * (1 - clamped / 100) : undefined}
           transform={determinate ? `rotate(-90 ${center} ${center})` : undefined}
-          className="text-accent transition-[stroke-dashoffset] duration-200 ease-out"
+          className="ui-progress-value"
         />
       </svg>
       {label &&

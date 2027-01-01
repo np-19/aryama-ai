@@ -1,4 +1,6 @@
 @import "./workspace-layout.css";
 @import "./workspace-navigation.css";
+@import "./workspace-study.css";
+@import "./workspace-workbench.css";
 @import "./workspace-inspector.css";
 @import "./workspace-chat.css";

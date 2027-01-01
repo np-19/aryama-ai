@@ -24,7 +24,7 @@ export const DockedPanel = ({ open, label, className, children }: DockedPanelPro
             animate={{ opacity: 1 }}
             exit={{ opacity: 0.75, transition: { duration: reducedMotion ? 0 : 0.18 } }}
           >
-            <aside aria-label={label}>{children}</aside>
+            <aside aria-label={label} className="ui-docked-sheet">{children}</aside>
           </MotionSurface>
         )}
       </AnimatePresence>

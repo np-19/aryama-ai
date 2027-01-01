@@ -1,20 +1,24 @@
 import { type ChangeEvent } from 'react';
-import { ChevronDown, ChevronRight, KeyRound, Plug, Plus, RefreshCw, Trash2, X } from 'lucide-react';
+import { Cpu, KeyRound, Plug, Plus, RefreshCw, Trash2, X } from 'lucide-react';
 import { cn } from '../../lib/cn';
 import { pluralize } from '../../lib/format';
 import { Button } from '../ui/Button';
 import { Checkbox, Input, SearchField, Select } from '../ui/Field';
 import { IconButton } from '../ui/IconButton';
-import { SegmentedControl } from '../ui/SegmentedControl';
-import { Skeleton } from '../ui/Skeleton';
+import { LoadingState } from '../ui/LoadingState';
 import { Tag } from '../ui/Tag';
 import { SettingsRow } from './SettingsRow';
 import { ExternalConnectionsSection } from './ExternalConnectionsSection';
 import { providers, SOURCE_MODES, providerShort, useIntegrations } from './useIntegrations';
 import { MAX_MODELS } from './providerCatalog';
 import { ModelCatalog } from './ModelCatalog';
+import { SettingsChoices } from './SettingsChoices';
 
-export function IntegrationsPanel() {
+interface IntegrationsPanelProps {
+  view: 'integrations' | 'models';
+}
+
+export function IntegrationsPanel({ view }: IntegrationsPanelProps) {
   const {
     connections, isLoading, isError, refetch, models, chooseDefault,
     editor, editorHeading, form, reset, field, chooseProvider, changeEndpoint,
@@ -34,21 +38,21 @@ export function IntegrationsPanel() {
     </>
   );
 
-  /* Concept 1: Connect a provider card */
-  const connectCard = editor?.mode === 'connect' && (
+  const connectEditor = editor?.mode === 'connect' && (
     <div className="integration-editor-wrap">
-      <form className="integration-editor integration-connect-card" onSubmit={save}>
-        <div className="integration-editor-header">
+      <form className="integration-editor" onSubmit={save}>
+        <header className="integration-editor-header">
           <div>
-            <h5 tabIndex={-1} ref={editorHeading} className="focus:outline-none">Connect a provider</h5>
+            <h4 tabIndex={-1} ref={editorHeading} className="focus:outline-none">Connect a provider</h4>
             <p className="text-caption text-muted">Verify your key to load available models, or enter model IDs manually.</p>
           </div>
           <IconButton label="Close connect form" size="sm" disabled={busy} onClick={() => reset(null)}>
             <X aria-hidden="true" />
           </IconButton>
-        </div>
+        </header>
 
-        <div className="integration-form-grid">
+        <fieldset className="integration-form-grid">
+          <legend>Connection details</legend>
           <label className="integration-field">
             Provider
             <Select
@@ -115,9 +119,9 @@ export function IntegrationsPanel() {
               </p>
             )}
           </div>
-        </div>
+        </fieldset>
 
-        <div className="integration-connect-models">
+        <section className="integration-connect-models" aria-label="Choose models">
           <div className="integration-picker-toolbar">
             <span className="text-small font-semibold text-ink">
               Models to enable ({form.models.length} selected)
@@ -181,7 +185,7 @@ export function IntegrationsPanel() {
               <Plus aria-hidden="true" /> Add manual ID
             </Button>
           </div>
-        </div>
+        </section>
 
         <div className="integration-actions integration-actions-end">
           <Button type="button" variant="ghost" disabled={busy} onClick={() => reset(null)}>Cancel</Button>
@@ -198,20 +202,23 @@ export function IntegrationsPanel() {
     </div>
   );
 
-  /* Concept 1: Inline Catalog Picker for an existing connected provider */
-  const inlineModelsPanel = editor?.mode === 'models' && (
-    <div className="integration-inline-drawer">
+  const modelsEditor = editor?.mode === 'models' && (
+    <section className="integration-editor" aria-labelledby="integration-model-editor">
+      <header className="integration-editor-header">
+        <h4 id="integration-model-editor" tabIndex={-1} ref={editorHeading} className="focus:outline-none">
+          Models from {editor.connection.name}
+        </h4>
+        <Tag tone="default">{form.models.length}/{MAX_MODELS} enabled</Tag>
+      </header>
       <form className="integration-picker" onSubmit={save}>
         <div className="integration-picker-toolbar">
-          <SegmentedControl
-            ariaLabel="Model source"
-            className="integration-source-seg"
+          <SettingsChoices
+            label="Model source"
             options={SOURCE_MODES}
             value={sourceMode}
             onChange={(mode) => changeMode(mode === 'manual' ? 'manual' : 'catalog')}
           />
           <div className="integration-picker-meta">
-            <Tag tone="default">{form.models.length}/{MAX_MODELS} enabled</Tag>
             {sourceMode === 'catalog' && (
               <>
                 <Button
@@ -252,15 +259,9 @@ export function IntegrationsPanel() {
             )}
 
             {catalogCount === null && (
-              <div className="integration-catalog-callout">
-                <p className="text-small text-muted">
-                  Showing your {pluralize(form.models.length, 'enabled model')}. Load the full list from <strong>{editor.connection.name}</strong> to pick without typing IDs.
-                </p>
-                <Button type="button" variant="primary" size="sm" onClick={discover} disabled={!canDiscover}>
-                  <RefreshCw aria-hidden="true" className={cn(discovering && 'animate-spin')} />
-                  Load models
-                </Button>
-              </div>
+              <p className="text-small text-muted">
+                Showing your {pluralize(form.models.length, 'enabled model')}. Load the full list to pick without typing IDs.
+              </p>
             )}
 
             {mergedCatalog.length > 0 ? (
@@ -348,16 +349,16 @@ export function IntegrationsPanel() {
         </div>
       </form>
       {feedback}
-    </div>
+    </section>
   );
 
   const inlineKeyOrDisconnect = editor && (editor.mode === 'key' || editor.mode === 'disconnect') && (
-    <div className="integration-inline-drawer">
+    <div className="integration-editor">
       {editor.mode === 'disconnect' ? (
         <div className="integration-picker">
-          <h5 tabIndex={-1} ref={editorHeading} className="text-body font-semibold text-ink focus:outline-none">
+          <h4 tabIndex={-1} ref={editorHeading} className="text-body font-semibold text-ink focus:outline-none">
             Disconnect {editor.connection.name}?
-          </h5>
+          </h4>
           <p className="text-small text-muted">Existing replies will remain readable.</p>
           <div className="integration-actions">
             <Button variant="danger" size="sm" disabled={busy} onClick={disconnect}>Confirm disconnect</Button>
@@ -366,9 +367,9 @@ export function IntegrationsPanel() {
         </div>
       ) : (
         <form className="integration-picker" onSubmit={save}>
-          <h5 tabIndex={-1} ref={editorHeading} className="text-body font-semibold text-ink focus:outline-none">
+          <h4 tabIndex={-1} ref={editorHeading} className="text-body font-semibold text-ink focus:outline-none">
             Replace key for {editor.connection.name}
-          </h5>
+          </h4>
           <label className="integration-field">
             New API key
             <Input
@@ -399,14 +400,13 @@ export function IntegrationsPanel() {
 
   return (
     <>
-      <section className="settings-group" aria-labelledby="settings-default-model">
-        <h4 id="settings-default-model">Default model</h4>
-        <div className="settings-rows integration-surface">
+      {view !== 'integrations' && (
+        <section className="settings-group settings-model-default" aria-label="Default model">
           <SettingsRow
             className="settings-default-model"
             titleId="settings-default-model-label"
-            title="Default for new chats"
-            description="You can still switch models in a conversation."
+            title="Default model"
+            description="Used for new chats. You can still switch models in a conversation."
           >
             <Select
               aria-labelledby="settings-default-model-label"
@@ -420,17 +420,18 @@ export function IntegrationsPanel() {
               onChange={(id) => void chooseDefault(String(id))}
             />
           </SettingsRow>
-        </div>
-        {!editor && feedback}
-      </section>
+        </section>
+      )}
 
-      <section className="settings-group" aria-labelledby="settings-provider-connections">
+      <section className="settings-group settings-providers" aria-labelledby="settings-provider-connections">
         <div className="integration-section-heading">
           <div>
-            <h4 id="settings-provider-connections">Provider connections</h4>
-            <p>Use your own API keys for models billed directly to your provider account.</p>
+            <h3 id="settings-provider-connections">{view === 'models' ? 'Provider catalogs' : 'Provider connections'}</h3>
+            <p>{view === 'models'
+              ? 'Choose which models are available from each connected provider.'
+              : 'Use your own API keys for models billed directly to your provider account.'}</p>
           </div>
-          {editor?.mode !== 'connect' && (
+          {view !== 'models' && editor?.mode !== 'connect' && (
             <Button
               variant="primary"
               onClick={() => reset('connect')}
@@ -442,41 +443,38 @@ export function IntegrationsPanel() {
           )}
         </div>
 
-        {connectCard}
+        {connectEditor}
+        {!editor && feedback}
 
         {isLoading ? (
-          <div aria-label="Loading connections" role="status">
-            <Skeleton className="block h-24 w-full rounded-surface" />
-          </div>
+          <LoadingState>Loading connections…</LoadingState>
         ) : isError && !connections.length ? (
           <div className="settings-status px-0" role="alert">
             <p>Could not load connections.</p>
             <Button variant="outline" onClick={() => refetch()}>Retry</Button>
           </div>
         ) : !connections.length && editor?.mode !== 'connect' ? (
-          <div className="integration-empty integration-surface">
+          <div className="integration-empty">
             <Plug aria-hidden="true" />
-            <p>No connected providers yet.</p>
+            <p>{view === 'models'
+              ? 'Connect a provider in Integrations to manage its catalog here.'
+              : 'No connected providers yet.'}</p>
           </div>
         ) : connections.length > 0 && (
-          <ul className="settings-rows integration-surface">
+          <ul className="integration-registry" aria-label="Connected providers">
             {connections.map((connection) => {
               const isOpen = editor?.connection?.id === connection.id;
               const isModelsOpen = isOpen && editor.mode === 'models';
               return (
-                <li key={connection.id} className={cn('integration-connection', isOpen && 'is-open')}>
-                  <div
-                    className="integration-connection-row"
-                    onClick={() => !busy && (isModelsOpen ? reset(null) : reset('models', connection))}
-                  >
+                <li key={connection.id} className={cn('integration-registry-entry', isOpen && 'is-open')}>
+                  <article className="integration-connection-row">
                     <div className="integration-provider">
-                      <span className="settings-avatar font-mono text-caption" aria-hidden="true">
+                      <span className="integration-provider-mark" aria-hidden="true">
                         {providerShort(connection.provider)}
                       </span>
                       <div>
                         <div className="integration-provider-title">
-                          <h5>{connection.name}</h5>
-                          <span className="integration-status-dot" aria-hidden="true" />
+                          <h4>{connection.name}</h4>
                         </div>
                         <p className="integration-provider-meta">
                           <span className="font-mono">{connection.base_url}</span>
@@ -492,8 +490,8 @@ export function IntegrationsPanel() {
                       </div>
                     </div>
 
-                    <div className="integration-row-actions" onClick={(event) => event.stopPropagation()}>
-                      <Button
+                    <div className="integration-row-actions">
+                      {view === 'models' && <Button
                         variant="outline"
                         size="sm"
                         disabled={busy}
@@ -501,10 +499,8 @@ export function IntegrationsPanel() {
                         onClick={() => (isModelsOpen ? reset(null) : reset('models', connection))}
                       >
                         {isModelsOpen ? 'Done' : 'Models'}
-                        {isModelsOpen
-                          ? <ChevronDown aria-hidden="true" />
-                          : <ChevronRight aria-hidden="true" />}
-                      </Button>
+                      </Button>}
+                      {view !== 'models' && <>
                       <IconButton
                         label={`Replace key for ${connection.name}`}
                         size="md"
@@ -523,9 +519,10 @@ export function IntegrationsPanel() {
                       >
                         <Trash2 aria-hidden="true" />
                       </IconButton>
+                      </>}
                     </div>
-                  </div>
-                  {isOpen && (editor.mode === 'models' ? inlineModelsPanel : inlineKeyOrDisconnect)}
+                  </article>
+                  {isOpen && (editor.mode === 'models' ? modelsEditor : inlineKeyOrDisconnect)}
                 </li>
               );
             })}
@@ -533,7 +530,7 @@ export function IntegrationsPanel() {
         )}
       </section>
 
-      <ExternalConnectionsSection />
+      {view !== 'models' && <ExternalConnectionsSection />}
     </>
   );
 }

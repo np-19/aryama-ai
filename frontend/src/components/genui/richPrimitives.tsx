@@ -116,36 +116,33 @@ export interface GenUITimelineItem {
 export function GenUITimeline({ items }: { items: GenUITimelineItem[] }) {
   if (!items.length) return null;
   return (
-    <ol className="relative grid gap-4 pl-6">
-      <span aria-hidden="true" className="absolute bottom-2 left-[7px] top-2 w-px bg-line" />
+    <ol className="genui-timeline">
       {items.map((item, idx) => {
         const status = item.status || 'done';
         const dotClass =
           status === 'active'
-            ? 'border-accent bg-accent ring-4 ring-accent-tint'
+            ? 'border-transparent bg-[var(--study-action)] text-[var(--study-action-ink)]'
             : status === 'warning'
-              ? 'border-warning bg-warning'
+              ? 'border-warning bg-panel text-warning'
               : status === 'pending'
-                ? 'border-line-strong bg-canvas'
-                : 'border-success bg-success';
+                ? 'border-line-strong bg-canvas text-muted'
+                : 'border-success bg-panel text-success';
         return (
-          <li key={idx} className="relative min-w-0">
+          <li key={idx} className="genui-timeline-item">
             <span
               aria-hidden="true"
               className={cn(
-                'absolute -left-6 top-1.5 size-[15px] rounded-full border-2',
+                'genui-timeline-marker',
                 dotClass
               )}
-            />
-            <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
-              <span className="text-small font-semibold text-ink">{item.title}</span>
-              {item.time ? (
-                <span className="font-mono text-caption tabular-nums text-muted">{item.time}</span>
-              ) : null}
+            >{idx + 1}</span>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+                <span className="text-small font-semibold text-ink">{item.title}</span>
+                {item.time && <span className="font-mono text-caption tabular-nums text-muted">{item.time}</span>}
+              </div>
+              {item.detail && <p className="mt-0.5 text-small leading-relaxed text-ink-soft">{item.detail}</p>}
             </div>
-            {item.detail ? (
-              <p className="mt-0.5 text-small leading-relaxed text-ink-soft">{item.detail}</p>
-            ) : null}
           </li>
         );
       })}

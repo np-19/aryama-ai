@@ -41,10 +41,12 @@ export const Tabs = <T extends string = string>({
     <div
       role="tablist"
       aria-label={ariaLabel}
+      data-variant={variant}
       className={cn(
+        'ui-tabs',
         variant === 'nav'
-          ? 'flex shrink-0 flex-row gap-1 overflow-x-auto border-b border-line bg-raised p-2 sm:w-[170px] sm:flex-col sm:border-b-0 sm:border-r'
-          : 'mx-4 mb-3 grid shrink-0 grid-flow-col auto-cols-fr gap-1 rounded-surface border border-line bg-hover p-1',
+          ? 'flex shrink-0 gap-1 overflow-x-auto sm:w-[170px] sm:flex-col'
+          : 'mx-4 mb-3 grid shrink-0 grid-flow-col auto-cols-fr gap-1',
         className
       )}
     >
@@ -63,19 +65,14 @@ export const Tabs = <T extends string = string>({
             onClick={() => onChange(item.id)}
             onKeyDown={(event) => handleTabKeyDown(event, ids, value, onChange, idFor)}
             className={cn(
-              'ui-row flex min-w-0 items-center justify-center gap-1.5 text-small font-medium text-muted',
+              'ui-row ui-tab flex min-w-0 items-center justify-center gap-2 text-small font-medium text-muted',
               variant === 'nav' ? 'flex-1 px-3 py-2 sm:flex-initial sm:justify-start' : 'px-3 py-1.5'
             )}
           >
             {Icon && <Icon aria-hidden={true} className="size-3.5 shrink-0" />}
             <span className="truncate">{item.label}</span>
             {(item.count ?? 0) > 0 && (
-              <span
-                className={cn(
-                  'text-caption tabular-nums',
-                  active ? 'text-accent-ink' : 'text-note'
-                )}
-              >
+              <span className="ui-tab-count">
                 {item.count}
               </span>
             )}

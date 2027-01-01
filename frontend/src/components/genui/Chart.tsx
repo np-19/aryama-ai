@@ -56,7 +56,7 @@ function useEChartsInstance(
         instanceRef.current = chart;
         paint();
         observer.observe(node);
-        theme.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-accent'] });
+        theme.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
       })
       .catch(() => {
         if (!disposed) onErrorRef.current?.();
@@ -150,9 +150,9 @@ function ExpandedChartModal({
       ariaLabel={ariaLabel}
       className="flex flex-col"
     >
-      <div className="flex items-center justify-between gap-2 border-b border-line px-4 py-3">
-        <span className="truncate font-semibold text-ink">{title}</span>
-        <div className="flex items-center gap-1">
+      <header className="genui-preview-header">
+        <h2>{title}</h2>
+        <div className="genui-actions">
           <IconButton label="Download PNG" onClick={onDownloadPng}>
             <Download />
           </IconButton>
@@ -160,8 +160,8 @@ function ExpandedChartModal({
             <X />
           </IconButton>
         </div>
-      </div>
-      <div className="min-h-0 flex-1 bg-panel p-6">
+      </header>
+      <div className="genui-preview-stage">
         <div ref={containerRef} className={`h-full ${minHeightClass} w-full`} />
       </div>
     </Modal>
@@ -205,9 +205,9 @@ export default function Chart(props: ChartProps) {
 
   const showTable = table || failed;
   return (
-    <div className="min-w-0">
-      <div className="mb-2 flex items-center justify-between gap-2">
-        <span className="text-[12px] text-muted">{unit ? `Unit: ${unit}` : ''}</span>
+    <div className="genui-workbench">
+      <header className="genui-panel-header">
+        <h5>{unit ? `Unit: ${unit}` : 'Chart'}</h5>
         <div className="genui-actions">
           <Button size="xs" variant="ghost" onClick={() => downloadCsv(labels, seriesNames, values)}>
             <Download className="size-3.5" />
@@ -217,7 +217,7 @@ export default function Chart(props: ChartProps) {
             <span className="text-caption text-muted">Showing chart data</span>
           ) : (
             <>
-              <Button size="xs" variant="ghost" onClick={() => setTable((v) => !v)}>
+              <Button size="xs" variant="ghost" aria-pressed={table} onClick={() => setTable((v) => !v)}>
                 {table ? (
                   <>
                     <ChartNoAxesCombined className="size-3.5" />
@@ -238,7 +238,7 @@ export default function Chart(props: ChartProps) {
             </>
           )}
         </div>
-      </div>
+      </header>
 
       {showTable ? (
         <GenUITable
@@ -296,19 +296,18 @@ export function EChartsOptionView({ option, height = 340 }: EChartsOptionViewPro
   const safeHeight = Math.max(360, Math.min(600, Math.round((Number(height) || 320) * 1.25)));
 
   return (
-    <div className="grid min-w-0 gap-1">
-      <div className="genui-actions justify-self-end">
-        <IconButton
-          size="sm"
-          label="Download PNG"
-          onClick={() => void exportChartPng(chartInstanceRef.current)}
-        >
-          <Download className="size-3.5" />
-        </IconButton>
-        <IconButton size="sm" label="Expand chart" onClick={() => setExpanded(true)}>
-          <Expand className="size-3.5" />
-        </IconButton>
-      </div>
+    <div className="genui-workbench">
+      <header className="genui-panel-header">
+        <h5>Interactive chart</h5>
+        <div className="genui-actions">
+          <IconButton size="sm" label="Download PNG" onClick={() => void exportChartPng(chartInstanceRef.current)}>
+            <Download className="size-3.5" />
+          </IconButton>
+          <IconButton size="sm" label="Expand chart" onClick={() => setExpanded(true)}>
+            <Expand className="size-3.5" />
+          </IconButton>
+        </div>
+      </header>
       <div ref={ref} role="img" aria-label="Interactive chart" style={{ height: safeHeight }} className="w-full" />
       <ExpandedChartModal
         open={expanded}

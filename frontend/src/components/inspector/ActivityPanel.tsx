@@ -27,17 +27,17 @@ export const ActivityPanel = ({ turn }: { turn?: InspectorTurn | null }) => {
           <span className="truncate text-ink">{activeTool.name}</span>
         </nav>
 
-        <div className="flex items-start justify-between gap-3">
+        <div className="inspector-detail-heading flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
+            <h3 className="mb-1.5 break-words font-mono text-small font-semibold text-ink">
+              {activeTool.name}
+            </h3>
             <div className="flex flex-wrap items-center gap-1.5">
               <Tag>{toolShort(activeTool.name)}</Tag>
               {activeTool.engine && <Tag>{activeTool.engine}</Tag>}
               {isUtilityTool(activeTool.name) && <Tag tone="subtle">Utility</Tag>}
             </div>
-            <h3 className="mt-1.5 break-words font-mono text-small font-semibold text-ink">
-              {activeTool.name}
-            </h3>
-            <p className="mt-0.5 text-caption text-muted">
+            <p className="mt-1.5 text-caption text-muted">
               {toolLabel(activeTool.name, activeTool.status)}
             </p>
           </div>
@@ -83,10 +83,10 @@ export const ActivityPanel = ({ turn }: { turn?: InspectorTurn | null }) => {
   return (
     <div className="inspector-section-stack">
       <div className="inspector-turn-meta">
-        <div className="flex items-baseline justify-between gap-2">
-          <span className="label">{turn.isStaged ? 'Ready to send' : `${turnLabel} Prompt`}</span>
+        <div className="inspector-section-heading flex flex-wrap items-baseline justify-between gap-x-2">
+          <h3>{turn.isStaged ? 'Ready to send' : turnLabel}</h3>
           <span className="meta text-caption tabular-nums">
-            {turn.createdAt && !turn.isStaged ? formatTime(turn.createdAt) : ''}
+            {turn.createdAt && !turn.isStaged && <time dateTime={turn.createdAt}>{formatTime(turn.createdAt)}</time>}
             {totalMs > 0 ? `${turn.createdAt && !turn.isStaged ? ' · ' : ''}${formatDuration(totalMs)}` : ''}
           </span>
         </div>
@@ -98,37 +98,39 @@ export const ActivityPanel = ({ turn }: { turn?: InspectorTurn | null }) => {
       </div>
 
       <div className="inspector-list-block">
-        <div className="label">Tool Steps ({tools.length})</div>
+        <h4 className="inspector-list-heading">Tool Steps ({tools.length})</h4>
         {tools.length === 0 ? (
           <p className="inspector-inline-empty">No tools executed for this turn.</p>
         ) : (
-          <div className="inspector-flow-list">
+          <ol className="inspector-flow-list">
             {tools.map((tool, idx) => (
-              <button
-                type="button"
-                key={tool.id || `${tool.name}-${idx}`}
-                className="inspector-flow-item"
-                onClick={() => setActiveTool(tool as unknown as Record<string, unknown>)}
-                title={`Inspect ${tool.name}`}
-              >
-                <StatusDot status={tool.status} />
-                <div className="min-w-0 flex-1 text-left">
-                  <div className="truncate font-mono text-small font-medium text-ink">{tool.name}</div>
-                  <div className="truncate text-caption text-muted">
-                    {toolLabel(tool.name, tool.status)}
-                    {tool.engine ? ` · ${tool.engine}` : ''}
-                    {isUtilityTool(tool.name) ? ' · Utility' : ''}
+              <li key={tool.id || `${tool.name}-${idx}`}>
+                <button
+                  type="button"
+                  className="inspector-flow-item"
+                  onClick={() => setActiveTool(tool as unknown as Record<string, unknown>)}
+                  title={`Inspect ${tool.name}`}
+                >
+                  <span className="inspector-step" aria-hidden="true">{String(idx + 1).padStart(2, '0')}</span>
+                  <StatusDot status={tool.status} />
+                  <div className="min-w-0 flex-1 text-left">
+                    <div className="break-words font-mono text-small font-medium text-ink">{tool.name}</div>
+                    <div className="text-caption text-muted">
+                      {toolLabel(tool.name, tool.status)}
+                      {tool.engine ? ` · ${tool.engine}` : ''}
+                      {isUtilityTool(tool.name) ? ' · Utility' : ''}
+                    </div>
                   </div>
-                </div>
-                {tool.duration_ms != null && (
-                  <span className="shrink-0 font-mono text-caption tabular-nums text-note">
-                    {formatDuration(tool.duration_ms)}
-                  </span>
-                )}
-                <ChevronRight className="size-3.5 shrink-0 text-note" aria-hidden="true" />
-              </button>
+                  {tool.duration_ms != null && (
+                    <span className="shrink-0 font-mono text-caption tabular-nums text-note">
+                      {formatDuration(tool.duration_ms)}
+                    </span>
+                  )}
+                  <ChevronRight className="size-3.5 shrink-0 text-note" aria-hidden="true" />
+                </button>
+              </li>
             ))}
-          </div>
+          </ol>
         )}
       </div>
     </div>

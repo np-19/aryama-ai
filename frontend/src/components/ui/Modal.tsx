@@ -137,9 +137,9 @@ export const Modal = ({
             tabIndex={-1}
             variants={panelVariants as unknown as Variants}
             className={cn(
-              'w-full border border-line bg-panel outline-none',
+              'ui-modal w-full outline-none',
               fullscreen ? 'absolute inset-0' : 'relative my-auto',
-              (align === 'center' || align === 'top') && 'rounded-surface shadow-surface',
+              (align === 'center' || align === 'top') && 'ui-modal-floating',
               className
             )}
           >

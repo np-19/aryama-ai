@@ -25,7 +25,7 @@ export function WidgetSequence({ label, values, index, checkpoint }: WidgetSeque
               className="grid min-w-8 justify-items-stretch gap-0.5 text-center"
             >
               <span className={`whitespace-pre-wrap break-all rounded-md border px-1.5 py-1 font-mono text-small ${
-                current ? 'border-accent bg-accent-tint font-bold text-accent' : 'border-line bg-canvas text-ink'
+                current ? 'genui-choice-current border-[var(--study-action)]' : 'border-line bg-canvas text-ink'
               } ${saved ? 'border-dashed' : ''}`}>
                 {String(value ?? '')}
               </span>

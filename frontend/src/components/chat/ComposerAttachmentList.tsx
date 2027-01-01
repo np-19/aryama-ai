@@ -14,6 +14,10 @@ export function ComposerAttachmentList({ attachments, onRemove }: ComposerAttach
 
   return (
     <div className="composer-attachments">
+      <div className="composer-file-heading">
+        <span>Attached files</span>
+        <span className="font-mono tabular-nums">{attachments.length} / {MAX_UPLOAD_FILES}</span>
+      </div>
       <ul aria-label="Attached files" className="composer-file-list">
         {attachments.map((att) => (
           <li key={att.id} className="composer-file">
@@ -21,10 +25,10 @@ export function ComposerAttachmentList({ attachments, onRemove }: ComposerAttach
               <img
                 src={att.previewUrl}
                 alt=""
-                className="size-8 shrink-0 rounded-sm object-cover"
+                className="composer-file-icon object-cover"
               />
             ) : (
-              <FileText aria-hidden="true" className="size-4 shrink-0 text-muted" />
+              <span className="composer-file-icon"><FileText aria-hidden="true" /></span>
             )}
             <div className="min-w-0 flex-1">
               <p className="truncate text-small text-ink" title={att.name}>
@@ -45,11 +49,6 @@ export function ComposerAttachmentList({ attachments, onRemove }: ComposerAttach
           </li>
         ))}
       </ul>
-      {attachments.length > 1 && (
-        <p className="px-3 pb-1 text-caption tabular-nums text-note">
-          {attachments.length} / {MAX_UPLOAD_FILES} files attached
-        </p>
-      )}
     </div>
   );
 }

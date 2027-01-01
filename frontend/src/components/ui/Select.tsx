@@ -16,8 +16,6 @@ import { MenuItem } from './Menu';
 
 export const FIELD_LOOK =
   'ui-input-field w-full text-ink outline-none disabled:cursor-not-allowed disabled:opacity-50';
-const STATE = '';
-const INVALID = '';
 const SIZES = {
   sm: 'h-7 px-2.5 text-small',
   md: 'h-9 px-3 text-small',
@@ -166,8 +164,8 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
         onClick={() => (open ? setOpen(false) : show())}
         onKeyDown={onKeyDown}
         className={cn(
-          'flex min-w-0 items-center gap-2 text-left',
-          variant === 'bare' ? null : cn(FIELD_LOOK, invalid ? INVALID : STATE, SIZES[size] || SIZES.md),
+          'ui-picker-trigger flex min-w-0 items-center gap-2 text-left',
+          variant === 'bare' ? null : cn(FIELD_LOOK, SIZES[size] || SIZES.md),
           className
         )}
         {...props}
@@ -175,17 +173,16 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
         <span className={cn('ui-control-label min-w-0 flex-1 truncate', !selected && 'text-note')}>
           {selected ? selected.label : placeholder}
         </span>
-        <ChevronDown
-          aria-hidden="true"
-          className={cn('size-3.5 shrink-0 text-muted transition-transform', open && 'rotate-180')}
-        />
+        <span aria-hidden="true" className="ui-picker-icon">
+          <ChevronDown className={cn('size-3.5 transition-transform', open && 'rotate-180')} />
+        </span>
       </button>
       <FloatingPanel
         open={open}
         anchorRef={triggerRef}
         panelRef={panelRef}
-        height={Math.min(items.length * 32 + 10, 280)}
-        className="p-1"
+        height={Math.min(items.length * 44 + 14, 280)}
+        className="p-1.5"
       >
         <div
           id={listId}

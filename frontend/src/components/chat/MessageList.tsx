@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type UIEvent } from 'react';
-import { ArrowDown } from 'lucide-react';
+import { ArrowDown, MessageCircle } from 'lucide-react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { MessageItem, type ChatMessageItem } from './MessageItem';
+import type { ModelSpec } from '../../types/api';
+import { modelDisplayName } from '../../lib/format';
 import { usePrefersReducedMotion } from '../../lib/motion';
 import { ErrorBoundary } from '../ui/ErrorBoundary';
 import { Button } from '../ui/Button';
@@ -10,21 +12,8 @@ import { Button } from '../ui/Button';
 // smoother. Above it, windowing keeps long transcripts responsive.
 const VIRTUALIZE_THRESHOLD = 25;
 
-// Reply indexes whose model differs from the previous reply's: the model name is
-// shown there only, so a chat on one model doesn't repeat it on every turn.
-const modelChangeIndexes = (messages: ChatMessageItem[]): Set<number> => {
-  const changed = new Set<number>();
-  let previous: string | null = null;
-  messages.forEach((message, index) => {
-    if (message.role !== 'model') return;
-    if (message.model && message.model !== previous) changed.add(index);
-    if (message.model) previous = message.model;
-  });
-  return changed;
-};
-
 interface RenderOptions {
-  modelChanged: Set<number>;
+  models?: ModelSpec[];
   versionsLocked: boolean;
   onShowVersion: ((id: string) => void) | null;
 }
@@ -49,7 +38,7 @@ const renderMessage = (
     }
     onShowVersion={options.onShowVersion}
     versionsLocked={isStreaming || options.versionsLocked}
-    showModel={message.role === 'model' && options.modelChanged.has(index)}
+    modelLabel={message.role === 'model' ? modelDisplayName(message.model, options.models) : undefined}
   />
 );
 
@@ -60,6 +49,7 @@ export interface MessageListProps {
   onRegenerate?: () => void;
   onShowVersion?: ((messageId: string) => void) | null;
   versionsLocked?: boolean;
+  models?: ModelSpec[];
 }
 
 export const MessageList = ({
@@ -68,7 +58,8 @@ export const MessageList = ({
   onEditPrompt,
   onRegenerate,
   onShowVersion = null,
-  versionsLocked = false
+  versionsLocked = false,
+  models
 }: MessageListProps) => {
   const scrollerRef = useRef<HTMLDivElement>(null);
   const autoScrollRef = useRef(true);
@@ -78,7 +69,7 @@ export const MessageList = ({
 
   const options = useMemo<RenderOptions>(
     () => ({
-      modelChanged: modelChangeIndexes(messages),
+      models,
       versionsLocked,
       onShowVersion: onShowVersion
         ? (id: string) => {
@@ -88,7 +79,7 @@ export const MessageList = ({
           }
         : null
     }),
-    [messages, onShowVersion, versionsLocked]
+    [models, onShowVersion, versionsLocked]
   );
 
   const virtualizer = useVirtualizer({
@@ -154,7 +145,13 @@ export const MessageList = ({
           aria-label="Conversation"
           className="motion-content min-h-0 flex-1 overflow-y-auto"
         >
-          {shouldVirtualize ? (
+          {messages.length === 0 && !isStreaming ? (
+            <div className="chat-air-column chat-transcript-empty">
+              <MessageCircle aria-hidden="true" />
+              <h2 className="chat-context-heading">No messages yet</h2>
+              <p className="chat-context-copy">Write a message below to begin.</p>
+            </div>
+          ) : shouldVirtualize ? (
             <div className="relative w-full" style={{ height: totalSize }}>
               {virtualItems.map((virtualRow) => {
                 const message = messages[virtualRow.index];
@@ -164,7 +161,7 @@ export const MessageList = ({
                     key={virtualRow.key}
                     data-index={virtualRow.index}
                     ref={virtualizer.measureElement}
-                    className="absolute inset-x-0 top-0"
+                    className="absolute inset-x-0 top-0 flow-root"
                     style={{ transform: `translateY(${virtualRow.start}px)` }}
                   >
                     <div className="chat-air-column">
@@ -201,10 +198,10 @@ export const MessageList = ({
 
         {showJump && (
           <Button
-            variant="secondary"
+            variant="outline"
             size="xs"
             onClick={jumpToLatest}
-            className="absolute bottom-5 left-1/2 z-10 -translate-x-1/2 rounded-full bg-panel px-3.5 shadow-md"
+            className="chat-jump"
           >
             <ArrowDown />
             Jump to latest

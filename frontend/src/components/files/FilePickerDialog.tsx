@@ -1,14 +1,15 @@
 import { useEffect, useState } from 'react';
-import { FileText, FolderOpen, Image as ImageIcon, Search } from 'lucide-react';
+import { FileText, FolderOpen, Image as ImageIcon } from 'lucide-react';
 import { flattenUserFilePages, useInfiniteUserFiles } from '../../hooks/useFiles';
 import { formatBytes } from '../../lib/format';
 import type { StorageOrigin, UserFileItem } from '../../types/api';
 import { Button } from '../ui/Button';
 import { DialogHeader } from '../ui/DialogHeader';
-import { Input } from '../ui/Field';
+import { SearchField } from '../ui/Field';
 import { Modal } from '../ui/Modal';
-import { Skeleton } from '../ui/Skeleton';
-import { Tag } from '../ui/Tag';
+import { LoadingState } from '../ui/LoadingState';
+import '../../study-panels.css';
+import './files-study.css';
 
 const ORIGIN_LABELS: Record<StorageOrigin, string> = {
   space_file: 'Space',
@@ -74,69 +75,63 @@ export const FilePickerDialog = ({
   };
 
   return (
-    <Modal open={open} onClose={onClose} ariaLabel="Attach from My Files" className="w-full max-w-lg">
+    <Modal open={open} onClose={onClose} ariaLabel="Attach from My Files" className="study-utility-dialog max-w-xl">
       <DialogHeader
         title="Attach from My Files"
         icon={FolderOpen}
         onClose={onClose}
         closeLabel="Close Attach from My Files dialog"
       />
-      <div className="space-y-3 p-4">
+      <div className="study-utility-body space-y-3">
         <p className="text-small text-muted">Reuse an existing file without uploading it again.</p>
-        <div className="relative">
-          <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted" />
-          <Input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search uploaded files…"
-            aria-label="Search uploaded files"
-            className="pl-9"
-          />
-        </div>
+        <SearchField
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Search uploaded files…"
+          aria-label="Search uploaded files"
+        />
 
-        <div className="max-h-72 overflow-y-auto rounded-bench border border-line">
+        <div className="study-file-picker-head" aria-hidden="true">
+          <span>File</span><span>Source</span>
+        </div>
+        <div className="study-picker-list study-file-picker-list">
           {isPending ? (
-            <div className="space-y-2 p-3">
-              <Skeleton className="h-9 w-full" />
-              <Skeleton className="h-9 w-full" />
-              <Skeleton className="h-9 w-full" />
-            </div>
+            <LoadingState>Loading files…</LoadingState>
           ) : isError ? (
-            <div className="flex items-center justify-between p-4 text-small text-muted">
+            <div className="flex flex-wrap items-center justify-between gap-2 p-4 text-small text-muted" role="alert">
               <span>Could not load your files.</span>
               <Button size="sm" variant="outline" onClick={() => refetch()}>Retry</Button>
             </div>
           ) : items.length === 0 ? (
-            <p className="p-6 text-center text-small text-muted">No matching files found.</p>
+            <p className="study-picker-empty text-small text-muted">No matching files found.</p>
           ) : (
-            <ul className="divide-y divide-line">
+            <ul>
               {items.map((item) => {
-                const disabled = item.is_image && !supportsVision;
                 const checked = Boolean(selectedById[item.id]);
+                const unsupported = item.is_image && !supportsVision;
+                const disabled = unsupported || (!checked && selectedList.length >= maxSelect);
                 return (
                   <li key={item.id}>
-                    <label
-                      className={`flex cursor-pointer items-center gap-3 px-3 py-2.5 text-small hover:bg-surface-secondary/70 ${disabled ? 'cursor-not-allowed opacity-50' : ''}`}
-                    >
+                    <label className="study-picker-row">
                       <input
+                        className="ui-checkbox"
                         type="checkbox"
+                        aria-label={`Select ${item.filename}`}
                         checked={checked}
                         disabled={disabled}
                         onChange={() => toggle(item)}
                       />
-                      {item.is_image ? (
-                        <ImageIcon className="size-4 shrink-0 text-muted" aria-hidden="true" />
-                      ) : (
-                        <FileText className="size-4 shrink-0 text-muted" aria-hidden="true" />
-                      )}
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate font-medium text-ink">{item.filename}</span>
-                        <span className="block text-caption text-muted">
-                          {formatBytes(item.size_bytes)}
+                      <span className="study-picker-icon" aria-hidden="true">
+                        {item.is_image ? <ImageIcon /> : <FileText />}
+                      </span>
+                      <span className="study-picker-file">
+                        <span className="block truncate font-medium text-ink" title={item.filename}>{item.filename}</span>
+                        <span className="block truncate text-caption text-muted">
+                          {unsupported ? 'Requires a model that supports images' : formatBytes(item.size_bytes)}
                           {item.space_name ? ` · ${item.space_name}` : item.session_title ? ` · ${item.session_title}` : ''}
                         </span>
                       </span>
-                      <Tag>{ORIGIN_LABELS[item.origin]}</Tag>
+                      <span className="study-file-picker-origin">{ORIGIN_LABELS[item.origin]}</span>
                     </label>
                   </li>
                 );
@@ -144,7 +139,7 @@ export const FilePickerDialog = ({
             </ul>
           )}
           {hasNextPage && (
-            <div className="border-t border-line bg-surface-secondary/40 p-2 text-center">
+            <div className="study-picker-pagination">
               <Button
                 size="sm"
                 variant="outline"
@@ -157,11 +152,11 @@ export const FilePickerDialog = ({
           )}
         </div>
       </div>
-      <div className="workspace-dialog-footer items-center justify-between gap-3">
-        <span className="text-caption text-muted">
-          {maxSelect > 0 ? `Select up to ${maxSelect} ${maxSelect === 1 ? 'file' : 'files'}` : 'Attachment limit reached'}
+      <div className="workspace-dialog-footer study-utility-actions study-picker-footer">
+        <span className="text-small tabular-nums text-muted" role="status">
+          {maxSelect > 0 ? `${selectedList.length} of ${maxSelect} selected` : 'Attachment limit reached'}
         </span>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button variant="ghost" onClick={onClose}>Cancel</Button>
           <Button variant="primary" onClick={confirm} disabled={selectedList.length === 0}>
             Attach {selectedList.length > 0 ? `(${selectedList.length})` : ''}

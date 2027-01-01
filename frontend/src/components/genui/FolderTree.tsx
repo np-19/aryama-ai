@@ -211,13 +211,14 @@ export function GenUIFolderTree({ entries, rootName = 'project', title }: GenUIF
           <div key={node.path}>
             <button
               type="button"
+              aria-expanded={!isCollapsed}
               onClick={() => setCollapsed((p) => ({ ...p, [node.path]: !p[node.path] }))}
               style={{ paddingLeft: `${8 + depth * 14}px` }}
-              className="flex w-full items-center justify-between gap-2 rounded px-2 py-1 text-left text-caption hover:bg-panel"
+              className="genui-file-record flex w-full items-center justify-between gap-2 rounded px-2 py-1 text-left text-caption hover:bg-[var(--study-preview)]"
             >
               <span className="flex min-w-0 items-center gap-1.5">
                 {isCollapsed ? <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted" /> : <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted" />}
-                {isCollapsed ? <Folder className="h-3.5 w-3.5 shrink-0 text-amber-500" /> : <FolderOpen className="h-3.5 w-3.5 shrink-0 text-amber-500" />}
+                {isCollapsed ? <Folder className="h-3.5 w-3.5 shrink-0 text-[var(--study-ink)]" /> : <FolderOpen className="h-3.5 w-3.5 shrink-0 text-[var(--study-ink)]" />}
                 <span className="truncate font-medium text-ink">{node.name}/</span>
               </span>
               {node.note && <span className="truncate text-caption text-muted">{node.note}</span>}
@@ -245,29 +246,25 @@ export function GenUIFolderTree({ entries, rootName = 'project', title }: GenUIF
     });
 
   return (
-    <div className="genui-stage overflow-hidden">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-surface-secondary/60 px-3 py-2">
+    <div className="genui-workbench">
+      <header className="genui-panel-header">
         <div className="flex items-center gap-2">
-          <FolderTree className="h-4 w-4 text-accent" />
-          <span className="text-small font-semibold text-ink">{title || `${rootName}/`}</span>
+          <FolderTree className="h-4 w-4 text-[var(--study-ink)]" aria-hidden="true" />
+          <h5>{title || `${rootName}/`}</h5>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
-          <div className="inline-flex rounded-md border border-line bg-panel p-0.5">
+          <div className="genui-toggle-strip" role="group" aria-label="Folder view">
             <button
               type="button"
               onClick={() => setMode('visual')}
-              className={`rounded px-2 py-0.5 text-caption font-medium ${
-                mode === 'visual' ? 'bg-accent-fill text-accent-fill-ink' : 'text-muted hover:text-ink'
-              }`}
+              aria-pressed={mode === 'visual'}
             >
               Visual
             </button>
             <button
               type="button"
               onClick={() => setMode('ascii')}
-              className={`rounded px-2 py-0.5 text-caption font-medium ${
-                mode === 'ascii' ? 'bg-accent-fill text-accent-fill-ink' : 'text-muted hover:text-ink'
-              }`}
+              aria-pressed={mode === 'ascii'}
             >
               ASCII
             </button>
@@ -277,7 +274,7 @@ export function GenUIFolderTree({ entries, rootName = 'project', title }: GenUIF
             Copy ASCII
           </Button>
         </div>
-      </div>
+      </header>
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line/70 px-3 py-1.5">
         <div className="relative min-w-[160px] flex-1">

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 import {
   Download,
+  FolderOpen,
   FileText,
   FolderPlus,
   Image as ImageIcon,
@@ -16,15 +17,16 @@ import {
   useDeleteUserFile,
   useInfiniteUserFiles,
 } from '../../hooks/useFiles';
-import { formatBytes, formatRelative } from '../../lib/format';
+import { formatBytes, formatRelative, pluralize } from '../../lib/format';
 import type { StorageOrigin, UserFileItem } from '../../types/api';
+import { Workbench, WorkbenchHeader } from '../layout/Workbench';
 import { Button } from '../ui/Button';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { SearchField, Select } from '../ui/Field';
 import { IconButton } from '../ui/IconButton';
-import { Skeleton } from '../ui/Skeleton';
-import { Tag } from '../ui/Tag';
 import { SaveToSpaceDialog } from './SaveToSpaceDialog';
+import '../spaces/space-study.css';
+import './files-study.css';
 
 const ORIGIN_TABS: Array<{ id: 'all' | StorageOrigin; label: string }> = [
   { id: 'all', label: 'All' },
@@ -83,7 +85,7 @@ export const FilesPage = () => {
   const { items, total, summary } = flattenUserFilePages(data?.pages);
   const used = (summary?.used_bytes ?? 0) + (summary?.pending_bytes ?? 0);
   const quota = summary?.quota_bytes || 1;
-  const pct = Math.min(100, Math.round((used / quota) * 100));
+  const pct = Math.min(100, (used / quota) * 100);
   const selectedSet = new Set(selectedIds);
   const selectedFiles = items.filter((item) => selectedSet.has(item.id));
   const allSelected = items.length > 0 && selectedFiles.length === items.length;
@@ -128,218 +130,243 @@ export const FilesPage = () => {
   };
 
   return (
-    <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-5 px-4 py-6 sm:px-6">
-      <div className="workspace-card space-y-3 p-4">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <div>
-            <h1 className="text-heading font-semibold tracking-[-0.02em] text-ink">Your Files</h1>
-            <p className="text-small text-muted">
-              Manage Space uploads, chat attachments, and generated outputs across your account.
-            </p>
-          </div>
-          {summary && (
-            <p className="font-mono text-small tabular-nums text-ink">
-              {formatBytes(used)} / {formatBytes(summary.quota_bytes)} · {summary.file_count} / {summary.max_files} files
-            </p>
+    <Workbench className="study-directory motion-content">
+        <WorkbenchHeader title="Files" hideTitle description="Space uploads, chat attachments, and generated files." />
+
+        <section className="study-files-browser" aria-label="Files">
+            <div className="study-files-tools">
+              <SearchField
+                value={search}
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  clearSelection();
+                }}
+                placeholder="Search files…"
+                aria-label="Search files"
+              />
+              <Select
+                aria-label="Filter files by source"
+                size="md"
+                value={origin}
+                onChange={(val) => {
+                  setOrigin(String(val) as typeof origin);
+                  clearSelection();
+                }}
+                options={ORIGIN_TABS.map((tab) => ({ value: tab.id, label: tab.id === 'all' ? 'All sources' : tab.label }))}
+              />
+              <Select
+                aria-label="Sort files"
+                size="md"
+                value={sort}
+                onChange={(val) => {
+                  setSort(String(val) as typeof sort);
+                  clearSelection();
+                }}
+                options={SORT_OPTIONS}
+              />
+            </div>
+
+          {selectedFiles.length > 0 && (
+            <div className="study-files-selection">
+              <span role="status">{selectedFiles.length} selected</span>
+              <div>
+                <Button size="sm" variant="ghost" onClick={clearSelection}>Clear</Button>
+                <Button size="sm" variant="danger" onClick={() => setBulkDeleteTargets(selectedFiles)}>
+                  <Trash2 className="size-3.5" aria-hidden="true" />
+                  Delete selected
+                </Button>
+              </div>
+            </div>
           )}
-        </div>
+
+              <table className="study-directory-table study-directory-table--files" role="table" aria-label="File results" aria-busy={isPending}>
+                <colgroup>
+                  <col className="study-files-select-col" /><col /><col className="study-files-source-col" />
+                  <col className="study-files-size-col" /><col className="study-files-date-col" /><col className="study-files-actions-col" />
+                </colgroup>
+                <thead role="rowgroup">
+                  <tr role="row">
+                    <th scope="col">
+                      <input
+                        className="ui-checkbox"
+                        type="checkbox"
+                        aria-label="Select all files"
+                        disabled={items.length === 0}
+                        checked={allSelected}
+                        onChange={toggleAll}
+                      />
+                    </th>
+                    <th scope="col">File</th>
+                    <th scope="col" className="study-files-column-head study-files-source">Source</th>
+                    <th scope="col" className="study-files-column-head study-files-size">Size</th>
+                    <th scope="col" className="study-files-column-head study-files-date">Added</th>
+                    <th scope="col" className="study-files-column-head study-files-actions">Actions</th>
+                  </tr>
+                </thead>
+                <tbody role="rowgroup">
+                  {isPending && (
+                    <tr className="study-files-placeholder">
+                      <td><span className="sr-only" role="status">Loading files…</span><span className="ui-loading-shape" aria-hidden="true" /></td>
+                      <th scope="row"><div className="study-directory-identity" aria-hidden="true">
+                        <span className="study-directory-glyph ui-loading-shape" />
+                        <span className="ui-loading-shape" />
+                      </div></th>
+                      <td className="study-files-source"><span className="ui-loading-shape" aria-hidden="true" /></td>
+                      <td className="study-files-size"><span className="ui-loading-shape" aria-hidden="true" /></td>
+                      <td className="study-files-date"><span className="ui-loading-shape" aria-hidden="true" /></td>
+                      <td className="study-files-actions"><span className="ui-loading-shape" aria-hidden="true" /></td>
+                    </tr>
+                  )}
+                  {isError && !items.length && (
+                    <tr><td colSpan={6} className="study-files-state">
+                      <div className="study-files-message" role="alert">
+                        <p>Could not load your files.</p>
+                        <Button size="sm" variant="outline" onClick={() => refetch()}>Retry</Button>
+                      </div>
+                    </td></tr>
+                  )}
+                  {!isPending && !isError && !items.length && (
+                    <tr><td colSpan={6} className="study-files-state">
+                      <div className="study-files-message">
+                        <FolderOpen aria-hidden="true" />
+                        <div>
+                          <h2>{search.trim() || origin !== 'all' ? 'No matching files' : 'No files yet'}</h2>
+                          <p>{search.trim() || origin !== 'all' ? 'Try a different search or source.' : 'Files you upload or generate will appear here.'}</p>
+                        </div>
+                      </div>
+                    </td></tr>
+                  )}
+                  {items.map((item) => (
+                    <tr key={item.id} role="row" data-selected={selectedSet.has(item.id) || undefined}>
+                      <td>
+                        <input
+                          className="ui-checkbox"
+                          type="checkbox"
+                          aria-label={`Select ${item.filename}`}
+                          checked={selectedSet.has(item.id)}
+                          onChange={() => toggleSelect(item.id)}
+                        />
+                      </td>
+                      <th scope="row">
+                        <div className="study-directory-identity">
+                          <span className="study-directory-glyph">{fileIcon(item)}</span>
+                          <span className="study-directory-name">
+                            <span className="study-directory-title" title={item.filename}>{item.filename}</span>
+                            <span className="study-directory-description study-files-compact-meta">{formatBytes(item.size_bytes)} · {formatRelative(item.created_at)}</span>
+                          </span>
+                        </div>
+                      </th>
+                      <td className="study-files-source">
+                        <span>{ORIGIN_BADGE[item.origin]}</span>
+                        {item.space_id && item.space_name && (
+                          <Link to={`/s/${item.space_id}?tab=sources`} className="study-directory-link">
+                            <span>{item.space_name}</span>
+                          </Link>
+                        )}
+                        {item.session_id && (
+                          <Link to={`/c/${item.session_id}`} className="study-directory-link">
+                            <span>{item.session_title || 'Untitled chat'}</span>
+                          </Link>
+                        )}
+                      </td>
+                      <td className="study-files-size">{formatBytes(item.size_bytes)}</td>
+                      <td className="study-files-date"><time dateTime={item.created_at}>{formatRelative(item.created_at)}</time></td>
+                      <td className="study-files-actions">
+                        <div>
+                      <IconButton
+                        size="sm"
+                        onClick={() => {
+                          void downloadProtectedFile(item.download_path, item.filename)
+                            .catch(() => toast.error('Could not download file.'));
+                        }}
+                        title="Download file"
+                        label={`Download ${item.filename}`}
+                      >
+                        <Download />
+                      </IconButton>
+                      {item.can_save_to_space && (
+                        <IconButton
+                          size="sm"
+                          onClick={() => setSaveTarget(item)}
+                          title="Save to Space"
+                          label={`Save ${item.filename} to Space`}
+                        >
+                          <FolderPlus />
+                        </IconButton>
+                      )}
+                      <IconButton
+                        size="sm"
+                        variant="danger"
+                        onClick={() => setDeleteTarget(item)}
+                        title="Delete file"
+                        label={`Delete ${item.filename}`}
+                      >
+                        <Trash2 />
+                      </IconButton>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            {!isPending && !isError && (
+              <div className="study-directory-footer">
+                <span>{hasNextPage ? `Showing ${items.length} of ${total} files` : `${total} ${total === 1 ? 'file' : 'files'}`}</span>
+                {hasNextPage && <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={isFetchingNextPage}
+                  onClick={() => void fetchNextPage()}
+                >
+                  {isFetchingNextPage ? 'Loading more…' : 'Load more files'}
+                </Button>}
+              </div>
+            )}
+        </section>
 
         {summary && (
-          <>
-            <div className="h-2 w-full overflow-hidden rounded-full bg-surface-tertiary" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Storage quota used">
+          <section className="study-files-storage" aria-labelledby="files-storage-heading">
+            <div className="study-files-storage-overview">
+              <div className="study-files-storage-head">
+                <h2 id="files-storage-heading">Storage</h2>
+                <span>{summary.file_count} of {summary.max_files} files used</span>
+              </div>
+              <p className="study-files-storage-amount">
+                <strong>{formatBytes(used)}</strong>
+                <span>of {formatBytes(summary.quota_bytes)} used</span>
+                <span className="study-files-storage-pct" data-limit={pct >= 90 || undefined}>
+                  {used > 0 && pct < 1 ? '<1%' : `${Math.floor(pct)}%`}
+                </span>
+              </p>
               <div
-                className={`h-full transition-all ${pct >= 90 ? 'bg-danger' : 'bg-accent'}`}
-                style={{ width: `${pct}%` }}
-              />
+                className="study-files-meter"
+                role="progressbar"
+                aria-label="Storage quota used"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={Math.round(pct)}
+                aria-valuetext={`${formatBytes(used)} of ${formatBytes(summary.quota_bytes)} used`}
+                data-limit={pct >= 90 || undefined}
+              >
+                <span style={{ width: `${used > 0 ? Math.max(pct, 1) : 0}%` }} />
+              </div>
             </div>
-            <div className="flex flex-wrap gap-2 text-caption text-muted">
+            <dl className="study-files-storage-breakdown">
               {ORIGIN_TABS.filter((tab) => tab.id !== 'all').map((tab) => {
                 const stat = summary.by_origin[tab.id as StorageOrigin];
+                const bytes = stat?.bytes ?? 0;
+                const count = stat?.count ?? 0;
                 return (
-                  <Tag key={tab.id}>
-                    {tab.label}: {formatBytes(stat?.bytes ?? 0)} ({stat?.count ?? 0})
-                  </Tag>
+                  <div key={tab.id} data-empty={bytes === 0 && count === 0 ? '' : undefined}>
+                    <dt>{tab.label}</dt>
+                    <dd>{formatBytes(bytes)}</dd>
+                    <dd className="study-files-storage-count">{pluralize(count, 'file')}</dd>
+                  </div>
                 );
               })}
-            </div>
-          </>
+            </dl>
+          </section>
         )}
-      </div>
-
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Filter files by source">
-          {ORIGIN_TABS.map((tab) => (
-            <Button
-              key={tab.id}
-              size="sm"
-              variant={origin === tab.id ? 'primary' : 'outline'}
-              onClick={() => {
-                setOrigin(tab.id);
-                clearSelection();
-              }}
-            >
-              {tab.label}
-            </Button>
-          ))}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="w-48 sm:w-56">
-            <SearchField
-              value={search}
-              onChange={(e) => {
-                setSearch(e.target.value);
-                clearSelection();
-              }}
-              placeholder="Search files…"
-              aria-label="Search files"
-            />
-          </div>
-          <div className="w-44 shrink-0">
-            <Select
-              aria-label="Sort files"
-              size="md"
-              value={sort}
-              onChange={(val) => {
-                setSort(String(val) as typeof sort);
-                clearSelection();
-              }}
-              options={SORT_OPTIONS}
-            />
-          </div>
-        </div>
-      </div>
-
-      {selectedFiles.length > 0 && (
-        <div className="flex items-center justify-between rounded-bench border border-line-strong bg-panel px-3 py-2">
-          <span className="text-small font-medium text-ink">
-            {selectedFiles.length} selected
-          </span>
-          <div className="flex items-center gap-2">
-            <Button size="sm" variant="ghost" onClick={clearSelection}>Clear</Button>
-            <Button size="sm" variant="danger" onClick={() => setBulkDeleteTargets(selectedFiles)}>
-              <Trash2 className="size-3.5" aria-hidden="true" />
-              Delete selected
-            </Button>
-          </div>
-        </div>
-      )}
-
-      <div className="workspace-card overflow-hidden">
-        {isPending ? (
-          <div className="space-y-2 p-4">
-            <Skeleton className="h-11 w-full" />
-            <Skeleton className="h-11 w-full" />
-            <Skeleton className="h-11 w-full" />
-          </div>
-        ) : isError ? (
-          <div className="flex items-center justify-between p-6 text-small text-muted">
-            <span>Could not load your files.</span>
-            <Button size="sm" variant="outline" onClick={() => refetch()}>Retry</Button>
-          </div>
-        ) : items.length === 0 ? (
-          <p className="p-8 text-center text-small text-muted">
-            No uploaded files match this view.
-          </p>
-        ) : (
-          <ul className="divide-y divide-line">
-            <li className="flex items-center gap-3 bg-surface-secondary/50 px-3 py-2 text-caption font-medium text-muted">
-              <input
-                type="checkbox"
-                aria-label="Select all files"
-                checked={allSelected}
-                onChange={toggleAll}
-              />
-              <span className="flex-1">File</span>
-              <span className="hidden sm:inline">Size</span>
-            </li>
-            {items.map((item) => (
-              <li key={item.id} className="workspace-list-row justify-between gap-3 px-3 py-2.5">
-                <div className="flex min-w-0 flex-1 items-center gap-3">
-                  <input
-                    type="checkbox"
-                    aria-label={`Select ${item.filename}`}
-                    checked={selectedSet.has(item.id)}
-                    onChange={() => toggleSelect(item.id)}
-                  />
-                  <span className="workspace-row-glyph">{fileIcon(item)}</span>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <p className="truncate text-small font-medium text-ink" title={item.filename}>
-                        {item.filename}
-                      </p>
-                      <Tag>{ORIGIN_BADGE[item.origin]}</Tag>
-                    </div>
-                    <p className="meta flex flex-wrap items-center gap-x-2 text-caption text-note">
-                      <span>{formatBytes(item.size_bytes)}</span>
-                      <span>· {formatRelative(item.created_at)}</span>
-                      {item.space_id && item.space_name && (
-                        <Link to={`/s/${item.space_id}?tab=sources`} className="underline hover:text-ink">
-                          Space: {item.space_name}
-                        </Link>
-                      )}
-                      {item.session_id && (
-                        <Link to={`/c/${item.session_id}`} className="underline hover:text-ink">
-                          Chat: {item.session_title || 'Untitled chat'}
-                        </Link>
-                      )}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex shrink-0 items-center gap-1">
-                  <IconButton
-                    size="sm"
-                    onClick={() => {
-                      void downloadProtectedFile(item.download_path, item.filename)
-                        .catch(() => toast.error('Could not download file.'));
-                    }}
-                    title="Download file"
-                    label={`Download ${item.filename}`}
-                  >
-                    <Download />
-                  </IconButton>
-                  {item.can_save_to_space && (
-                    <IconButton
-                      size="sm"
-                      onClick={() => setSaveTarget(item)}
-                      title="Save to Space"
-                      label={`Save ${item.filename} to Space`}
-                    >
-                      <FolderPlus />
-                    </IconButton>
-                  )}
-                  <IconButton
-                    size="sm"
-                    variant="danger"
-                    onClick={() => setDeleteTarget(item)}
-                    title="Delete file"
-                    label={`Delete ${item.filename}`}
-                  >
-                    <Trash2 />
-                  </IconButton>
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
-        {hasNextPage && (
-          <div className="flex items-center justify-between border-t border-line bg-surface-secondary/40 px-3 py-2.5">
-            <span className="text-caption tabular-nums text-muted">
-              Showing {items.length} of {total} files
-            </span>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={isFetchingNextPage}
-              onClick={() => void fetchNextPage()}
-            >
-              {isFetchingNextPage ? 'Loading more…' : 'Load more files'}
-            </Button>
-          </div>
-        )}
-      </div>
-
       <SaveToSpaceDialog file={saveTarget} onClose={() => setSaveTarget(null)} />
 
       <ConfirmDialog
@@ -365,6 +392,6 @@ export const FilesPage = () => {
         description={`${bulkDeleteTargets.slice(0, 3).map((item) => item.filename).join(', ')}${bulkDeleteTargets.length > 3 ? ` and ${bulkDeleteTargets.length - 3} more` : ''}. Space files are removed from their Spaces. Chat messages are kept.`}
         confirmLabel="Delete files"
       />
-    </div>
+    </Workbench>
   );
 };

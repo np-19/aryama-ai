@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { FileText } from 'lucide-react';
+import { Download, FileText, Maximize2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { CircleProgress } from '../ui/CircleProgress';
 import { PlainButton } from '../ui/ListRow';
@@ -90,10 +90,10 @@ export function MessageAttachment({ attachment, onPreview }: MessageAttachmentPr
 
   if (attachment.deleted) {
     return (
-      <div className="chat-air-att-pill opacity-70" title={`${name} was deleted`}>
+      <div className="chat-attachment" data-state="removed" title={`${name} was deleted`}>
         <FileText className="size-3.5 shrink-0 text-muted" />
-        <span className="max-w-[180px] truncate font-mono text-caption text-muted line-through">{name}</span>
-        <span className="meta text-caption text-faint">Removed</span>
+        <span className="chat-attachment-name line-through">{name}</span>
+        <span className="text-caption text-muted">Removed</span>
       </div>
     );
   }
@@ -112,11 +112,12 @@ export function MessageAttachment({ attachment, onPreview }: MessageAttachmentPr
     return (
       <PlainButton
         onClick={openPreview}
-        className="chat-air-att-pill p-1 pr-3 text-left"
+        className="chat-attachment"
         title={`Preview ${name}`}
       >
-        <img src={previewUrl} alt="" className="size-7 shrink-0 rounded-full object-cover" />
-        <span className="max-w-[160px] truncate font-mono text-caption text-ink">{name}</span>
+        <img src={previewUrl} alt="" className="size-7 shrink-0 rounded-sm object-cover" />
+        <span className="chat-attachment-name">{name}</span>
+        <Maximize2 aria-hidden="true" className="size-3.5 shrink-0 text-muted" />
         {attachment.uploading && (
           <CircleProgress value={null} size={14} strokeWidth={2} label={`Uploading ${name}`} />
         )}
@@ -141,24 +142,25 @@ export function MessageAttachment({ attachment, onPreview }: MessageAttachmentPr
       <PlainButton
         onClick={download}
         disabled={downloading}
-        className="chat-air-att-pill"
+        className="chat-attachment"
         title={`Download ${name}`}
       >
         <FileText className="size-3.5 shrink-0 text-muted" />
-        <span className="max-w-[180px] truncate font-mono text-caption text-ink">{name}</span>
+        <span className="chat-attachment-name">{name}</span>
         {attachment.size ? <span className="meta text-caption text-faint">{formatBytes(attachment.size)}</span> : null}
+        <Download aria-hidden="true" className="size-3.5 shrink-0 text-muted" />
       </PlainButton>
     );
   }
 
   return (
-    <div className="chat-air-att-pill" title={name}>
+    <div className="chat-attachment" title={name}>
       {attachment.uploading ? (
         <CircleProgress value={null} size={14} strokeWidth={2} label={`Uploading ${name}`} />
       ) : (
         <FileText className="size-3.5 shrink-0 text-muted" />
       )}
-      <span className="max-w-[180px] truncate font-mono text-caption text-ink">{name}</span>
+      <span className="chat-attachment-name">{name}</span>
       {attachment.size ? <span className="meta text-caption text-faint">{formatBytes(attachment.size)}</span> : null}
     </div>
   );

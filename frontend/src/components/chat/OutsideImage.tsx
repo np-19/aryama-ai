@@ -37,13 +37,15 @@ export function OutsideImage({ src, alt, className, previewRef, children }: Outs
         if (event.detail === 0) requestAnimationFrame(() => previewRef?.current?.focus());
       }}
       className={cn(
-        'flex min-h-18 w-full max-w-full flex-col items-center justify-center gap-1 rounded-bench border border-line bg-panel px-3 py-4 text-center text-small text-muted hover:bg-hover hover:text-ink',
+        'chat-external-image',
         className
       )}
     >
       <ImageIcon className="size-4" aria-hidden="true" />
-      <span className="max-w-full break-words">{alt ? `Show image: ${alt}` : 'Show image'}</span>
-      {host ? <span className="text-caption break-all">from {host}</span> : null}
+      <span>
+        <strong>{alt ? `Show image: ${alt}` : 'Show image'}</strong>
+        {host ? <span className="block text-caption break-all">from {host}</span> : null}
+      </span>
     </PlainButton>
   );
 }

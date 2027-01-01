@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { type ReactNode, useRef } from 'react';
 import { Trash2 } from 'lucide-react';
 import { Modal } from './Modal';
 import { Button } from './Button';
@@ -25,22 +25,26 @@ export const ConfirmDialog = ({
   busy = false,
   onConfirm,
   onClose
-}: ConfirmDialogProps) => (
-  <Modal open={open} onClose={onClose} ariaLabel={title} className="max-w-sm">
-    <header className="workspace-dialog-header py-2">
-      <Trash2 aria-hidden="true" className="size-4 shrink-0 text-danger" />
-      <h2 className="break-words">{title}</h2>
-    </header>
-    <p className="px-4 py-4 text-body text-muted">
-      {description && <>{description} </>}This can’t be undone.
-    </p>
-    <div className="workspace-dialog-footer justify-end!">
-      <Button variant="outline" size="lg" onClick={onClose}>
-        Cancel
-      </Button>
-      <Button variant="danger" size="lg" onClick={onConfirm} disabled={busy}>
-        {busy ? 'Deleting…' : confirmLabel}
-      </Button>
-    </div>
-  </Modal>
-);
+}: ConfirmDialogProps) => {
+  const cancelRef = useRef<HTMLButtonElement>(null);
+
+  return (
+    <Modal open={open} onClose={onClose} ariaLabel={title} initialFocusRef={cancelRef} className="ui-confirm max-w-sm">
+      <header className="ui-confirm-header">
+        <Trash2 aria-hidden="true" className="size-5 shrink-0 text-danger" />
+        <h2>{title}</h2>
+      </header>
+      <p className="ui-confirm-copy">
+        {description && <>{description} </>}This can’t be undone.
+      </p>
+      <div className="ui-confirm-actions">
+        <Button ref={cancelRef} variant="outline" size="lg" onClick={onClose}>
+          Cancel
+        </Button>
+        <Button variant="danger" size="lg" onClick={onConfirm} disabled={busy}>
+          {busy ? 'Deleting…' : confirmLabel}
+        </Button>
+      </div>
+    </Modal>
+  );
+};

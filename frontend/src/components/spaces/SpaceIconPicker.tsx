@@ -1,5 +1,6 @@
 import { useId } from 'react';
 import { getSpaceIcon, SPACE_ICONS } from '../../lib/spaceIcons';
+import { SpaceIcon } from './SpaceIcon';
 
 export interface SpaceIconPickerProps {
   value?: string | null;
@@ -12,11 +13,8 @@ export const SpaceIconPicker = ({ value, onChange }: SpaceIconPickerProps) => {
 
   return (
     <fieldset className="space-icon-picker min-w-0">
-      <legend className="sr-only">Space icon</legend>
-      <div className="mb-2 flex items-baseline justify-between gap-2" aria-hidden="true">
-        <span className="workspace-field-label">Space icon</span>
-        <span className="workspace-field-hint">{selected.label}</span>
-      </div>
+      <legend className="workspace-field-label">Space icon</legend>
+      <p className="study-icon-current"><span aria-hidden="true">Selected: </span>{selected.label}</p>
       <div className="space-icon-options">
         {SPACE_ICONS.map((option) => (
           <label className="space-icon-option" key={option.id} title={option.label}>
@@ -30,7 +28,7 @@ export const SpaceIconPicker = ({ value, onChange }: SpaceIconPickerProps) => {
               className="sr-only"
             />
             <span className="space-icon-tile">
-              <option.Icon aria-hidden="true" />
+              <SpaceIcon name={option.id} />
             </span>
           </label>
         ))}

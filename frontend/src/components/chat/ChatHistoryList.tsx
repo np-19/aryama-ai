@@ -39,15 +39,15 @@ export const ChatHistoryList = ({
   const remove = useDeleteSession();
 
   return (
-    <ul>
+    <ul className="chat-history-list">
       {sessions.map((chat) => {
         const title = chat.title || 'Untitled chat';
         const timestamp = chat.updated_at || chat.created_at;
         return (
-          <li key={chat.id} className="workspace-list-row group">
+          <li key={chat.id} className="chat-history-row">
             {editing?.id === chat.id ? (
               <form
-                className="flex min-w-0 flex-1 items-center gap-2 p-2"
+                className="chat-history-edit"
                 onSubmit={(event) => {
                   event.preventDefault();
                   const value = editing.title.trim();
@@ -82,6 +82,7 @@ export const ChatHistoryList = ({
                 <IconButton
                   type="submit"
                   label="Save title"
+                  className="chat-save-title"
                   disabled={!editing.title.trim() || rename.isPending}
                 >
                   <Check />
@@ -94,26 +95,20 @@ export const ChatHistoryList = ({
               <>
                 <Link
                   to={`/c/${chat.id}`}
-                  className="workspace-list-link"
+                  className="chat-history-link"
                   state={{ spaceId: chat.space_id || spaceId, spaceName: chat.space_name || spaceName }}
                 >
-                  <span className="workspace-row-glyph">
-                    <MessageCircle aria-hidden="true" />
-                  </span>
-                  <span className="min-w-0 flex-1">
+                  <MessageCircle aria-hidden="true" />
+                  <span className="chat-history-info">
                     <span className="block truncate text-small font-medium">{title}</span>
+                    {timestamp && (
+                      <time dateTime={timestamp} title={formatDateTime(timestamp)}>
+                        {formatRelative(timestamp)}
+                      </time>
+                    )}
                   </span>
-                  {timestamp && (
-                    <time
-                      dateTime={timestamp}
-                      title={formatDateTime(timestamp)}
-                      className="shrink-0 font-mono text-caption tabular-nums text-muted"
-                    >
-                      {formatRelative(timestamp)}
-                    </time>
-                  )}
                 </Link>
-                <div className="shrink-0 pr-1.5 transition-opacity sm:pr-2 sm:opacity-60 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
+                <div className="chat-history-actions">
                   <ChatActionsMenu
                     size="sm"
                     title={title}

@@ -1,8 +1,10 @@
 import { useCallback, useRef } from 'react';
-import { ExternalLink, X } from 'lucide-react';
+import { ExternalLink, Image, X } from 'lucide-react';
 import { Modal } from '../ui/Modal';
 import { useUIStore } from '../../store/useUIStore';
 import { IconButton } from '../ui/IconButton';
+import { Kbd } from '../ui/Kbd';
+import './lightbox.css';
 
 export const Lightbox = () => {
   const lightboxUrl = useUIStore((state) => state.lightboxUrl) as string | null;
@@ -20,11 +22,22 @@ export const Lightbox = () => {
       open={Boolean(lightboxUrl)}
       onClose={close}
       ariaLabel="Artifact preview"
-      scrimClassName="bg-black/85"
-      className="max-w-[min(1100px,94vw)] border-line-strong p-0"
+      className="workspace-lightbox"
     >
-      <div className="flex items-center justify-between gap-3 border-b border-line bg-panel px-3 py-2">
-        <span className="label">Artifact preview</span>
+      <header className="workspace-lightbox-header">
+        <Image size={18} aria-hidden="true" />
+        <h2>Artifact preview</h2>
+        <IconButton onClick={close} label="Close preview" title="Close preview">
+          <X />
+        </IconButton>
+      </header>
+
+      <div className="workspace-lightbox-stage">
+        {displayUrl && <img src={displayUrl} alt="Image preview" />}
+      </div>
+
+      <footer className="workspace-lightbox-footer">
+        <span className="flex items-center gap-2"><Kbd>Esc</Kbd> Close</span>
         <div className="flex shrink-0 items-center gap-1">
           {displayUrl && (
             <a
@@ -32,40 +45,14 @@ export const Lightbox = () => {
               target="_blank"
               rel="noreferrer"
               aria-label="Open original"
-              className="flex min-h-9 items-center gap-1.5 whitespace-nowrap px-2 text-small font-medium text-muted transition-colors hover:bg-hover hover:text-ink"
+              className="workspace-lightbox-original"
             >
               <ExternalLink className="size-3" aria-hidden="true" />
               <span>Open original</span>
             </a>
           )}
-          <IconButton
-            onClick={close}
-            label="Close preview"
-            title="Close preview"
-          >
-            <X />
-          </IconButton>
         </div>
-      </div>
-
-      <div className="flex max-h-[78vh] min-h-[180px] items-center justify-center overflow-auto bg-code-bg p-2">
-        {displayUrl && (
-          <img
-            src={displayUrl}
-            alt="Image preview"
-            className="max-h-[74vh] w-auto max-w-full object-contain"
-          />
-        )}
-      </div>
-
-      <div className="flex items-center justify-between border-t border-line bg-panel px-3 py-1.5">
-        <span className="font-mono text-caption uppercase tracking-[0.12em] text-note">
-          Image
-        </span>
-        <span className="font-mono text-caption uppercase tracking-[0.1em] text-note">
-          Esc to close
-        </span>
-      </div>
+      </footer>
     </Modal>
   );
 };

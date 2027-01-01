@@ -20,7 +20,7 @@ export const SpaceInstructionsField = ({ id, value, onChange, rows, optional }: 
   const Label = mode === 'edit' ? 'label' : 'span';
 
   return (
-    <div className="workspace-field-row">
+    <section className="study-space-instructions" aria-label="Space instructions">
       <div className="workspace-field-row-header">
         <Label htmlFor={mode === 'edit' ? id : undefined} className="workspace-field-label">
           Instructions{optional && <> <span className="workspace-field-optional">(optional)</span></>}
@@ -67,6 +67,6 @@ export const SpaceInstructionsField = ({ id, value, onChange, rows, optional }: 
       <p id={hintId} className="workspace-field-hint">
         Aryama follows these instructions in every chat started in this Space. Up to {MAX_SPACE_INSTRUCTION_LENGTH.toLocaleString('en-US')} characters.
       </p>
-    </div>
+    </section>
   );
 };

@@ -4,6 +4,7 @@ import { ArrowRight, CornerDownLeft, Eye, EyeOff } from 'lucide-react';
 import { toast } from 'sonner';
 import { AuthAlert, AuthField, AuthLayout } from './AuthLayout';
 import { Button } from '../ui/Button';
+import { IconButton } from '../ui/IconButton';
 import { Spinner } from '../ui/Spinner';
 import { useLogin } from '../../hooks/useAuth';
 import { safeReturnPath } from '../../lib/constants';
@@ -111,7 +112,7 @@ export const Login = () => {
         : 'Your chats, files and memory are saved to your account.'}
       routeState={routeState}
     >
-      <form method="post" onSubmit={handleSubmit} className="space-y-3.5" noValidate>
+      <form method="post" onSubmit={handleSubmit} className="auth-entry-form" noValidate>
         {formError && <AuthAlert>{formError}</AuthAlert>}
 
         {sessionStorage.getItem('bench.pendingPrompt') && (
@@ -159,14 +160,14 @@ export const Login = () => {
           autoComplete="current-password"
           required
           trailing={
-            <button
-              type="button"
+            <IconButton
+              size="sm"
               className="auth-input-eye"
               onClick={() => setShowPassword((value) => !value)}
-              aria-label={showPassword ? 'Hide password' : 'Show password'}
+              label={showPassword ? 'Hide password' : 'Show password'}
             >
               {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
-            </button>
+            </IconButton>
           }
         />
 

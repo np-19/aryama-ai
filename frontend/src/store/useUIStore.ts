@@ -1,20 +1,12 @@
 import { create } from 'zustand';
 import { INSPECTOR_OVERLAY_QUERY, MOBILE_QUERY } from '../lib/constants';
-import { getStoredThemeMode, THEME_KEY, type ThemeMode } from '../lib/theme';
+import { getStartupThemeMode, THEME_KEY, type ThemeMode } from '../lib/theme';
 import {
-  ACCENT_KEY,
-  APP_PALETTE_KEY,
-  DEFAULT_ACCENT,
   DEFAULT_TEXT_SIZE,
   TEXT_SIZE_KEY,
-  isAccent,
-  isPalette,
   isTextSize,
-  readPalettePref,
   readPref,
   writePalettePref,
-  type Accent,
-  type AppPalette,
   type TextSize
 } from '../lib/palette';
 
@@ -45,10 +37,6 @@ export interface UIState {
   themeMode: ThemeMode;
   setThemeMode: (themeMode: ThemeMode) => void;
 
-  appPalette: AppPalette;
-  setAppPalette: (value: string) => void;
-  accent: Accent;
-  setAccent: (value: string) => void;
   textSize: TextSize;
   setTextSize: (value: string) => void;
 
@@ -125,11 +113,8 @@ const panelOpening = (panel: 'sidebar' | 'inspector', query: string): Partial<UI
     ? closeWorkspaceOverlays(panel)
     : {};
 
-const initialSidebarOpen =
-  typeof window !== 'undefined' ? window.matchMedia('(min-width: 768px)').matches : true;
-
 export const useUIStore = create<UIState>((set, get) => ({
-  themeMode: getStoredThemeMode(),
+  themeMode: getStartupThemeMode(),
   setThemeMode: (themeMode) => {
     try {
       localStorage.setItem(THEME_KEY, themeMode);
@@ -139,18 +124,6 @@ export const useUIStore = create<UIState>((set, get) => ({
     set({ themeMode });
   },
 
-  appPalette: readPalettePref(APP_PALETTE_KEY),
-  setAppPalette: (value) => {
-    if (!isPalette(value)) return;
-    writePalettePref(APP_PALETTE_KEY, value);
-    set({ appPalette: value });
-  },
-  accent: readPref(ACCENT_KEY, isAccent, DEFAULT_ACCENT),
-  setAccent: (value) => {
-    if (!isAccent(value)) return;
-    writePalettePref(ACCENT_KEY, value);
-    set({ accent: value });
-  },
   textSize: readPref(TEXT_SIZE_KEY, isTextSize, DEFAULT_TEXT_SIZE),
   setTextSize: (value) => {
     if (!isTextSize(value)) return;
@@ -158,7 +131,7 @@ export const useUIStore = create<UIState>((set, get) => ({
     set({ textSize: value });
   },
 
-  sidebarOpen: initialSidebarOpen,
+  sidebarOpen: false,
   closeWorkspaceOverlays: () => set(closeWorkspaceOverlays()),
   setSidebarOpen: (sidebarOpen) =>
     set({
@@ -183,7 +156,7 @@ export const useUIStore = create<UIState>((set, get) => ({
   toggleInspector: (tab) => {
     const { inspectorTab, lastInspectorTab } = get();
     const target = tab || lastInspectorTab;
-    get().setInspectorTab(inspectorTab === target ? null : target);
+    get().setInspectorTab(inspectorTab && (!tab || inspectorTab === target) ? null : target);
   },
   closeInspector: () => get().setInspectorTab(null),
 

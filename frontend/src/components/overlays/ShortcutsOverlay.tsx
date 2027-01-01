@@ -21,7 +21,7 @@ const GROUPS: ShortcutGroup[] = [
     label: 'Navigation',
     items: [
       { keys: keys('mod', 'K'), label: 'Search Spaces, chats, and commands' },
-      { keys: keys('mod', 'B'), label: 'Toggle sidebar' },
+      { keys: keys('mod', 'B'), label: 'Open or close navigation on small screens' },
       { keys: keys('mod', 'J'), label: 'Toggle inspector' },
       { keys: keys('mod', 'shift', 'O'), label: 'Quick Chat' },
       { keys: keys('mod', 'shift', 'M'), label: 'Switch model' }
@@ -71,15 +71,15 @@ export const ShortcutsOverlay = () => {
 
       <div className="workspace-shortcuts-body">
         {groups.map((group) => (
-          <section key={group.label} className="mb-5 last:mb-0">
+          <section key={group.label} className="workspace-shortcut-group">
             <h3>{group.label}</h3>
-            <dl className="mt-2 space-y-1.5">
+            <dl>
               {group.items.map((item) => (
                 <div
                   key={item.label}
                   className="workspace-shortcut-row"
                 >
-                  <dt className="text-small text-muted">{item.label}</dt>
+                  <dt>{item.label}</dt>
                   <dd className="flex shrink-0 items-center gap-1">
                     {item.keys.map((key) => (
                       <Kbd key={key}>{key}</Kbd>
@@ -92,7 +92,9 @@ export const ShortcutsOverlay = () => {
         ))}
       </div>
 
-      <footer className="workspace-dialog-footer"><span><Kbd>Esc</Kbd> Close</span></footer>
+      <footer className="workspace-dialog-footer workspace-shortcuts-footer">
+        <span><Kbd>Esc</Kbd> Close</span>
+      </footer>
     </Modal>
   );
 };

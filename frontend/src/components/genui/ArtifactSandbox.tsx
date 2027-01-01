@@ -66,7 +66,7 @@ html, body {
   padding: 0;
   background: ${inline ? 'transparent' : 'var(--bg)'};
   color: var(--ink);
-  font-family: "Overpass", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-family: "Instrument Sans", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   line-height: 1.5;
 }
 body { padding: ${inline ? '14px' : '16px'}; }
@@ -167,7 +167,7 @@ export default function ArtifactSandbox({ artifact, inline = false, onExpand }: 
       win.postMessage({ source: 'aryama-host', type: 'theme', vars: next.vars, isDark: next.isDark }, '*');
     };
     const observer = new MutationObserver(syncTheme);
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-accent'] });
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
     return () => observer.disconnect();
   }, []);
 
@@ -194,14 +194,15 @@ export default function ArtifactSandbox({ artifact, inline = false, onExpand }: 
 
   if (inline) {
     return (
-      <div className="group relative my-4 min-w-0 overflow-hidden rounded-[14px] border border-line/90 bg-panel">
-        {onExpand && (
-          <div className="genui-actions absolute right-3 top-3 z-10 opacity-75 transition-opacity hover:opacity-100 focus-within:opacity-100">
+      <section className="genui-workbench my-4">
+        <header className="genui-panel-header">
+          <h4>{artifact.title || 'Interactive artifact'}</h4>
+          {onExpand && (
             <IconButton size="sm" label="Open in side panel" onClick={onExpand}>
               <Expand className="size-3.5" />
             </IconButton>
-          </div>
-        )}
+          )}
+        </header>
         {runtimeError && (
           <div className="flex items-center justify-between gap-2 border-b border-warning/35 bg-warning/10 px-3 py-2 text-small text-ink">
             <div className="flex min-w-0 items-center gap-2">
@@ -230,7 +231,7 @@ export default function ArtifactSandbox({ artifact, inline = false, onExpand }: 
           style={{ height: inlineHeight }}
           className="block w-full border-0 bg-transparent"
         />
-      </div>
+      </section>
     );
   }
 

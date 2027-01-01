@@ -44,11 +44,11 @@ export const Brand = ({
         className
       )}
     >
-      <span className="aryama-brand-mark size-6 shrink-0" aria-hidden="true" />
+      <span className="aryama-brand-mark size-5 shrink-0" aria-hidden="true" />
       {showWordmark && (
         <span
           className={cn(
-            'text-title font-bold leading-none tracking-[-0.035em]',
+            'font-serif text-[calc(25px*var(--fs))] font-normal leading-none tracking-[-0.02em]',
             wordmarkClassName
           )}
         >

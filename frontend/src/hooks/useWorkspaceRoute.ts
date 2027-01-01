@@ -5,7 +5,7 @@ import { useActiveSession, type ActiveSessionState } from './useActiveSession';
 import { useSessionDetail } from './useSessions';
 import { useSpaces, type SpaceListItem } from './useSpaces';
 
-export type WorkspaceRouteKind = 'saved-chat' | 'space' | 'quick-history' | 'spaces' | 'files';
+export type WorkspaceRouteKind = 'dashboard' | 'saved-chat' | 'space' | 'quick-history' | 'spaces' | 'files';
 
 interface WorkspaceLocationState {
   spaceId?: string | null;
@@ -31,6 +31,8 @@ export const useWorkspaceRoute = (): WorkspaceRouteResult => {
   const session = useActiveSession();
   const spacePage = useMatch('/s/:spaceId');
   const filesPage = useMatch('/files');
+  const spacesPage = useMatch('/spaces');
+  const dashboardPage = useMatch('/');
   const quickPage = useMatch(QUICK_CHAT_PATH);
   const sessionQuery = useSessionDetail(session.sessionId, { enabled: session.enabled });
   const savedChat = sessionQuery.data?.session;
@@ -46,7 +48,11 @@ export const useWorkspaceRoute = (): WorkspaceRouteResult => {
         ? 'files'
         : quickPage
           ? 'quick-history'
-          : 'spaces';
+          : spacesPage
+            ? 'spaces'
+            : dashboardPage
+              ? 'dashboard'
+              : 'spaces';
 
   const chatTurn = useChatTurn({
     sessionId: session.sessionId,

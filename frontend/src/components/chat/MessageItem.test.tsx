@@ -127,6 +127,18 @@ it('shows workspace outputs with authorized download paths only', () => {
   expect(screen.queryByTitle('Download 1.xlsx')).toBeNull();
 });
 
+it('places the model display name at the right end of the reply footer', () => {
+  const { container } = render(<MessageItem
+    message={{ id: 'reply', role: 'model', content: 'Done', tools: [], images: [], createdAt: null, model: 'gemini-3.5-flash-lite' }}
+    modelLabel="Gemini 3.5 Flash Lite"
+  />);
+
+  const footer = container.querySelector('.chat-air-footer');
+  expect(footer).toHaveTextContent('Gemini 3.5 Flash Lite');
+  expect(container.querySelector('.chat-turn-label')).not.toHaveTextContent('Gemini 3.5 Flash Lite');
+  expect(screen.queryByText('gemini-3.5-flash-lite')).not.toBeInTheDocument();
+});
+
 it('shows circular progress on uploading user attachments', () => {
   render(
     <MessageItem

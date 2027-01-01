@@ -41,10 +41,13 @@ export function ComposerAttachMenu({
         open={open && !isStreaming}
         anchorRef={anchorRef}
         panelRef={panelRef}
-        width={224}
-        height={92}
-        className="p-1"
+        width={256}
+        height={152}
+        className="chat-popover w-64"
       >
+        <p className="chat-popover-heading">
+          Attach files <span>{attachmentCount} / {MAX_UPLOAD_FILES}</span>
+        </p>
         <div role="menu" aria-label="Attach options">
           <ListRow
             role="menuitem"

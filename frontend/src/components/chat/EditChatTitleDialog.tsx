@@ -1,7 +1,9 @@
 import { useId, useRef, useState, type FormEvent } from 'react';
+import { Pencil } from 'lucide-react';
 import { toast } from 'sonner';
 import { useRenameSession } from '../../hooks/useSessions';
 import { Button } from '../ui/Button';
+import { DialogHeader } from '../ui/DialogHeader';
 import { FieldLabel, Input } from '../ui/Field';
 import { Modal } from '../ui/Modal';
 
@@ -41,9 +43,14 @@ export const EditChatTitleDialog = ({ chat, open, onClose }: EditChatTitleDialog
 
   return (
     <Modal open={open} onClose={close} initialFocusRef={inputRef} ariaLabel="Edit chat title" className="max-w-md">
-      <form onSubmit={save} className="space-y-4 p-4">
-        <h2 className="text-title font-semibold">Edit chat title</h2>
-        <div>
+      <form onSubmit={save} className="chat-confirm-form">
+        <DialogHeader
+          title="Edit chat title"
+          icon={Pencil}
+          closeLabel="Close edit chat title dialog"
+          onClose={close}
+        />
+        <div className="chat-confirm-body">
           <FieldLabel htmlFor={inputId}>Title</FieldLabel>
           <Input
             id={inputId}
@@ -55,12 +62,12 @@ export const EditChatTitleDialog = ({ chat, open, onClose }: EditChatTitleDialog
             readOnly={rename.isPending}
           />
         </div>
-        <div className="flex justify-end gap-2">
-          <Button variant="ghost" onClick={close} disabled={rename.isPending}>Cancel</Button>
-          <Button type="submit" variant="primary" disabled={!title.trim() || rename.isPending}>
+        <footer className="chat-confirm-footer">
+          <Button variant="outline" onClick={close} disabled={rename.isPending}>Cancel</Button>
+          <Button type="submit" variant="primary" className="study-action" disabled={!title.trim() || rename.isPending}>
             {rename.isPending ? 'Saving…' : 'Save'}
           </Button>
-        </div>
+        </footer>
       </form>
     </Modal>
   );

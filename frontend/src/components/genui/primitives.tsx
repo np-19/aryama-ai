@@ -12,7 +12,7 @@ export interface GenUIMetricProps {
 
 export function GenUIMetric({ label, value, detail }: GenUIMetricProps) {
   return (
-    <div className="genui-metric">
+    <div className="genui-metric genui-metric-record">
       <div className="min-w-0 text-caption font-medium leading-snug text-muted">{label}</div>
       <div className="mt-1 text-figure font-semibold leading-tight tracking-[-0.02em] tabular-nums text-ink">
         {String(value ?? '')}
@@ -143,7 +143,7 @@ export function GenUISegmented({ label, options, value, onChange }: GenUISegment
       <div
         role="group"
         aria-label={label || undefined}
-        className="inline-flex w-fit max-w-full flex-wrap gap-1 rounded-[10px] border border-line/80 bg-surface-secondary p-1"
+        className="genui-toggle-strip w-fit flex-wrap"
       >
         {options.map((opt) => {
           const active = value === opt.value;
@@ -153,12 +153,6 @@ export function GenUISegmented({ label, options, value, onChange }: GenUISegment
               type="button"
               aria-pressed={active}
               onClick={() => onChange(opt.value)}
-              className={cn(
-                'rounded-[7px] px-3 py-1.5 text-small transition-colors',
-                active
-                  ? 'bg-accent-fill font-medium text-accent-fill-ink shadow-xs'
-                  : 'text-muted hover:bg-hover hover:text-ink'
-              )}
             >
               {opt.label}
             </button>
@@ -182,7 +176,7 @@ export function GenUIStepper({ label, value, min, max, step, onChange }: GenUISt
   return (
     <div className="flex items-center justify-between gap-3 py-0.5">
       <span className="text-small font-medium text-ink">{label}</span>
-      <div className="inline-flex items-center gap-0.5 rounded-bench border border-line bg-canvas p-0.5">
+      <div className="genui-toggle-strip items-center">
         <button
           type="button"
           aria-label={`Decrease ${label}`}
@@ -223,10 +217,10 @@ export function GenUITable({
   firstColumnHeader = false
 }: GenUITableProps) {
   return (
-    <div className={cn('genui-stage overflow-x-auto', maxHeightClass)}>
+    <div className={cn('genui-table', maxHeightClass)}>
       <table className="w-full text-left text-small tabular-nums">
         {headers && headers.length > 0 ? (
-          <thead className="border-b border-line bg-surface-secondary/50">
+          <thead>
             <tr>
               {headers.map((h, i) => (
                 <th key={i} className="px-3.5 py-2.5 text-caption font-medium text-muted">

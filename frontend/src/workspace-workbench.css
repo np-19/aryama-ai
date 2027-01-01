@@ -1,0 +1,110 @@
+.workbench {
+  container-type: inline-size;
+  width: min(100%, 88rem);
+  min-width: 0;
+  margin-inline: auto;
+  padding: 1rem clamp(0.875rem, 2.8cqi, 2.75rem) 2.5rem;
+}
+
+.workbench-head {
+  display: grid;
+  gap: 0.65rem;
+  margin-bottom: 1rem;
+  padding-bottom: 0.75rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.workbench-head-line,
+.workbench-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.workbench-head-line {
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+
+.workbench-heading { min-width: 0; }
+
+.workbench-title-line {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.workbench-title-line h1 {
+  overflow-wrap: anywhere;
+  font: 400 clamp(calc(1.875rem * var(--fs)), 3cqi, calc(2.35rem * var(--fs)))/1.08 var(--font-serif);
+}
+
+.workbench-heading-icon {
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  flex: none;
+  border-radius: var(--radius-bench);
+  background: var(--study-preview);
+  color: var(--study-ink);
+}
+
+.workbench-heading-icon svg { width: 1.15rem; height: 1.15rem; }
+
+.workbench-head .workbench-tabs {
+  display: flex;
+  flex-wrap: nowrap;
+  justify-self: start;
+  width: auto;
+  max-width: 100%;
+  margin: 0;
+  overflow-x: auto;
+  border-color: var(--line);
+  background: var(--panel);
+}
+
+.workbench-tabs [role="tab"].ui-row {
+  flex: 0 0 auto;
+  min-width: max-content;
+  min-height: 2.75rem;
+  white-space: nowrap;
+}
+.workbench-tabs [role="tab"][aria-selected="true"].ui-row { background: var(--study-selection); color: var(--study-ink); }
+.workbench-tabs [role="tab"].ui-row:focus-visible { outline: 2px solid var(--study-action); outline-offset: -2px; }
+
+.workbench-heading > p {
+  margin-top: 0.35rem;
+  color: var(--muted);
+  font-size: var(--text-body);
+  line-height: 1.5;
+}
+
+.workbench-head--compact .workbench-heading > p {
+  margin-top: 0;
+}
+
+.workbench-actions { flex-wrap: wrap; }
+.workbench-actions > .ui-action { min-height: 2.75rem; }
+
+.workbench-panel {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-bench);
+  background: var(--panel);
+}
+
+.workbench-panel-title {
+  padding: 0.65rem 0.875rem;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink);
+  font-size: var(--text-body);
+  font-weight: 650;
+}
+
+.workbench-reading-column {
+  width: min(100% - 2.5rem, 52.5rem);
+  margin-inline: auto;
+}
+
+.workbench-reading-column--wide { width: min(100% - 2.5rem, 57.5rem); }

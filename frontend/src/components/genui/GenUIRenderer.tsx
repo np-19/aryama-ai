@@ -131,12 +131,12 @@ export function GenUIRenderer({ tools = [], isStreaming = false }: GenUIRenderer
           <PlainButton
             key={`${artifact.id}-v${artifact.version}`}
             onClick={() => openArtifact(artifact)}
-            className="flex items-center gap-3 rounded-surface border border-line bg-panel px-4 py-3 text-left transition-colors hover:border-accent/60 hover:bg-hover/60"
+            className="genui-artifact-link transition-colors"
           >
             <span className="min-w-0 flex-1">
               <span className="block truncate text-small font-semibold text-ink">{artifact.title}</span>
-              <span className="block font-mono text-caption text-muted">
-                {(artifact.tier || 'artifact').toUpperCase()} ARTIFACT · v{artifact.version || 1} · Click to open
+              <span className="block text-caption text-muted">
+                {(artifact.tier || 'artifact').toUpperCase()} · v{artifact.version || 1}
               </span>
             </span>
             <ArrowUpRight className="size-4 shrink-0 text-muted" />

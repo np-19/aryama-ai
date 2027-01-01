@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { useNavigate } from 'react-router';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { Check, MessageCircle, X } from 'lucide-react';
+import { Archive, Check, MessageCircle, X } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   useDeleteSession,
@@ -142,10 +142,10 @@ export const ChatArchiveModal = ({
   const rowVirtualizer = useVirtualizer({
     count: isSearching ? 0 : allSessions.length,
     getScrollElement: () => listRef.current,
-    estimateSize: () => 38,
+    estimateSize: () => 48,
     overscan: 8,
     initialRect: { width: 640, height: 420 },
-    measureElement: (el) => el.getBoundingClientRect().height || 38,
+    measureElement: (el) => el.getBoundingClientRect().height || 48,
     observeElementRect: (instance, cb) => {
       const el = instance.scrollElement;
       if (!el) return undefined;
@@ -265,6 +265,7 @@ export const ChatArchiveModal = ({
       itemCount={visibleItems.length}
       statusText={statusText}
     >
+      <div className="chat-archive">
       {isSearching ? (
         isSearchPending ? null : searchQuery.isError ? (
           <SearchModalEmpty
@@ -277,8 +278,8 @@ export const ChatArchiveModal = ({
             detail="Try different words. Search looks at titles, messages, and topics."
           />
         ) : (
-          <div role="group" aria-label="Matching chats" className="workspace-search-group">
-            <div className="workspace-search-group-title" aria-hidden="true">Matching chats</div>
+          <div role="group" aria-label="Matching chats">
+            <h3 className="chat-archive-heading"><Archive aria-hidden="true" /> Matching chats</h3>
             {searchHits.map((hit, idx) => (
               <SearchResultItem
                 key={hit.session_id}
@@ -307,8 +308,8 @@ export const ChatArchiveModal = ({
       ) : allSessions.length === 0 ? (
         <SearchModalEmpty title="No chats yet" detail={`No saved chats in ${scopeLabel}.`} />
       ) : (
-        <div role="group" aria-label={spaceId ? 'Recent chats' : scopeLabel} className="workspace-search-group">
-          <div className="workspace-search-group-title" aria-hidden="true">{spaceId ? 'Recent chats' : scopeLabel}</div>
+        <div role="group" aria-label={spaceId ? 'Recent chats' : scopeLabel}>
+          <h3 className="chat-archive-heading"><Archive aria-hidden="true" /> {spaceId ? 'Recent chats' : scopeLabel}</h3>
           <div
             style={{
               height: `${rowVirtualizer.getTotalSize()}px`,
@@ -337,7 +338,7 @@ export const ChatArchiveModal = ({
                 >
                   {isEditing && editing ? (
                     <form
-                      className="flex items-center gap-2 px-2 py-1.5"
+                      className="chat-history-edit"
                       onSubmit={(event) => {
                         event.preventDefault();
                         const value = editing.title.trim();
@@ -370,7 +371,7 @@ export const ChatArchiveModal = ({
                         readOnly={rename.isPending}
                         onChange={(event) => setEditing({ id: chat.id, title: event.target.value })}
                       />
-                      <IconButton type="submit" label="Save title" disabled={!editing.title.trim() || rename.isPending}>
+                      <IconButton className="chat-save-title" type="submit" label="Save title" disabled={!editing.title.trim() || rename.isPending}>
                         <Check />
                       </IconButton>
                       <IconButton label="Cancel rename" onClick={() => setEditing(null)}>
@@ -408,9 +409,9 @@ export const ChatArchiveModal = ({
           </div>
 
           {hasNextPage && (
-            <div className="flex justify-center py-2">
+            <div className="chat-archive-footer">
               <Button
-                variant="ghost"
+                variant="outline"
                 size="sm"
                 disabled={isFetchingNextPage}
                 onClick={() => fetchNextPage()}
@@ -421,6 +422,7 @@ export const ChatArchiveModal = ({
           )}
         </div>
       )}
+      </div>
     </SearchModalShell>
   );
 };

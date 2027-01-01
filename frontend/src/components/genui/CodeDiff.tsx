@@ -273,8 +273,8 @@ export function GenUIDiff({
     );
 
   return (
-    <div className="genui-stage overflow-hidden">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-surface-secondary/60 px-3 py-1.5">
+    <div className="genui-workbench genui-file-workbench">
+      <header className="genui-panel-header">
         <div className="flex items-center gap-2 font-mono text-caption">
           <span className="text-muted">
             {title || (isMultiFile ? `Patch (${multiEntries.length} files)` : 'Diff')}
@@ -282,13 +282,12 @@ export function GenUIDiff({
           <span className="text-success">+{totalAdded}</span>
           <span className="text-danger">−{totalRemoved}</span>
         </div>
-        <div className="flex items-center gap-1">
+        <div className="genui-actions" role="group" aria-label="Diff view">
           <Button
             size="mini"
             variant="ghost"
             aria-pressed={mode === 'unified'}
             onClick={() => setMode('unified')}
-            className={mode === 'unified' ? 'bg-panel text-ink' : undefined}
           >
             Unified
           </Button>
@@ -297,7 +296,6 @@ export function GenUIDiff({
             variant="ghost"
             aria-pressed={mode === 'split'}
             onClick={() => setMode('split')}
-            className={mode === 'split' ? 'bg-panel text-ink' : undefined}
           >
             Split
           </Button>
@@ -311,11 +309,11 @@ export function GenUIDiff({
             </Button>
           )}
         </div>
-      </div>
+      </header>
 
       {isMultiFile ? (
-        <div className="flex flex-col md:flex-row">
-          <div className="w-full shrink-0 border-b border-line bg-surface-secondary/25 p-1.5 md:w-56 md:border-r md:border-b-0">
+        <div className="genui-file-layout">
+          <div className="genui-file-index p-1.5">
             <div className="space-y-0.5">
               {multiEntries.map((entry, idx) => {
                 const isSel = idx === safeIdx;
@@ -323,11 +321,9 @@ export function GenUIDiff({
                   <button
                     key={entry.path}
                     type="button"
+                    aria-current={isSel}
                     onClick={() => setActiveFileIdx(idx)}
-                    className={cn(
-                      'flex w-full items-center justify-between gap-2 rounded px-2 py-1 text-left text-caption transition-colors',
-                      isSel ? 'bg-panel font-medium text-ink' : 'text-ink-soft hover:bg-panel/60 hover:text-ink'
-                    )}
+                    className="genui-file-record flex w-full items-center justify-between gap-2 rounded px-2 py-1 text-left text-caption text-ink-soft transition-colors"
                   >
                     <span className="flex min-w-0 items-center gap-1.5">
                       <span

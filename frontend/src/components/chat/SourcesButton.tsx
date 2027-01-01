@@ -1,9 +1,9 @@
 import { useCallback, useRef, useState } from 'react';
-import { BookOpen } from 'lucide-react';
+import { ArrowUpRight, BookOpen } from 'lucide-react';
 import { collectSources, type CollectedSource, type ToolBlockItem } from '../../lib/toolBlocks';
 import { Button } from '../ui/Button';
-import { useDismiss } from '../../hooks/useDismiss';
-import { MenuPopover } from '../ui/Menu';
+import { useFloatingDismiss } from '../../hooks/useFloating';
+import { FloatingPanel } from '../ui/Floating';
 
 // Sources from search_web / fetch_web_page. They never sit as a block after the
 // reply: a small "N sources" button in the message header opens the list in a
@@ -15,11 +15,11 @@ interface SourcesListProps {
 
 const SourcesList = ({ pages }: SourcesListProps) => {
   return (
-    <ol data-testid="sources-list" className="m-0 grid list-none gap-2 p-0 pt-1">
+    <ol data-testid="sources-list" className="chat-source-list">
       {pages.map((page, index) => (
         <li
           key={page.url}
-          className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-2.5 text-aside leading-[1.5]"
+          className="chat-source-row"
         >
           <span className="pt-px font-mono text-caption text-muted">[{index + 1}]</span>
           <span className="min-w-0">
@@ -30,12 +30,13 @@ const SourcesList = ({ pages }: SourcesListProps) => {
               className="text-ink underline decoration-accent underline-offset-2 [overflow-wrap:anywhere]"
             >
               {page.title}
+              <ArrowUpRight aria-hidden="true" className="ml-1 inline size-3" />
             </a>
             {page.domain ? (
-              <span className="ml-1.5 font-mono text-caption text-muted">{page.domain}</span>
+              <span className="block text-caption text-muted">{page.domain}</span>
             ) : null}
             {page.read ? (
-              <span className="ml-1.5 font-mono text-caption uppercase tracking-[0.08em] text-note">
+              <span className="chat-source-read">
                 read
               </span>
             ) : null}
@@ -59,40 +60,45 @@ export interface SourcesButtonProps {
 // message header (site initials + count) opens the list in a popover.
 export const SourcesButton = ({ tools = [] }: SourcesButtonProps) => {
   const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLSpanElement>(null);
+  const ref = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
   const close = useCallback(() => setOpen(false), []);
-  useDismiss(ref, open, close);
+  useFloatingDismiss([ref, panelRef], open, close);
   const pages = collectSources(tools);
   if (pages.length === 0) return null;
 
   const readCount = pages.filter((page) => page.read).length;
 
   return (
-    <span ref={ref} className="relative inline-flex">
+    <>
       <Button
-        variant="ghost"
+        ref={ref}
+        variant="quiet"
         size="mini"
         data-testid="sources-button"
         aria-expanded={open}
         aria-haspopup="dialog"
         onClick={() => setOpen((v) => !v)}
-        className="gap-1.5 rounded-full bg-accent-tint px-2.5 font-medium text-accent hover:bg-accent-tint/80"
+        className="chat-sources-trigger"
       >
         <BookOpen aria-hidden="true" />
         {pages.length} {pages.length === 1 ? 'source' : 'sources'}
       </Button>
-      <MenuPopover
+      <FloatingPanel
         open={open}
-        placement="start"
+        anchorRef={ref}
+        panelRef={panelRef}
+        width={390}
+        height={290}
         role="dialog"
         aria-label="Sources"
-        className="max-h-[60vh] w-[26rem] overflow-y-auto p-3"
+        className="chat-popover w-[24.375rem]"
       >
-        <p className="m-0 pb-1 font-mono text-caption uppercase tracking-[0.08em] text-note">
-          Sources{readCount ? ` · ${readCount} read` : ''}
+        <p className="chat-popover-heading">
+          Sources{readCount ? <span>{readCount} read</span> : null}
         </p>
         <SourcesList pages={pages} />
-      </MenuPopover>
-    </span>
+      </FloatingPanel>
+    </>
   );
 };

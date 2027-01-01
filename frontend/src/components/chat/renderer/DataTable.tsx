@@ -324,7 +324,7 @@ export function DataTable({ children, streaming = false }: DataTableProps) {
 
   return (
     <div className="chat-block" data-testid="chat-data-table">
-      <div className="chat-block-bar">
+      <div className="chat-block-bar study-block-toolbar">
         <div className="flex min-w-0 items-center gap-2.5">
           <span className="shrink-0 font-mono text-caption tabular-nums text-muted">
             {globalFilter
@@ -360,7 +360,7 @@ export function DataTable({ children, streaming = false }: DataTableProps) {
           )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex shrink-0 items-center gap-1" role="group" aria-label="Export table">
           <Button
             variant="code"
             size="mini"

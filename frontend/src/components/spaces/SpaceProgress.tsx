@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { ListChecks, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Info, ListChecks, Pencil, Plus, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   useClearSpaceProgress,
@@ -10,16 +10,17 @@ import {
 } from '../../hooks/useSpaces';
 import { useMemorySettings } from '../../hooks/useMemories';
 import { usePendingDeletes } from '../../lib/deleteWithUndo';
-import { formatRelative } from '../../lib/format';
+import { formatRelative, pluralize } from '../../lib/format';
 import { Button } from '../ui/Button';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { DialogHeader } from '../ui/DialogHeader';
+import { EmptyState } from '../ui/EmptyState';
 import { Input, Select, Textarea } from '../ui/Field';
 import { IconButton } from '../ui/IconButton';
 import { Modal } from '../ui/Modal';
-import { Skeleton } from '../ui/Skeleton';
-import { Tag } from '../ui/Tag';
+import { LoadingState } from '../ui/LoadingState';
 import type { Space, SpaceProgressItem, SpaceProgressLevel } from '../../types/api';
+import './space-study.css';
 
 const LEVEL_OPTIONS: Array<{ value: SpaceProgressLevel; label: string }> = [
   { value: 'planned', label: 'Planned' },
@@ -159,10 +160,6 @@ export const SpaceProgress = ({ space, hidden }: SpaceProgressProps) => {
     });
   };
 
-  const completedCount = items.filter((i) => i.level === 'covered' || i.level === 'independent').length;
-  const activeCount = items.filter((i) => i.level === 'introduced' || i.level === 'practicing').length;
-  const plannedCount = items.filter((i) => i.level === 'planned').length;
-
   const grouped = new Map<string, SpaceProgressItem[]>();
   for (const item of items) {
     const key = (item.section || '').trim();
@@ -170,15 +167,17 @@ export const SpaceProgress = ({ space, hidden }: SpaceProgressProps) => {
     list.push(item);
     grouped.set(key, list);
   }
-  const hasNamedSections = Array.from(grouped.keys()).some(Boolean);
-
   return (
     <div hidden={hidden}>
-      <div className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <Button variant="outline" size="sm" onClick={openAddModal} disabled={memoryOff}>
-              <Plus className="size-3.5" aria-hidden="true" />
+      <div className="study-collection">
+        <header className="study-collection-head study-collection-head--inline">
+          <div>
+            <h2>Progress tracker</h2>
+            <p>Tracked automatically as you learn with Aryama.</p>
+          </div>
+          <div className="study-collection-actions">
+            <Button variant="primary" className="study-action" size="sm" onClick={openAddModal} disabled={memoryOff}>
+              <Plus aria-hidden="true" />
               Add topic
             </Button>
             {items.length > 0 && (
@@ -192,84 +191,74 @@ export const SpaceProgress = ({ space, hidden }: SpaceProgressProps) => {
               </Button>
             )}
           </div>
-          {items.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5 text-caption text-muted">
-              <Tag>{items.length} total</Tag>
-              {completedCount > 0 && <Tag tone="strong">{completedCount} completed</Tag>}
-              {activeCount > 0 && <Tag>{activeCount} in progress</Tag>}
-              {plannedCount > 0 && <Tag>{plannedCount} planned</Tag>}
-            </div>
-          )}
-        </div>
+        </header>
 
         {memoryOff && (
-          <div className="rounded-bench border border-line bg-panel px-3 py-2 text-small text-muted">
-            Memory is turned off for this Space. Enable Space memory in Edit Space to track progress.
-          </div>
+          <p className="study-progress-notice">
+            <Info aria-hidden="true" />
+            <span>Memory is turned off for this Space. Enable Space memory in Edit Space to track progress.</span>
+          </p>
         )}
 
         {!memoryOff && learningOff && (
-          <div className="rounded-bench border border-line bg-panel px-3 py-2 text-small text-muted">
-            Automatic background extraction is paused because &ldquo;Learn automatically&rdquo; is off in Memory settings. In-chat progress updates and manual edits here still save normally.
-          </div>
+          <p className="study-progress-notice">
+            <Info aria-hidden="true" />
+            <span>Automatic background extraction is paused because &ldquo;Learn automatically&rdquo; is off in Memory settings. In-chat progress updates and manual edits here still save normally.</span>
+          </p>
         )}
 
         {progressQuery.isLoading ? (
-          <div className="space-y-2">
-            <Skeleton className="h-12 w-full" />
-            <Skeleton className="h-12 w-full" />
-          </div>
+          <LoadingState variant="list">Loading progress…</LoadingState>
         ) : progressQuery.isError ? (
-          <div className="rounded-bench border border-line bg-panel p-3 text-small text-muted" role="alert">
-            <p>Could not load Space progress.</p>
-            <Button variant="outline" size="sm" className="mt-2" onClick={() => progressQuery.refetch()}>
-              Retry
-            </Button>
-          </div>
+          <EmptyState
+            framed
+            tone="error"
+            title="Could not load Space progress"
+            description="Try again in a moment."
+            action={
+              <Button variant="outline" size="sm" onClick={() => progressQuery.refetch()}>
+                Retry
+              </Button>
+            }
+          />
         ) : items.length === 0 ? (
-          <p className="mt-4 text-center text-small text-note">
-            No tracked topics yet. Ask Aryama to track your progress in chat, or add a topic manually.
-          </p>
+          <EmptyState
+            framed
+            icon={ListChecks}
+            title="No tracked topics yet"
+            description="Ask Aryama to track your progress in chat, or add a topic manually."
+          />
         ) : (
-          <div className="space-y-4">
+          <div className="study-progress-groups">
             {Array.from(grouped.entries()).map(([groupName, groupItems]) => (
-              <section key={groupName || '__ungrouped'} className="space-y-1.5">
-                {hasNamedSections && (
-                  <h3 className="text-caption font-semibold uppercase tracking-wide text-muted">
-                    {groupName || 'Other topics'}
-                  </h3>
-                )}
-                <ul className="border-t border-line">
+              <section key={groupName} className="study-panel-card study-progress-group">
+                <header className="study-progress-group-head">
+                  <h3>{groupName || (grouped.size > 1 ? 'Other topics' : 'Topics')}</h3>
+                  <span>{pluralize(groupItems.length, 'topic')}</span>
+                </header>
+                <ul className="study-progress-list">
                   {groupItems.map((item) => {
                     const nextLabel = item.next_step || item.next;
                     return (
-                      <li
-                        key={item.id}
-                        className="workspace-list-row min-h-11 items-start justify-between gap-3 px-2.5 py-2.5"
-                      >
-                        <div className="min-w-0 flex-1 space-y-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <p className="text-small font-medium text-ink [overflow-wrap:anywhere]">
-                              {item.topic}
-                            </p>
-                            {item.updated_at && (
-                              <span className="text-caption text-note">
-                                Updated {formatRelative(item.updated_at)}
-                              </span>
-                            )}
-                          </div>
-                          {item.notes && (
-                            <p className="text-caption text-muted [overflow-wrap:anywhere]">{item.notes}</p>
-                          )}
+                      <li key={item.id} className="study-progress-row">
+                        <div className="study-progress-info">
+                          <p className="study-row-title">{item.topic}</p>
+                          {item.notes && <p className="study-row-meta">{item.notes}</p>}
                           {nextLabel && (
-                            <p className="text-caption text-ink [overflow-wrap:anywhere]">
-                              <span className="font-medium text-muted">Next:</span> {nextLabel}
+                            <p className="study-progress-next">
+                              <span>Next:</span> {nextLabel}
                             </p>
+                          )}
+                          {item.updated_at && (
+                            <time className="study-row-meta study-progress-time" dateTime={item.updated_at}>
+                              Updated {formatRelative(item.updated_at)}
+                            </time>
                           )}
                         </div>
-                        <div className="flex shrink-0 items-center gap-1.5">
+                        <div className="study-progress-controls study-row-actions">
                           <Select
                             aria-label={`Status for ${item.topic}`}
+                            className="study-progress-select"
                             size="sm"
                             value={item.level}
                             disabled={updateProgress.isPending}
@@ -309,7 +298,7 @@ export const SpaceProgress = ({ space, hidden }: SpaceProgressProps) => {
         open={modalOpen}
         onClose={() => { if (!isBusy) setModalOpen(false); }}
         ariaLabel={editingItem ? 'Edit progress topic' : 'Add progress topic'}
-        className="workspace-form-dialog max-w-lg"
+        className="workspace-form-dialog study-space-form max-w-lg"
       >
         <DialogHeader
           title={editingItem ? 'Edit progress topic' : 'Add progress topic'}
@@ -317,7 +306,8 @@ export const SpaceProgress = ({ space, hidden }: SpaceProgressProps) => {
           onClose={() => { if (!isBusy) setModalOpen(false); }}
           closeLabel="Close progress dialog"
         />
-        <form onSubmit={submitModal} className="space-y-4 p-5">
+        <form onSubmit={submitModal} className="workspace-form-dialog-form">
+          <div className="workspace-form-dialog-body study-space-form-section">
           <div className="space-y-1.5">
             <label htmlFor="progress-topic-input" className="workspace-field-label">Topic</label>
             <Input
@@ -329,7 +319,7 @@ export const SpaceProgress = ({ space, hidden }: SpaceProgressProps) => {
               required
             />
           </div>
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="study-space-form-columns">
             <div className="space-y-1.5">
               <label htmlFor="progress-section-input" className="workspace-field-label">Section (optional)</label>
               <Input
@@ -371,7 +361,8 @@ export const SpaceProgress = ({ space, hidden }: SpaceProgressProps) => {
               maxLength={300}
             />
           </div>
-          <footer className="workspace-dialog-footer flex justify-end gap-2 pt-2">
+          </div>
+          <footer className="workspace-dialog-footer justify-end!">
             <Button type="button" variant="ghost" onClick={() => setModalOpen(false)} disabled={isBusy}>
               Cancel
             </Button>

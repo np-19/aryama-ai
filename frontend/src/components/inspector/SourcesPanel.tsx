@@ -23,7 +23,10 @@ export const SourcesPanel = ({ turn }: { turn?: InspectorTurn | null }) => {
           <span className="truncate text-ink">{activeSource.title}</span>
         </nav>
 
-        <div>
+        <div className="inspector-detail-heading">
+          <div className="inspector-section-heading mb-2">
+            <h3>{activeSource.title}</h3>
+          </div>
           <div className="flex flex-wrap items-center gap-1.5">
             <Tag>{activeSource.badge}</Tag>
             {activeSource.ocrUsed && <Tag>OCR</Tag>}
@@ -32,10 +35,7 @@ export const SourcesPanel = ({ turn }: { turn?: InspectorTurn | null }) => {
               <Tag>Page {activeSource.page}</Tag>
             )}
           </div>
-          <h3 className="mt-1.5 break-words text-body font-semibold leading-snug tracking-[-0.01em] text-ink">
-            {activeSource.title}
-          </h3>
-          <p className="mt-0.5 text-small text-muted">
+          <p className="mt-1.5 text-small text-muted">
             {activeSource.subtitle}
             {activeSource.size ? ` · ${formatBytes(activeSource.size)}` : ''}
           </p>
@@ -50,7 +50,7 @@ export const SourcesPanel = ({ turn }: { turn?: InspectorTurn | null }) => {
               href={activeSource.url}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex shrink-0 items-center gap-1 text-small text-ink underline decoration-line-strong underline-offset-2 hover:decoration-ink"
+              className="inspector-action inline-flex shrink-0 items-center gap-1 text-small text-ink underline decoration-line-strong underline-offset-2 hover:decoration-ink"
             >
               Open
               <ExternalLink className="size-3" />
@@ -106,8 +106,9 @@ export const SourcesPanel = ({ turn }: { turn?: InspectorTurn | null }) => {
 
   return (
     <div className="inspector-section-stack">
-      <div className="label">
-        {turn.isStaged ? 'Staged Attachments' : `${turnLabel} Sources`} ({sources.length})
+      <div className="inspector-section-heading">
+        <h3>{turn.isStaged ? 'Staged attachments' : `${turnLabel} sources`}</h3>
+        <p>{turn.isStaged ? 'Attachments for your next message.' : 'Attachments and references used in this turn.'}</p>
       </div>
 
       {sources.length === 0 ? (
@@ -131,11 +132,11 @@ export const SourcesPanel = ({ turn }: { turn?: InspectorTurn | null }) => {
                 onClick={() => setActiveSource(source as unknown as Record<string, unknown>)}
                 title={metaLine ? `${source.title} · ${metaLine}` : source.title}
               >
-                <Tag>{source.badge}</Tag>
-                {source.ocrUsed && <Tag>OCR</Tag>}
                 <div className="min-w-0 flex-1 text-left">
-                  <div className="truncate text-small font-medium text-ink">{source.title}</div>
-                  {metaLine && <div className="truncate text-caption text-muted">{metaLine}</div>}
+                  <div className="break-words text-small font-medium text-ink">{source.title}</div>
+                  <div className="text-caption text-muted">
+                    {[source.badge, source.ocrUsed ? 'OCR' : '', metaLine].filter(Boolean).join(' · ')}
+                  </div>
                 </div>
                 <ChevronRight className="size-3.5 shrink-0 text-note" aria-hidden="true" />
               </button>

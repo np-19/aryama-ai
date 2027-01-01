@@ -40,7 +40,7 @@ export const ChatActionsMenu = ({
         title="Chat actions"
         aria-haspopup="menu"
         aria-expanded={open}
-        className={cn(open && 'bg-hover text-ink', className)}
+        className={cn('chat-more-trigger', className)}
         onClick={(event) => {
           event.stopPropagation();
           setOpen((current) => !current);
@@ -54,11 +54,12 @@ export const ChatActionsMenu = ({
         anchorRef={triggerRef}
         panelRef={panelRef}
         width={156}
-        height={84}
+        height={142}
         role="menu"
         aria-label={`Actions for ${title}`}
-        className="w-[9.75rem] p-1"
+        className="chat-popover w-[9.75rem]"
       >
+        <p className="chat-popover-heading">Chat actions</p>
         <ListRow
           role="menuitem"
           density="compact"
@@ -74,7 +75,7 @@ export const ChatActionsMenu = ({
         <ListRow
           role="menuitem"
           density="compact"
-          className="text-danger hover:text-danger"
+          className="chat-delete-action text-danger hover:text-danger"
           onClick={() => {
             close();
             onDelete();

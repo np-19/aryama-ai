@@ -29,7 +29,7 @@ export const VersionSwitcher = ({
     <div
       role="group"
       aria-label={`Versions of this ${what}`}
-      className={compact ? 'inline-flex items-center gap-0.5' : 'mt-2 -ml-1.5 flex items-center gap-0.5'}
+      className={compact ? 'chat-versions' : 'chat-versions mt-2'}
     >
       <IconButton
         size="sm"
@@ -40,7 +40,7 @@ export const VersionSwitcher = ({
         <ChevronLeft />
       </IconButton>
       <span className="font-mono text-caption text-muted tabular-nums">
-        {index + 1}/{versions.length}
+        {`${index + 1}/${versions.length}`}
       </span>
       <IconButton
         size="sm"

@@ -101,7 +101,7 @@ const renderDrawer = () =>
   );
 
 describe('InspectorDrawer (Attached Panel + Radial Usage)', () => {
-  it('renders Usage first, followed by Timeline and Sources, with the vertical turn scrubber', async () => {
+  it('renders Usage first, followed by Timeline and Sources, with a turn picker', async () => {
     const user = userEvent.setup();
     renderDrawer();
 
@@ -109,13 +109,13 @@ describe('InspectorDrawer (Attached Panel + Radial Usage)', () => {
     expect(tabs.map((t) => t.textContent)).toEqual(['Usage', 'Timeline', 'Sources']);
     expect(screen.getByRole('tab', { name: 'Timeline' })).toHaveAttribute('aria-selected', 'true');
 
-    // Latest turn (T2) is selected by default
-    expect(screen.getByRole('button', { name: 'T2' })).toHaveAttribute('aria-pressed', 'true');
+    // Latest turn (2) is selected by default
+    expect(screen.getByRole('button', { name: 'Turn 2' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByText('search_web')).toBeInTheDocument();
 
-    // Switch to T1 via scrubber
-    await user.click(screen.getByRole('button', { name: 'T1' }));
-    expect(screen.getByRole('button', { name: 'T1' })).toHaveAttribute('aria-pressed', 'true');
+    // Switch to turn 1 via scrubber
+    await user.click(screen.getByRole('button', { name: 'Turn 1' }));
+    expect(screen.getByRole('button', { name: 'Turn 1' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByText('search_knowledge_base')).toBeInTheDocument();
   });
 
@@ -144,8 +144,8 @@ describe('InspectorDrawer (Attached Panel + Radial Usage)', () => {
     expect(screen.getByText('Fresh input')).toBeInTheDocument();
     expect(screen.getByText('2 LLM calls')).toBeInTheDocument();
 
-    // Scrubber updates Usage tab to T1 (4,400 / 128,000 = 3.4%)
-    await user.click(screen.getByRole('button', { name: 'T1' }));
+    // Scrubber updates Usage tab to turn 1 (4,400 / 128,000 = 3.4%)
+    await user.click(screen.getByRole('button', { name: 'Turn 1' }));
     expect(screen.getByText('3.4%')).toBeInTheDocument();
     expect(screen.getByText('1 LLM call')).toBeInTheDocument();
   });

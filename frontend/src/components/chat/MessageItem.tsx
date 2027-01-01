@@ -1,5 +1,5 @@
 import { memo, useState, type ReactNode } from 'react';
-import { Check, Copy, Pencil, RotateCw } from 'lucide-react';
+import { Check, Copy, Pencil, RotateCw, UserRound } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '../ui/Button';
 import { PlainButton } from '../ui/ListRow';
@@ -44,12 +44,12 @@ const ActionButton = ({ icon, label, onClick, disabled }: ActionButtonProps) => 
     size="mini"
     aria-label={label}
     title={label}
-    className="message-action rounded-lg text-muted hover:text-ink"
+    className="chat-message-action"
     onClick={onClick}
     disabled={disabled}
   >
     {icon}
-    <span className="message-action-label">{label}</span>
+    <span>{label}</span>
   </Button>
 );
 
@@ -66,7 +66,7 @@ export interface MessageItemProps {
   onRegenerate?: () => void;
   onShowVersion?: ((messageId: string) => void) | null;
   versionsLocked?: boolean;
-  showModel?: boolean;
+  modelLabel?: string;
 }
 
 export const MessageItem = memo(({
@@ -75,7 +75,7 @@ export const MessageItem = memo(({
   onRegenerate,
   onShowVersion = null,
   versionsLocked = false,
-  showModel = true
+  modelLabel
 }: MessageItemProps) => {
   const [copied, setCopied] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -84,6 +84,7 @@ export const MessageItem = memo(({
   const showTurnTokens = useUIStore((state) => state.showTurnTokens);
   const openSettings = useUIStore((state) => state.openSettings);
   const isUser = message.role === 'user';
+  const resolvedModelLabel = modelLabel || formatModelLabel(message.model);
   const isStreaming = Boolean(message.isStreaming);
   const activeAttachments = useChatStore((state) => (isStreaming ? state.activeAttachments : EMPTY_ITEMS));
   const streamingReasoning = useChatStore((state) => (isStreaming ? state.streamingReasoning : ''));
@@ -131,9 +132,14 @@ export const MessageItem = memo(({
 
   if (isUser) {
     return (
-      <article className="group chat-air-message chat-air-message--user flex flex-col items-end">
+      <article className="chat-air-message chat-air-message--user" aria-label="Your message">
+        <header className="chat-turn-label">
+          <UserRound aria-hidden="true" />
+          <strong>You</strong>
+          {message.createdAt && <time dateTime={message.createdAt}>{formatTime(message.createdAt)}</time>}
+        </header>
         {attachments.length > 0 && (
-          <div className="mb-2 flex max-w-[min(84%,56ch)] flex-wrap justify-end gap-1.5">
+          <div className="mb-2 flex flex-wrap gap-1.5">
             {attachments.map((attachment, idx) => (
               <MessageAttachment
                 key={attachment.id || `${attachment.filename || attachment.name}-${idx}`}
@@ -179,8 +185,8 @@ export const MessageItem = memo(({
                 }}
                 className="w-full max-h-60 resize-none overflow-y-auto border-0 bg-transparent px-0.5 py-0.5 text-body leading-7 focus:outline-none focus-visible:outline-none"
               />
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="meta text-caption text-note">
+              <div className="chat-edit-footer">
+                <span className="text-small text-muted">
                   {onShowVersion
                     ? 'The current version and its replies are kept'
                     : 'Editing replaces turns after this message'}
@@ -189,8 +195,7 @@ export const MessageItem = memo(({
                   <Button
                     type="button"
                     size="sm"
-                    variant="ghost"
-                    className="rounded-full bg-surface-tertiary/70 px-3.5 hover:bg-surface-tertiary"
+                    variant="outline"
                     onClick={() => setEditing(false)}
                   >
                     Cancel
@@ -199,7 +204,7 @@ export const MessageItem = memo(({
                     type="button"
                     size="sm"
                     variant="primary"
-                    className="rounded-full px-4"
+                    className="study-action"
                     onClick={submitEdit}
                     disabled={!editDraft.trim()}
                   >
@@ -214,14 +219,9 @@ export const MessageItem = memo(({
         </div>
 
         {!editing && (
-          <div className="mt-1.5 flex flex-wrap items-center justify-end gap-1.5 opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100">
+          <footer className="chat-prompt-actions">
             {onShowVersion && (
               <VersionSwitcher message={message} onShow={onShowVersion} disabled={versionsLocked} compact />
-            )}
-            {message.createdAt && (
-              <time dateTime={message.createdAt} className="px-1 font-mono text-caption tabular-nums text-faint">
-                {formatTime(message.createdAt)}
-              </time>
             )}
             {!isStreaming && (
               <>
@@ -235,14 +235,19 @@ export const MessageItem = memo(({
                 )}
               </>
             )}
-          </div>
+          </footer>
         )}
       </article>
     );
   }
 
   return (
-    <article className="group chat-air-message chat-air-message--model">
+    <article className="group chat-air-message chat-air-message--model" aria-label="Aryama response">
+      <header className="chat-turn-label">
+        <span className="aryama-brand-mark" aria-hidden="true" />
+        <strong>Aryama</strong>
+        {message.createdAt && <time dateTime={message.createdAt}>{formatTime(message.createdAt)}</time>}
+      </header>
       <div className="mx-auto w-full min-w-0">
         {showReasoning && (
           <ThinkingTrace
@@ -274,13 +279,13 @@ export const MessageItem = memo(({
                   key={`${url}-${index}`}
                   aria-label={`Preview ${description.toLowerCase()}`}
                   onClick={() => setLightboxUrl(url)}
-                  className="max-w-full cursor-zoom-in rounded-2xl"
+                  className="chat-generated-image"
                 >
                   <img
                     src={url}
                     alt={description}
                     loading="lazy"
-                    className="block h-auto max-h-[28rem] w-auto max-w-full rounded-2xl bg-surface-secondary"
+                    className="block h-auto max-h-[28rem] w-auto max-w-full"
                   />
                 </PlainButton>
               );
@@ -299,7 +304,7 @@ export const MessageItem = memo(({
             showCaret={isStreaming}
           />
         ) : thinkingNow ? null : isStreaming ? (
-          <div className="flex items-center gap-2 py-1 text-small text-muted">
+          <div className="chat-stream-status">
             <span
               className={cn(
                 'animate-pulse rounded-full bg-accent',
@@ -314,11 +319,11 @@ export const MessageItem = memo(({
                 {`Reading ${activeAttachments.length} ${activeAttachments.length === 1 ? 'file' : 'files'}`}
               </span>
             ) : (
-              <span className="sr-only">Generating response</span>
+              <span>Generating response</span>
             )}
           </div>
         ) : (
-          <p className="font-mono text-caption text-note">
+          <p className="chat-context-copy">
             No content
           </p>
         )}
@@ -348,29 +353,12 @@ export const MessageItem = memo(({
                 </Tag>
               )}
             </div>
-
-            {(message.createdAt || (message.model && showModel)) && (
-              <div className="flex items-center gap-2 font-mono text-caption tabular-nums text-faint">
-                {message.model && showModel && (
-                  <span className="min-w-0 [overflow-wrap:anywhere]">
-                    {formatModelLabel(message.model)}
-                  </span>
-                )}
-                {message.model && showModel && message.createdAt && (
-                  <span aria-hidden="true" className="select-none">·</span>
-                )}
-                {message.createdAt && (
-                  <time dateTime={message.createdAt}>
-                    {formatTime(message.createdAt)}
-                  </time>
-                )}
-              </div>
-            )}
+            {resolvedModelLabel && <span className="chat-turn-model">{resolvedModelLabel}</span>}
           </footer>
         )}
 
         {showTurnTokens && usage && !isStreaming && (
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-line/60 pt-2 font-mono text-caption text-muted">
+          <div className="chat-turn-usage">
             <span title="Input and output tokens summed across all model calls for this reply">
               Turn total {usage.estimated ? '~' : ''}{usage.totalTokens.toLocaleString()} tokens
               {' · '}{usage.inputTokens.toLocaleString()} in · {usage.outputTokens.toLocaleString()} out
@@ -380,7 +368,6 @@ export const MessageItem = memo(({
               <Button
                 variant="ghost"
                 size="mini"
-                mono
                 onClick={() => openSettings('usage')}
                 title="Context used by the last model call. Open usage settings."
                 className="-mr-1.5"

@@ -33,7 +33,7 @@ export default function WidgetBlock({ code, title, isStreaming = false }: Widget
 
   useEffect(() => {
     const observer = new MutationObserver(() => setThemeTick((t) => t + 1));
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-accent'] });
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
     return () => observer.disconnect();
   }, []);
 
@@ -175,17 +175,14 @@ export default function WidgetBlock({ code, title, isStreaming = false }: Widget
   return (
     <section
       aria-label={displayTitle}
-      className={`${standalone ? 'genui-inline' : 'genui-surface'} relative min-w-0`}
+      className={`${standalone ? 'genui-inline' : 'genui-surface'} genui-sheet relative min-w-0`}
       style={tokens.vars as CSSProperties}
     >
-      <div className="mb-4 flex items-center justify-between gap-3">
+      <header className="genui-panel-header">
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
           <h4 className="genui-title min-w-0 text-ink">{displayTitle}</h4>
           {isStreaming && (
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface-secondary px-2.5 py-0.5 text-caption font-medium text-muted">
-              <span className="size-1.5 animate-pulse rounded-full bg-accent" />
-              Building…
-            </span>
+            <span className="genui-status" role="status">Building…</span>
           )}
         </div>
         <div className="genui-actions">
@@ -203,8 +200,9 @@ export default function WidgetBlock({ code, title, isStreaming = false }: Widget
             <CodeXml className="size-3.5" />
           </IconButton>
         </div>
-      </div>
+      </header>
 
+      <div className="genui-panel-body">
       {showCode ? (
         <CodeBlock language="javascript">{code}</CodeBlock>
       ) : error && !isStreaming ? (
@@ -286,12 +284,12 @@ export default function WidgetBlock({ code, title, isStreaming = false }: Widget
           )}
           {!preview.hasSvg && !preview.hasChart && preview.metrics.length === 0 && preview.controls.length === 0 && (
             <div className="flex items-center gap-2 py-2 text-small text-muted">
-              <span className="size-2 animate-pulse rounded-full bg-accent" />
               Building interactive visualization…
             </div>
           )}
         </div>
       )}
+      </div>
     </section>
   );
 }

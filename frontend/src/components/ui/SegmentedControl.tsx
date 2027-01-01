@@ -37,7 +37,7 @@ export const SegmentedControl = <T extends string = string>({
     role="group"
     aria-label={ariaLabel}
     aria-labelledby={ariaLabelledBy}
-    className={cn('inline-grid grid-flow-col auto-cols-fr gap-0 overflow-hidden rounded-bench border border-line bg-raised p-0', className)}
+    className={cn('ui-segments', className)}
   >
     {options.map((option) => {
       const Icon = option.icon;
@@ -47,20 +47,15 @@ export const SegmentedControl = <T extends string = string>({
           key={option.value}
           type="button"
           aria-pressed={active}
-          aria-label={option.ariaLabel}
+          aria-label={option.ariaLabel ?? (Icon && iconOnlyOnPhone ? option.label : undefined)}
           title={option.ariaLabel}
           onClick={() => onChange(option.value)}
-          className={cn(
-            'flex h-7 flex-1 items-center justify-center gap-1.5 rounded-none border-0 px-2 font-mono text-caption uppercase tracking-[0.1em] transition-colors sm:px-2.5',
-            active
-              ? 'bg-accent-fill text-accent-fill-ink'
-              : 'text-muted hover:bg-hover hover:text-ink'
-          )}
+          className="ui-segment"
         >
           {Icon && <Icon className="size-3.5 shrink-0" />}
           <span className={cn(Icon && iconOnlyOnPhone && 'hidden sm:inline')}>{option.label}</span>
-          {option.badge ? (
-            <Tag tone={active ? 'onAccent' : 'warning'}>{option.badge}</Tag>
+          {option.badge != null ? (
+            <Tag tone={active ? 'strong' : 'warning'}>{option.badge}</Tag>
           ) : null}
         </button>
       );

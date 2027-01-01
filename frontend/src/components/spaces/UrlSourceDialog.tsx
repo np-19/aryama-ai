@@ -2,7 +2,6 @@ import { useRef, useState, type FormEvent } from 'react';
 import { toast } from 'sonner';
 import { useCreateSpaceSource } from '../../hooks/useSpaces';
 import { Globe } from 'lucide-react';
-import { SettingsRow } from '../settings/SettingsRow';
 import { Button } from '../ui/Button';
 import { DialogHeader } from '../ui/DialogHeader';
 import { Input } from '../ui/Field';
@@ -44,7 +43,7 @@ export function UrlSourceDialog({ spaceId, onClose }: Props) {
       onClose={closeModal}
       initialFocusRef={urlInputRef}
       ariaLabel="Add web URL"
-      className="workspace-form-dialog"
+      className="workspace-form-dialog study-space-form"
     >
       <DialogHeader
         title="Add web URL"
@@ -57,11 +56,8 @@ export function UrlSourceDialog({ spaceId, onClose }: Props) {
           <p className="workspace-form-intro">
             Fetch a web page or documentation prefix so chats in this Space can search and cite it.
           </p>
-          <section className="settings-group" aria-labelledby="source-url-dest-heading">
-            <h4 id="source-url-dest-heading">Destination</h4>
-            <div className="settings-rows">
-              <div className="workspace-field-row">
-                <div className="workspace-field-grid">
+          <section className="study-space-form-section" aria-label="Destination">
+                <div className="study-space-form-columns">
                   <div>
                     <label htmlFor="source-url-input" className="workspace-field-label">Page or docs URL</label>
                     <Input
@@ -86,21 +82,9 @@ export function UrlSourceDialog({ spaceId, onClose }: Props) {
                     />
                   </div>
                 </div>
-              </div>
-            </div>
           </section>
-          <section className="settings-group" aria-labelledby="source-url-index-heading">
-            <h4 id="source-url-index-heading">Indexing</h4>
-            <div className="settings-rows">
-              <SettingsRow
-                title="Crawl scope"
-                titleId="source-url-scope-label"
-                description={
-                  urlCrawlMode === 'page'
-                    ? 'Indexes only this exact page.'
-                    : 'Crawls linked pages under this URL path, up to 15 pages.'
-                }
-              >
+          <section className="study-space-form-section" aria-labelledby="source-url-scope-label">
+              <h3 id="source-url-scope-label" className="workspace-field-label">Crawl scope</h3>
                 <SegmentedControl
                   ariaLabelledBy="source-url-scope-label"
                   className="workspace-dialog-seg"
@@ -111,8 +95,9 @@ export function UrlSourceDialog({ spaceId, onClose }: Props) {
                     { value: 'docs_prefix', label: 'Docs prefix' },
                   ]}
                 />
-              </SettingsRow>
-            </div>
+              <p className="workspace-field-hint">
+                {urlCrawlMode === 'page' ? 'Indexes only this exact page.' : 'Crawls linked pages under this URL path, up to 15 pages.'}
+              </p>
           </section>
         </div>
         <footer className="workspace-dialog-footer justify-end!">

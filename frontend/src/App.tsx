@@ -18,6 +18,9 @@ import { useUIStore, type UIState } from './store/useUIStore';
 import { useAuthStore } from './store/useAuthStore';
 import { QUICK_CHAT_PATH, safeReturnPath } from './lib/constants';
 
+const Dashboard = lazy(() =>
+  import('./components/dashboard/Dashboard').then((module) => ({ default: module.Dashboard }))
+);
 const ChatView = lazy(() =>
   import('./components/chat/ChatView').then((module) => ({ default: module.ChatView }))
 );
@@ -109,25 +112,25 @@ const NotFound = ({ authenticated }: { authenticated: boolean }) => {
 
   return (
     <div className="flex min-h-[100dvh] flex-col bg-canvas text-ink">
-      <header className="workspace-topbar">
+      <header className="workspace-topbar bg-rail px-6 py-4">
         <Brand />
       </header>
       <main className="flex flex-1 items-center justify-center px-5">
-        <div className="workspace-card motion-content w-full max-w-md p-6">
-          <h1 className="text-heading font-semibold tracking-[-0.025em]">
+        <section className="study-notice motion-content">
+          <h1 className="study-notice-title">
             Page not found
           </h1>
           <p className="mt-2 text-small leading-6 text-muted">
-            Check the address or return to {authenticated ? 'your Spaces' : 'Quick Chat'}.
+            Check the address or return to {authenticated ? 'your home page' : 'Quick Chat'}.
           </p>
           <Button
             variant="primary"
-            className="mt-5 w-full"
+            className="study-action mt-5 w-full"
             onClick={() => navigate(authenticated ? '/' : QUICK_CHAT_PATH, { replace: true })}
           >
-            {authenticated ? 'Back to Spaces' : 'Back to Quick Chat'}
+            {authenticated ? 'Back to home' : 'Back to Quick Chat'}
           </Button>
-        </div>
+        </section>
       </main>
     </div>
   );
@@ -184,8 +187,8 @@ export function App() {
         <Suspense fallback={<RouteFallback />}>
           <Routes>
             <Route path="/" element={<AppShell />}>
-              <Route index element={authenticated ? <SpacesHome /> : <Navigate to={QUICK_CHAT_PATH} replace />} />
-              <Route path="spaces" element={authenticated ? <Navigate to="/" replace /> : <GuestSpaces />} />
+              <Route index element={authenticated ? <Dashboard /> : <Navigate to={QUICK_CHAT_PATH} replace />} />
+              <Route path="spaces" element={authenticated ? <SpacesHome /> : <GuestSpaces />} />
               <Route path={QUICK_CHAT_PATH} element={<QuickChatHistory />} />
               <Route path={`${QUICK_CHAT_PATH}/history`} element={<Navigate to={QUICK_CHAT_PATH} replace />} />
               <Route path="s/:spaceId" element={authenticated ? <SpaceRoute /> : <GuestSpaces />} />

@@ -43,7 +43,7 @@ def accounts():
         conn.execute(CreateTable(Space.__table__))
         conn.exec_driver_sql("""
             CREATE TABLE user_preferences (
-                user_id UUID PRIMARY KEY, theme_mode TEXT, app_palette TEXT, accent TEXT,
+                user_id UUID PRIMARY KEY, theme_mode TEXT,
                 text_size TEXT, show_turn_tokens BOOLEAN, favorites JSON, last_model_id TEXT,
                 thinking_mode TEXT
             )

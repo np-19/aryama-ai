@@ -69,7 +69,7 @@ export function ArchitectureFlow({ phases: rawPhases, handoffs }: ArchitectureFl
 
   useEffect(() => {
     const observer = new MutationObserver(() => setThemeTick((t) => t + 1));
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-accent'] });
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
     return () => observer.disconnect();
   }, []);
 
@@ -103,7 +103,7 @@ export function ArchitectureFlow({ phases: rawPhases, handoffs }: ArchitectureFl
 
   return (
     <div
-      className="overflow-x-auto"
+      className="genui-flow-sheet overflow-x-auto"
       tabIndex={0}
       aria-label="Scrollable architecture flow"
       style={tokens.vars as CSSProperties}

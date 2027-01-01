@@ -58,7 +58,7 @@ export function NoteSourceDialog({ spaceId, onClose, editingNote }: Props) {
       onClose={closeModal}
       initialFocusRef={noteTitleRef}
       ariaLabel={editingNote ? 'Edit note' : 'New note'}
-      className="workspace-form-dialog"
+      className="workspace-form-dialog study-space-form"
     >
       <DialogHeader
         title={editingNote ? 'Edit note' : 'New note'}
@@ -71,10 +71,8 @@ export function NoteSourceDialog({ spaceId, onClose, editingNote }: Props) {
           <p className="workspace-form-intro">
             Write or paste reference notes, specs, or snippets searchable in every chat in this Space.
           </p>
-          <section className="settings-group" aria-labelledby="source-note-heading">
-            <h4 id="source-note-heading">Note</h4>
-            <div className="settings-rows">
-              <div className="workspace-field-row">
+          <section className="study-space-form-section" aria-label="Note">
+              <div>
                 <label htmlFor="source-note-title" className="workspace-field-label">Title</label>
                 <Input
                   ref={noteTitleRef}
@@ -86,11 +84,11 @@ export function NoteSourceDialog({ spaceId, onClose, editingNote }: Props) {
                   onChange={(e) => setNoteTitle(e.target.value)}
                 />
               </div>
-              <div className="workspace-field-row">
+              <div>
                 <div className="workspace-field-row-header">
                   <label htmlFor="source-note-content" className="workspace-field-label">Markdown content</label>
                   {noteContent.length > 0 && (
-                    <span className="font-mono text-caption text-muted">
+                    <span className="text-caption tabular-nums text-muted">
                       {noteContent.length.toLocaleString()} chars
                     </span>
                   )}
@@ -99,13 +97,12 @@ export function NoteSourceDialog({ spaceId, onClose, editingNote }: Props) {
                   id="source-note-content"
                   required
                   rows={10}
-                  className="min-h-52 resize-y font-mono"
+                  className="min-h-40 resize-y"
                   placeholder="Write or paste notes, specs, or reference snippets…"
                   value={noteContent}
                   onChange={(e) => setNoteContent(e.target.value)}
                 />
               </div>
-            </div>
           </section>
         </div>
         <footer className="workspace-dialog-footer justify-end!">

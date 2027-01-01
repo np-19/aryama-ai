@@ -1,3 +1,5 @@
+import type { ModelSpec } from '../types/api';
+
 export type DateInput = string | number | Date | null | undefined;
 export type SessionGroupLabel = 'Today' | 'Yesterday' | 'Previous 7 days' | 'Older';
 
@@ -143,7 +145,8 @@ export const initialsFor = (
   return email.charAt(0).toUpperCase();
 };
 
-export const formatModelLabel = (modelId: string | null | undefined): string => {
+export const formatModelLabel = (modelId: string | null | undefined, modelName?: string | null): string => {
+  if (modelName?.trim()) return modelName.trim();
   if (!modelId) return '';
   const clean = String(modelId)
     .replace(/^connected:[^:]+:/i, '')
@@ -156,4 +159,14 @@ export const formatModelLabel = (modelId: string | null | undefined): string => 
   if (/nemotron.*super.*vl/i.test(clean)) return 'NEMOTRON 3.5 SUPER VL 120B';
   if (/nemotron/i.test(clean)) return 'NEMOTRON';
   return clean.toUpperCase();
+};
+
+export const modelDisplayName = (
+  modelId: string | null | undefined,
+  models?: ReadonlyArray<Pick<ModelSpec, 'id' | 'model_name' | 'name'>> | null
+): string => {
+  const match = modelId
+    ? models?.find((model) => model.id === modelId || model.model_name === modelId)
+    : undefined;
+  return formatModelLabel(modelId, match?.name);
 };

@@ -26,6 +26,7 @@ export const ThemeSwitch = ({ className, textOnly = false, onChange }: ThemeSwit
       onChange={onChange ?? setThemeMode}
       ariaLabel="Appearance"
       className={className}
+      iconOnlyOnPhone={false}
     />
   );
 };

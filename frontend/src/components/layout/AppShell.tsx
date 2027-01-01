@@ -6,10 +6,11 @@ import { TopBar } from './TopBar';
 import { InspectorDrawer } from './InspectorDrawer';
 import { ArtifactDrawer } from '../genui/ArtifactDrawer';
 import { ErrorBoundary } from '../ui/ErrorBoundary';
-import { Skeleton } from '../ui/Skeleton';
+import { LoadingState } from '../ui/LoadingState';
 import { useUIStore } from '../../store/useUIStore';
 import { useChatStore } from '../../store/useChatStore';
 import { useWorkspaceRoute } from '../../hooks/useWorkspaceRoute';
+import { useModels } from '../../hooks/useModels';
 import { useStartQuickChat } from '../../hooks/useStartQuickChat';
 import { MOBILE_QUERY } from '../../lib/constants';
 
@@ -24,6 +25,7 @@ const isTypingTarget = (target: EventTarget | null): target is HTMLElement => {
 export const AppShell = () => {
   const location = useLocation();
   const route = useWorkspaceRoute();
+  const { data: models } = useModels();
   const { authenticated } = route;
   const startQuickChat = useStartQuickChat();
 
@@ -55,7 +57,7 @@ export const AppShell = () => {
           toggleCommand();
           return;
         }
-        if (key === 'b') {
+        if (key === 'b' && isMobileViewport()) {
           event.preventDefault();
           toggleSidebar();
           return;
@@ -144,7 +146,7 @@ export const AppShell = () => {
               <Suspense
                 fallback={
                   <div className="flex flex-1 items-center justify-center p-8">
-                    <Skeleton className="h-3 w-24" />
+                    <LoadingState>Loading page…</LoadingState>
                   </div>
                 }
               >
@@ -152,7 +154,11 @@ export const AppShell = () => {
               </Suspense>
             </ErrorBoundary>
           </main>
-          <InspectorDrawer sessionQuery={route.sessionQuery} />
+          <InspectorDrawer
+            sessionQuery={route.sessionQuery}
+            spaceId={route.authenticated && route.kind === 'saved-chat' ? route.spaceId : null}
+            models={models}
+          />
           <ArtifactDrawer sessionQuery={route.sessionQuery as unknown as Parameters<typeof ArtifactDrawer>[0]['sessionQuery']} />
         </div>
       </div>

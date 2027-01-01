@@ -66,7 +66,7 @@ export function readChartTheme(_node: HTMLElement) {
     borderColor: line,
     borderWidth: 1,
     padding: [10, 14],
-    textStyle: { color: ink, fontSize: 12.5, fontFamily: '"Overpass", ui-sans-serif, system-ui, sans-serif' },
+    textStyle: { color: ink, fontSize: 12.5, fontFamily: '"Instrument Sans", ui-sans-serif, system-ui, sans-serif' },
     extraCssText: 'border-radius: 8px;'
   };
   return { isDark, ink, muted, line, lineStrong, stageBg, accent, palette, tooltipStyle };
@@ -106,7 +106,7 @@ export function buildOptions(
     animationDuration: 320,
     animationEasing: 'cubicOut' as const,
     color: palette,
-    textStyle: { color: ink, fontFamily: '"Overpass", ui-sans-serif, system-ui, sans-serif' }
+    textStyle: { color: ink, fontFamily: '"Instrument Sans", ui-sans-serif, system-ui, sans-serif' }
   };
 
   if (radar) {
@@ -554,7 +554,7 @@ export function enhanceEChartsOption(rawOption: EChartsCoreOption, node: HTMLEle
     animationDuration: 300,
     animationEasing: 'cubicOut',
     color: palette,
-    textStyle: { color: ink, fontFamily: '"Overpass", ui-sans-serif, system-ui, sans-serif' },
+    textStyle: { color: ink, fontFamily: '"Instrument Sans", ui-sans-serif, system-ui, sans-serif' },
     ...opt,
     ...(enhancedLegend !== undefined ? { legend: enhancedLegend } : {}),
     ...(enhancedGrid !== undefined ? { grid: enhancedGrid } : {}),

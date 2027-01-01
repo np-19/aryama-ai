@@ -23,8 +23,8 @@ export type InspectorTurn = LibInspectorTurn;
 export type UsageSummary = LibUsageSummary;
 
 const DOT_STYLES: Record<string, string> = {
-  running: 'animate-pulse bg-accent',
-  completed: 'bg-note',
+  running: 'animate-pulse bg-[var(--study-action)]',
+  completed: 'bg-success',
   failed: 'bg-danger'
 };
 
@@ -77,22 +77,22 @@ export const CopyTextBlock = ({
   };
 
   return (
-    <section>
-      <div className="mb-1.5 flex items-center justify-between">
-        <span className="label">{label}</span>
+    <section className="inspector-excerpt">
+      <div className="inspector-excerpt-heading">
+        <h4>{label}</h4>
         {text && (
-          <Button variant="ghost" size="mini" mono onClick={copy} className="-mr-1.5">
+          <Button variant="ghost" size="mini" onClick={copy} className="inspector-action">
             <Copy />
             {copied ? 'Copied' : 'Copy'}
           </Button>
         )}
       </div>
       {monospace ? (
-        <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-surface border border-code-line bg-code-bg p-3 font-mono text-caption leading-5 text-code-ink">
+        <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words bg-code-bg p-3 font-mono text-caption leading-5 text-code-ink">
           {text ? <Highlighted code={text} lang={isJson ? 'json' : lang} /> : emptyText}
         </pre>
       ) : (
-        <div className="max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-surface border border-line bg-raised p-3 text-small leading-6 text-ink">
+        <div className="max-h-80 overflow-auto whitespace-pre-wrap break-words bg-raised p-3 text-small leading-6 text-ink">
           {text || emptyText}
         </div>
       )}

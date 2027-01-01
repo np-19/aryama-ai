@@ -21,7 +21,7 @@ export interface MessageContentProps {
   showCaret?: boolean;
 }
 
-// A reply's text: Markdown, code blocks, math and images as one flow.
+// A reply's reading area: Markdown, code blocks, math and images as one flow.
 export const MessageContent = ({
   content = '',
   tools = EMPTY_LIST,

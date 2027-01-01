@@ -64,7 +64,7 @@ export const CreateSpaceModal = ({ open, onClose, onCreated }: CreateSpaceModalP
       initialFocusRef={nameRef}
       onClose={close}
       ariaLabel="Create Space"
-      className="workspace-form-dialog"
+      className="workspace-form-dialog study-space-form"
     >
       <DialogHeader
         title="New Space"
@@ -79,11 +79,8 @@ export const CreateSpaceModal = ({ open, onClose, onCreated }: CreateSpaceModalP
             Keep each project’s chats, sources, and standing instructions together.
           </p>
 
-          <section className="settings-group" aria-labelledby="new-space-details-heading">
-            <h4 id="new-space-details-heading">Details</h4>
-            <div className="settings-rows">
-              <div className="workspace-field-row">
-                <div className="workspace-field-grid">
+          <section className="study-space-form-section settings-rows" aria-label="Space details">
+                <div className="study-space-form-columns">
                   <div>
                     <label htmlFor="space-name" className="workspace-field-label">Name</label>
                     <Input
@@ -108,19 +105,11 @@ export const CreateSpaceModal = ({ open, onClose, onCreated }: CreateSpaceModalP
                     />
                   </div>
                 </div>
-              </div>
-
-              <div className="workspace-field-row">
-                <SpaceIconPicker value={icon} onChange={setIcon} />
-              </div>
-            </div>
+            <SpaceIconPicker value={icon} onChange={setIcon} />
           </section>
 
-          <section className="settings-group" aria-labelledby="new-space-instructions-heading">
-            <h4 id="new-space-instructions-heading">Instructions</h4>
-            <div className="settings-rows">
-              <SpaceInstructionsField id="space-inst" rows={4} value={instruction} onChange={setInstruction} optional />
-            </div>
+          <section className="study-space-form-section settings-rows" aria-label="Space instructions">
+            <SpaceInstructionsField id="space-inst" rows={4} value={instruction} onChange={setInstruction} optional />
           </section>
         </div>
 
