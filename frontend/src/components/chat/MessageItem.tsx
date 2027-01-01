@@ -1,7 +1,8 @@
-import { memo, useState, type ReactNode } from 'react';
+import { memo, useState } from 'react';
 import { Check, Copy, Pencil, RotateCw, UserRound } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '../ui/Button';
+import { IconButton } from '../ui/IconButton';
 import { PlainButton } from '../ui/ListRow';
 import { Textarea } from '../ui/Field';
 import { MessageContent } from './MessageContent';
@@ -30,28 +31,6 @@ export interface ChatMessageItem extends Omit<NormalizedHistoryMessage, 'tools' 
   createdAt?: string | null;
   isStreaming?: boolean;
 }
-
-interface ActionButtonProps {
-  icon: ReactNode;
-  label: string;
-  onClick: () => void;
-  disabled?: boolean;
-}
-
-const ActionButton = ({ icon, label, onClick, disabled }: ActionButtonProps) => (
-  <Button
-    variant="ghost"
-    size="mini"
-    aria-label={label}
-    title={label}
-    className="chat-message-action"
-    onClick={onClick}
-    disabled={disabled}
-  >
-    {icon}
-    <span>{label}</span>
-  </Button>
-);
 
 const STOP_LABELS: Record<string, string> = {
   stopped: 'Stopped',
@@ -133,48 +112,27 @@ export const MessageItem = memo(({
   if (isUser) {
     return (
       <article className="chat-air-message chat-air-message--user" aria-label="Your message">
-        <header className="chat-turn-label">
-          <UserRound aria-hidden="true" />
-          <strong>You</strong>
-          {!editing && (
-            <div className="chat-prompt-actions">
-              {onShowVersion && (
-                <VersionSwitcher message={message} onShow={onShowVersion} disabled={versionsLocked} compact />
-              )}
-              {!isStreaming && (
-                <>
-                  <ActionButton
-                    icon={copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
-                    label={copied ? 'Copied' : 'Copy'}
-                    onClick={copyMessage}
+        <div className="chat-air-user-row">
+          <UserRound className="chat-air-user-icon" aria-hidden="true" />
+          <div className="chat-air-user-main">
+            {attachments.length > 0 && (
+              <div className="mb-1.5 flex flex-wrap gap-1.5">
+                {attachments.map((attachment, idx) => (
+                  <MessageAttachment
+                    key={attachment.id || `${attachment.filename || attachment.name}-${idx}`}
+                    attachment={attachment}
+                    onPreview={setLightboxUrl}
                   />
-                  {onEditPrompt && (
-                    <ActionButton icon={<Pencil className="size-3.5" />} label="Edit" onClick={startEdit} />
-                  )}
-                </>
-              )}
-            </div>
-          )}
-          {message.createdAt && <time dateTime={message.createdAt}>{formatTime(message.createdAt)}</time>}
-        </header>
-        {attachments.length > 0 && (
-          <div className="mb-1.5 flex flex-wrap gap-1.5">
-            {attachments.map((attachment, idx) => (
-              <MessageAttachment
-                key={attachment.id || `${attachment.filename || attachment.name}-${idx}`}
-                attachment={attachment}
-                onPreview={setLightboxUrl}
-              />
-            ))}
-          </div>
-        )}
+                ))}
+              </div>
+            )}
 
-        <div
-          className={cn(
-            'chat-air-user-bubble text-body leading-6 [overflow-wrap:anywhere]',
-            editing && 'chat-air-user-bubble--editing'
-          )}
-        >
+            <div
+              className={cn(
+                'chat-air-user-bubble text-body leading-6 [overflow-wrap:anywhere]',
+                editing && 'chat-air-user-bubble--editing'
+              )}
+            >
           {editing ? (
             <div className="space-y-3">
               <Textarea
@@ -235,6 +193,38 @@ export const MessageItem = memo(({
           ) : (
             <p className="whitespace-pre-wrap">{message.content}</p>
           )}
+            </div>
+          </div>
+          {!editing && (
+            <div className="chat-air-user-meta">
+              {onShowVersion && (
+                <VersionSwitcher message={message} onShow={onShowVersion} disabled={versionsLocked} compact />
+              )}
+              {!isStreaming && (
+                <div className="chat-prompt-actions">
+                  <IconButton
+                    size="sm"
+                    label={copied ? 'Copied' : 'Copy message'}
+                    title={copied ? 'Copied' : 'Copy'}
+                    onClick={copyMessage}
+                  >
+                    {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+                  </IconButton>
+                  {onEditPrompt && (
+                    <IconButton
+                      size="sm"
+                      label="Edit message"
+                      title="Edit"
+                      onClick={startEdit}
+                    >
+                      <Pencil aria-hidden="true" />
+                    </IconButton>
+                  )}
+                </div>
+              )}
+              {message.createdAt && <time dateTime={message.createdAt}>{formatTime(message.createdAt)}</time>}
+            </div>
+          )}
         </div>
       </article>
     );
@@ -244,7 +234,6 @@ export const MessageItem = memo(({
     <article className="group chat-air-message chat-air-message--model" aria-label="Aryama response">
       <header className="chat-turn-label">
         <span className="aryama-brand-mark" aria-hidden="true" />
-        <strong>Aryama</strong>
         {message.createdAt && <time dateTime={message.createdAt}>{formatTime(message.createdAt)}</time>}
       </header>
       <div className="mx-auto w-full min-w-0">
@@ -330,17 +319,23 @@ export const MessageItem = memo(({
         {!isStreaming && (
           <footer className="chat-air-footer">
             <div className="flex flex-wrap items-center gap-1">
-              <ActionButton
-                icon={copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
-                label={copied ? 'Copied' : 'Copy'}
+              <IconButton
+                size="sm"
+                label={copied ? 'Copied' : 'Copy response'}
+                title={copied ? 'Copied' : 'Copy'}
                 onClick={copyMessage}
-              />
+              >
+                {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+              </IconButton>
               {onRegenerate && (
-                <ActionButton
-                  icon={<RotateCw className="size-3.5" />}
-                  label="Regenerate"
+                <IconButton
+                  size="sm"
+                  label="Regenerate response"
+                  title="Regenerate"
                   onClick={onRegenerate}
-                />
+                >
+                  <RotateCw aria-hidden="true" />
+                </IconButton>
               )}
               {tools.length > 0 && <SourcesButton tools={tools} />}
               {onShowVersion && (
