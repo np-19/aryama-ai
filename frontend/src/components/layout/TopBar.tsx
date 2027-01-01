@@ -1,4 +1,11 @@
-import { ArrowLeft, ListTree, PanelLeftOpen, Search } from 'lucide-react';
+import { ArrowLeft, ListTree, Search } from 'lucide-react';
+
+const SidebarExpandIcon = () => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <rect x="3" y="4" width="18" height="16" rx="3" />
+    <line x1="9" y1="4" x2="9" y2="20" />
+  </svg>
+);
 import { Link } from 'react-router';
 import { IconButton } from '../ui/IconButton';
 import { useUIStore } from '../../store/useUIStore';
@@ -42,7 +49,7 @@ export const TopBar = ({ route }: { route: WorkspaceRoute }) => {
             aria-controls={sidebarOpen ? 'workspace-navigation' : undefined}
             onClick={toggleSidebar}
           >
-            <PanelLeftOpen aria-hidden="true" />
+            <SidebarExpandIcon />
           </IconButton>
           {sidebarCollapsed && (
             <IconButton
@@ -54,7 +61,7 @@ export const TopBar = ({ route }: { route: WorkspaceRoute }) => {
               aria-expanded="false"
               onClick={toggleSidebarCollapsed}
             >
-              <PanelLeftOpen aria-hidden="true" />
+              <SidebarExpandIcon />
             </IconButton>
           )}
           {inChat ? (

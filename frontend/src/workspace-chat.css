@@ -523,21 +523,8 @@
 }
 
 .chat-air-user-turn .chat-prompt-actions {
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity var(--motion-feedback) var(--motion-ease);
-}
-
-.chat-air-user-turn:is(:hover, :focus-within) .chat-prompt-actions {
   opacity: 1;
   pointer-events: auto;
-}
-
-@media (max-width: 639px), (hover: none) {
-  .chat-air-user-turn .chat-prompt-actions {
-    opacity: 1;
-    pointer-events: auto;
-  }
 }
 
 .chat-air-message--user:first-child { margin-top: 0; }
