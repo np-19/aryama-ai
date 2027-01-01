@@ -3,7 +3,13 @@
   width: min(100%, 88rem);
   min-width: 0;
   margin-inline: auto;
-  padding: 1rem clamp(0.875rem, 2.8cqi, 2.75rem) 2.5rem;
+  padding: 1rem clamp(1rem, 2.8vw, 2.75rem) 2.5rem;
+}
+
+@media (min-width: 768px) {
+  .workbench {
+    padding-inline: 2.875rem;
+  }
 }
 
 .workbench-head {
