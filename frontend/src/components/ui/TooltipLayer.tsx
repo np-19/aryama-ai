@@ -12,6 +12,7 @@ const SHOW_DELAY = 450;
 const WARM_FOR = 400;
 const GAP = 6;
 const EDGE = 8;
+const WIDE_TARGET_WIDTH = 160;
 
 interface ActiveTarget {
   el: Element;
@@ -21,6 +22,7 @@ interface ActiveTarget {
 interface TipState {
   text: string;
   rect: DOMRect;
+  pointer: { x: number; y: number } | null;
 }
 
 interface TipPlacement {
@@ -41,6 +43,7 @@ export const TooltipLayer = () => {
 
   useEffect(() => {
     let current: ActiveTarget | null = null;
+    let pointer: { x: number; y: number } | null = null;
     let timer = 0;
     let watch = 0;
     let warmUntil = 0;
@@ -63,7 +66,7 @@ export const TooltipLayer = () => {
 
     const show = () => {
       if (!current?.el.isConnected) return hide();
-      setTip({ text: current.text, rect: current.el.getBoundingClientRect() });
+      setTip({ text: current.text, rect: current.el.getBoundingClientRect(), pointer });
       // Hide if the control disappears under the pointer (a deleted row, a closed menu).
       window.clearInterval(watch);
       watch = window.setInterval(() => {
@@ -71,8 +74,14 @@ export const TooltipLayer = () => {
       }, 250);
     };
 
+    const onMove = (event: PointerEvent) => {
+      if (event.pointerType === 'touch') return;
+      pointer = { x: event.clientX, y: event.clientY };
+    };
+
     const onOver = (event: PointerEvent) => {
       if (event.pointerType === 'touch') return;
+      pointer = { x: event.clientX, y: event.clientY };
       const el = target(event.target);
       if (current && (el === current.el || (event.target instanceof Node && current.el.contains(event.target)))) return;
       if (current) hide();
@@ -95,6 +104,7 @@ export const TooltipLayer = () => {
       if (current) hide();
     };
 
+    document.addEventListener('pointermove', onMove, true);
     document.addEventListener('pointerover', onOver, true);
     document.addEventListener('pointerout', onOut, true);
     document.addEventListener('pointerdown', dismiss, true);
@@ -103,6 +113,7 @@ export const TooltipLayer = () => {
     window.addEventListener('blur', dismiss);
     return () => {
       hide();
+      document.removeEventListener('pointermove', onMove, true);
       document.removeEventListener('pointerover', onOver, true);
       document.removeEventListener('pointerout', onOut, true);
       document.removeEventListener('pointerdown', dismiss, true);
@@ -119,10 +130,14 @@ export const TooltipLayer = () => {
       return;
     }
     const { width, height } = tipRef.current.getBoundingClientRect();
-    const { rect } = tip;
-    const above = rect.top - GAP - height;
-    const top = above >= EDGE ? above : Math.min(rect.bottom + GAP, window.innerHeight - height - EDGE);
-    const centre = rect.left + rect.width / 2 - width / 2;
+    const { rect, pointer } = tip;
+    const useCursor = Boolean(pointer && rect.width > WIDE_TARGET_WIDTH);
+    const anchorY = useCursor && pointer ? pointer.y : rect.top;
+    const above = anchorY - GAP - height;
+    const below = useCursor && pointer ? pointer.y + 16 : rect.bottom + GAP;
+    const top = above >= EDGE ? above : Math.min(below, window.innerHeight - height - EDGE);
+    const anchorX = useCursor && pointer ? pointer.x : rect.left + rect.width / 2;
+    const centre = anchorX - width / 2;
     const left = Math.min(Math.max(EDGE, centre), window.innerWidth - width - EDGE);
     setPlace({ top, left });
   }, [tip]);

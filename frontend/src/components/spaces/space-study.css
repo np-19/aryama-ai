@@ -305,11 +305,36 @@ a.study-directory-identity:hover .study-directory-title,
 
 @media (max-width: 40rem), (pointer: coarse) {
   .study-collection :is(.ui-action, .study-progress-select, .workspace-list-link) {
-    min-height: 2.75rem;
+    min-height: 2.25rem;
   }
 
   .study-collection .ui-icon-button {
-    min-width: 2.75rem;
+    min-width: 2.25rem;
+  }
+}
+
+@media (max-width: 639px) {
+  .study-directory-tools {
+    flex-wrap: nowrap;
+    width: 100%;
+    gap: 0.375rem;
+  }
+
+  .study-directory-tools > .ui-search-field {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  .study-collection-actions {
+    flex-wrap: wrap;
+    gap: 0.375rem;
+  }
+
+  .study-collection-actions > .ui-action {
+    flex: 0 1 auto;
+    min-width: 0;
+    padding-inline: 0.5rem;
+    font-size: var(--text-caption);
   }
 }
 

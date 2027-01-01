@@ -12,11 +12,32 @@
 
 @media (max-width: 40rem), (pointer: coarse) {
   :is(.settings-workbench, .memory-workbench) :is(button.ui-action, .ui-input-field, .ui-search-field, .ui-select-trigger) {
-    min-height: 44px;
+    min-height: 2.25rem;
   }
 
-  :is(.settings-workbench, .memory-workbench) .ui-icon-button { min-width: 44px; }
-  .settings-index [role="tab"] { min-height: 44px; }
+  :is(.settings-workbench, .memory-workbench) .ui-icon-button { min-width: 2.25rem; }
+  .settings-index [role="tab"] { min-height: 2.5rem; }
+}
+
+@media (max-width: 639px) {
+  .settings-choices {
+    flex-wrap: nowrap;
+    gap: 0.25rem;
+  }
+
+  .settings-choices > button {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 2.25rem;
+    padding-inline: 0.45rem;
+    font-size: var(--text-caption);
+    white-space: nowrap;
+  }
+
+  .settings-actions {
+    flex-wrap: nowrap;
+    gap: 0.375rem;
+  }
 }
 
 :is(.settings-workbench, .memory-workbench) .ui-action[data-variant="primary"] {

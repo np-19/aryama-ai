@@ -109,6 +109,23 @@
 .workbench-actions { flex-wrap: wrap; }
 .workbench-actions > .ui-action { min-height: 2.75rem; }
 
+@media (max-width: 639px) {
+  .workbench-head-line {
+    flex-wrap: nowrap;
+    gap: 0.5rem;
+  }
+
+  .workbench-actions {
+    flex: none;
+    flex-wrap: nowrap;
+    gap: 0.375rem;
+  }
+
+  .workbench-actions > .ui-action {
+    min-height: 2.25rem;
+  }
+}
+
 .workbench-panel {
   min-width: 0;
   border: 1px solid var(--line);
