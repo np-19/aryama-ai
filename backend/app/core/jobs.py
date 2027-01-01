@@ -20,24 +20,42 @@ _RETRIES = {MEMORY_JOBS: 5, SOURCE_JOBS: 3, FILE_JOBS: 5}
 _queues: dict[str, Queue] = {}
 _last_wake_at: float = 0.0
 _wake_tasks: set[asyncio.Task] = set()
+_WAKE_RETRY_SECONDS = 5
 
 
 async def _ping_worker(url: str) -> None:
+    failure = "no healthy response"
     try:
-        timeout = httpx.Timeout(connect=10.0, read=65.0, write=10.0, pool=10.0)
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            await client.get(url)
-    except asyncio.CancelledError:
-        raise
-    except Exception as exc:
-        logger.debug("Worker wake ping failed (%s)", type(exc).__name__)
+        async with asyncio.timeout(100), httpx.AsyncClient(timeout=15.0) as client:
+            while True:
+                try:
+                    response = await client.get(url)
+                except httpx.RequestError as exc:
+                    failure = type(exc).__name__
+                else:
+                    if response.status_code == 200:
+                        try:
+                            health = response.json()
+                        except ValueError:
+                            health = None
+                        if isinstance(health, dict) and health.get("service") == "aryama-worker":
+                            return
+                        failure = "unexpected health response"
+                    else:
+                        failure = f"HTTP {response.status_code}"
+                        if response.status_code < 500 and response.status_code not in (408, 429):
+                            break
+                await asyncio.sleep(_WAKE_RETRY_SECONDS)
+    except TimeoutError:
+        pass
+    logger.warning("Worker wake failed (%s). Check WORKER_WAKE_URL and worker service logs.", failure)
 
 
 def notify_worker_wake(*, force: bool = False) -> bool:
     """Fire a non-blocking debounced GET to WORKER_WAKE_URL to wake a sleeping worker."""
     global _last_wake_at
     url = settings.WORKER_WAKE_URL.strip()
-    if not url:
+    if not url or _wake_tasks:
         return False
     now = time.monotonic()
     if not force and _last_wake_at and (now - _last_wake_at) < settings.WORKER_WAKE_DEBOUNCE_SECONDS:

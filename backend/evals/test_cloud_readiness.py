@@ -463,7 +463,7 @@ def test_worker_health_server_endpoints_and_shutdown():
     asyncio.run(exercise())
 
 
-def test_worker_wake_debounce_enqueue_and_cleanup(monkeypatch):
+def test_worker_wake_debounce_enqueue_and_cleanup(monkeypatch, caplog):
     import asyncio
     import httpx
     from app.core import jobs
@@ -480,7 +480,7 @@ def test_worker_wake_debounce_enqueue_and_cleanup(monkeypatch):
 
         async def fake_get(self, url, **_kwargs):
             calls.append(url)
-            return httpx.Response(200)
+            return httpx.Response(200, json={"service": "aryama-worker"})
 
         cfg = Settings(
             _env_file=None,
@@ -502,12 +502,35 @@ def test_worker_wake_debounce_enqueue_and_cleanup(monkeypatch):
         await asyncio.sleep(0.05)
         assert len(calls) == 2
 
+        cold_responses = iter([
+            httpx.ConnectError("down"),
+            httpx.Response(503),
+            httpx.Response(200, text="<html>Starting up</html>"),
+            httpx.Response(200, json={"service": "aryama-worker"}),
+        ])
+
+        async def cold_get(self, url, **_kwargs):
+            calls.append(url)
+            response = next(cold_responses)
+            if isinstance(response, Exception):
+                raise response
+            return response
+
+        monkeypatch.setattr(jobs, "_WAKE_RETRY_SECONDS", 0)
+        monkeypatch.setattr(httpx.AsyncClient, "get", cold_get)
+        assert jobs.notify_worker_wake(force=True) is True
+        assert jobs.notify_worker_wake(force=True) is False
+        await asyncio.gather(*jobs._wake_tasks)
+        assert len(calls) == 6
+        assert "Worker wake failed" not in caplog.text
+
         async def failing_get(self, url, **_kwargs):
-            raise httpx.ConnectError("down")
+            return httpx.Response(404)
 
         monkeypatch.setattr(httpx.AsyncClient, "get", failing_get)
         assert jobs.notify_worker_wake(force=True) is True
-        await asyncio.sleep(0.05)
+        await asyncio.gather(*jobs._wake_tasks)
+        assert "Worker wake failed (HTTP 404)" in caplog.text
         assert await jobs.enqueue_memory_task("reconcile_memory", {"id": "3"}) is True
 
         async def slow_get(self, url, **_kwargs):
