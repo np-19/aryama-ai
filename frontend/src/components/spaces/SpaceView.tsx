@@ -77,9 +77,8 @@ export const SpaceView = () => {
 
   if (spaceQuery.isLoading) {
     return (
-      <Workbench>
-        <WorkbenchHeader title="Space" />
-        <LoadingState>Loading Space…</LoadingState>
+      <Workbench className="study-directory">
+        <LoadingState variant="list">Loading Space…</LoadingState>
       </Workbench>
     );
   }
