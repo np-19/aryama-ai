@@ -300,12 +300,31 @@
 }
 
 @container workspace-header (max-width: 40rem) {
-  .chat-breadcrumb { gap: 0.2rem; }
-  .chat-breadcrumb-parent { min-width: 2.75rem; justify-content: center; }
+  .chat-breadcrumb {
+    align-items: center;
+    gap: 0.25rem;
+    min-width: 0;
+  }
+  .chat-breadcrumb-parent {
+    flex: none;
+    width: 2.125rem;
+    min-width: 2.125rem;
+    height: 2.125rem;
+    padding: 0;
+    justify-content: center;
+    border-radius: var(--radius-bench);
+  }
   .chat-breadcrumb-parent span, .chat-breadcrumb-divider { display: none; }
+  .chat-breadcrumb .workspace-topbar-title {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
   .workspace-topbar .workspace-search-action,
   .workspace-topbar--conversation .workspace-global-action {
-    min-width: 2.75rem;
+    min-width: 2.5rem;
     padding-inline: 0;
   }
   .workspace-search-action > :is(span, kbd),

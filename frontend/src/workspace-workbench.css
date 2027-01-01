@@ -73,6 +73,28 @@
 .workbench-tabs [role="tab"][aria-selected="true"].ui-row { background: var(--study-selection); color: var(--study-ink); }
 .workbench-tabs [role="tab"].ui-row:focus-visible { outline: 2px solid var(--study-action); outline-offset: -2px; }
 
+@media (max-width: 639px) {
+  .workbench-head .workbench-tabs {
+    width: 100%;
+    overflow-x: visible;
+  }
+
+  .workbench-tabs [role="tab"].ui-row {
+    flex: 1 1 0;
+    min-width: 0;
+    justify-content: center;
+    gap: 0.25rem;
+    padding-inline: 0.375rem;
+    font-size: var(--text-caption);
+  }
+}
+
+@media (max-width: 480px) {
+  .workbench-tabs [role="tab"].ui-row > svg {
+    display: none;
+  }
+}
+
 .workbench-heading > p {
   margin-top: 0.35rem;
   color: var(--muted);
