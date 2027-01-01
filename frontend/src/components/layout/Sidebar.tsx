@@ -1,5 +1,5 @@
 import { Link, useLocation, useNavigate } from 'react-router';
-import { BookOpen, FolderOpen, House, LogIn, MessageCircle, PanelLeft, Search, Settings } from 'lucide-react';
+import { BookOpen, FolderOpen, House, LogIn, MessageCircle, PanelLeftClose, Search, Settings } from 'lucide-react';
 import { useUIStore } from '../../store/useUIStore';
 import { useIsMobile } from '../../hooks/useIsMobile';
 import { QUICK_CHAT_PATH } from '../../lib/constants';
@@ -76,7 +76,7 @@ export const Sidebar = ({ route }: { route: WorkspaceRoute }) => {
             aria-controls="workspace-navigation"
             onClick={isMobile ? closeSidebar : toggleSidebarCollapsed}
           >
-            <PanelLeft aria-hidden="true" />
+            <PanelLeftClose aria-hidden="true" />
           </IconButton>
         </div>
       </header>
