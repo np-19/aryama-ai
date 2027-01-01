@@ -61,7 +61,7 @@ def test_space_policy_matrix(connected, chunks, files, strict, auto):
     assert executor.allowed("github") == connected
     assert executor.allowed("web") != strict
     assert policy.prefetch == (bool(files) and auto)
-    assert ("github_search_code" in prompt) == connected
+    assert ("repo_grep" in prompt) == connected
     assert ("synced GitHub issues" in prompt) == bool(chunks)
     assert ("STRICT KB-ONLY" in prompt) == strict
 

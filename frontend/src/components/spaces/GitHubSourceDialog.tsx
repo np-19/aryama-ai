@@ -40,6 +40,7 @@ export function GitHubSourceDialog({ spaceId, onClose }: Props) {
   const branchesQuery = useGitHubBranches(
     ghTab === 'connected' ? selectedRepo?.owner ?? null : null,
     ghTab === 'connected' ? selectedRepo?.repo ?? null : null,
+    ghTab === 'connected' ? selectedRepo?.installation_id ?? null : null,
   );
   const submitGitHub = (e: FormEvent) => {
     e.preventDefault();
@@ -74,11 +75,11 @@ export function GitHubSourceDialog({ spaceId, onClose }: Props) {
     });
   };
 
-  const handleConnectGitHub = async () => {
+  const handleConnectGitHub = async (mode: 'oauth' | 'install' = 'oauth') => {
     try {
       const res = await startGhConnect.mutateAsync({
         return_to: `/s/${spaceId}?tab=sources`,
-        mode: 'oauth',
+        mode,
       });
       if (res?.url) window.location.assign(res.url);
     } catch (err) {
@@ -145,7 +146,7 @@ export function GitHubSourceDialog({ spaceId, onClose }: Props) {
                           variant="primary"
                           className="mt-3"
                           disabled={startGhConnect.isPending}
-                          onClick={handleConnectGitHub}
+                          onClick={() => handleConnectGitHub('oauth')}
                         >
                           <Github aria-hidden="true" />
                           {startGhConnect.isPending ? 'Redirecting…' : 'Connect GitHub'}
@@ -171,6 +172,22 @@ export function GitHubSourceDialog({ spaceId, onClose }: Props) {
                       <div className="max-h-44 divide-y divide-line overflow-y-auto rounded-bench border border-line bg-panel">
                         {reposQuery.isLoading ? (
                           <p className="p-3 text-small text-muted">Loading repositories…</p>
+                        ) : (reposQuery.data?.repos ?? []).length === 0 ? (
+                          <div className="p-3 text-center">
+                            <p className="text-small text-muted">No repositories granted yet.</p>
+                            {appConfigured && (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                className="mt-2"
+                                disabled={startGhConnect.isPending}
+                                onClick={() => handleConnectGitHub('install')}
+                              >
+                                Manage / Install GitHub App
+                              </Button>
+                            )}
+                          </div>
                         ) : filteredRepos.length === 0 ? (
                           <p className="p-3 text-small text-muted">No repositories found.</p>
                         ) : (

@@ -38,6 +38,7 @@ from app.tools.tool_history import TOOL_HISTORY_NOTE, annotate_history
 from app.orchestrator.prompts import build_prompts, memory_context, space_context
 from app.orchestrator.turn_state import Phase, StreamEvent, TurnState
 from app.orchestrator.turn_context import TurnContext
+from app.services.github_url import extract_github_urls
 from app.services.memory_context import MemoryContext
 from app.services.knowledge_retrieval import KnowledgeRetrieval
 from app.orchestrator.tool_executor import ToolExecutor
@@ -330,8 +331,28 @@ class AgentOrchestrator:
         self.loop_limiter.reset()
         # 1. Resolve scope before deciding whether this is a self-contained public lookup.
         scope_ctx = await self.context.load_scope()
-        policy = RetrievalPolicy.from_scope(scope_ctx, in_space=bool(self.space_id))
         is_guest = self.user_id is None
+        if not is_guest and not scope_ctx.get("strict_kb_only"):
+            combined_text = "\n".join(
+                [user_prompt or ""]
+                + [str(m.get("content") or "")[:2000] for m in (chat_history or [])[-6:]]
+            )
+            extracted = extract_github_urls(combined_text)
+            if extracted:
+                scope_ctx["adhoc_github_repos"] = [
+                    {
+                        "owner": g.owner,
+                        "repo": g.repo,
+                        "branch": g.ref,
+                        "path_prefix": g.path if g.kind == "tree" else "",
+                        "kind": g.kind,
+                        "path": g.path,
+                        "number": g.number,
+                        "url": g.raw_url,
+                    }
+                    for g in extracted
+                ]
+        policy = RetrievalPolicy.from_scope(scope_ctx, in_space=bool(self.space_id))
         lookup_query = None
         if (
             not is_guest and not policy.document_tools and not policy.strict
@@ -375,8 +396,11 @@ class AgentOrchestrator:
         ):
             yield event
 
-        executor = ToolExecutor(self.turn, self.loop_limiter, self.user_id, self.session_id,
-                                self.space_id, self.prompt_id, policy)
+        executor = ToolExecutor(
+            self.turn, self.loop_limiter, self.user_id, self.session_id,
+            self.space_id, self.prompt_id, policy,
+            adhoc_repos=scope_ctx.get("adhoc_github_repos") or [],
+        )
 
         if lookup_query:
             async for event in self._lookup(lookup_query, executor, lifecycle):

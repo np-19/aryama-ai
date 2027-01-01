@@ -103,3 +103,27 @@ async def resolve_github_access_token(
             pass
 
     return await get_user_token_for_connection(db, github_client, github_config, row)
+
+
+async def resolve_optional_user_token(
+    db: Optional[AsyncSession],
+    github_client: GitHubClient,
+    github_config: GitHubConfig,
+    user_id: Optional[str],
+) -> Optional[str]:
+    """Return the user's OAuth token (never an installation token) for public repo/URL requests."""
+    if not db or not user_id:
+        return None
+    try:
+        uid = uuid.UUID(str(user_id))
+        row = await db.scalar(
+            select(ExternalConnection)
+            .where(ExternalConnection.user_id == uid, ExternalConnection.provider == "github")
+            .order_by(ExternalConnection.updated_at.desc())
+            .limit(1)
+        )
+        if not row:
+            return None
+        return await get_user_token_for_connection(db, github_client, github_config, row)
+    except Exception:
+        return None

@@ -27,7 +27,7 @@ class FileSearchInput(BaseModel):
         default=None,
         description="Only search this document or filename."
     )
-    source_kind: Optional[Literal["file", "note", "url", "github_repo", "github_file", "github_issue", "github_pr"]] = Field(
+    source_kind: Optional[Literal["file", "note", "url", "github_repo", "github_issue", "github_pr"]] = Field(
         default=None,
         description="Optional filter by source kind."
     )
@@ -42,7 +42,7 @@ class FileSearchInput(BaseModel):
     workspace="runtime",
     scope="documents",
     description=(
-        "Search sources attached to this Space or chat (files, notes, web URLs, and synced GitHub issues/PRs). For code use github_search_code."
+        "Search sources attached to this Space or chat (files, notes, web URLs, and synced GitHub issues/PRs). For code use repo_grep."
     ),
     parameters_model=FileSearchInput,
     is_safe=True,
@@ -76,8 +76,6 @@ async def search_knowledge_base(
 
         clean_q = (query or "").strip()
         query_vector = None
-        if source_kind == "github_file":
-            return [{"message": "Search repository files with github_search_code."}]
         if not local_only and clean_q and not (source_kind or "").startswith("github"):
             try:
                 query_vector = await asyncio.wait_for(get_embedding(clean_q), timeout=2.5)

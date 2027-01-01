@@ -188,7 +188,7 @@ export const extractTurnSources = ({
           isLive
         });
       });
-    } else if (tool.name === 'github_search_code' && typeof res === 'object' && !Array.isArray(res)) {
+    } else if ((tool.name === 'repo_grep' || tool.name === 'github_search_code') && typeof res === 'object' && !Array.isArray(res)) {
       const result = res as Record<string, unknown>;
       if (Array.isArray(result.matches)) {
         result.matches.forEach((hit, index) => {
@@ -206,7 +206,7 @@ export const extractTurnSources = ({
           });
         });
       }
-    } else if (tool.name === 'github_read_file' && typeof res === 'object' && !Array.isArray(res)) {
+    } else if ((tool.name === 'repo_read_file' || tool.name === 'github_read_file') && typeof res === 'object' && !Array.isArray(res)) {
       const resObj = res as Record<string, unknown>;
       if (!resObj.error && typeof resObj.path === 'string') {
         const range = typeof resObj.start_line === 'number'
@@ -224,7 +224,7 @@ export const extractTurnSources = ({
           isLive
         });
       }
-    } else if (tool.name === 'github_get_pr_or_issue' && typeof res === 'object' && !Array.isArray(res)) {
+    } else if ((tool.name === 'repo_get_pr_or_issue' || tool.name === 'github_get_pr_or_issue') && typeof res === 'object' && !Array.isArray(res)) {
       const resObj = res as Record<string, unknown>;
       if (!resObj.error && typeof resObj.number === 'number') {
         sources.push({

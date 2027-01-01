@@ -1,3 +1,8 @@
+"""Tests for local tarball snapshot cache, ripgrep/glob/read repo tools, ad-hoc URLs, and parallel execution."""
+import asyncio
+import io
+import shutil
+import tarfile
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
@@ -5,317 +10,222 @@ from uuid import uuid4
 import httpx
 import pytest
 
+from app.services import github_snapshot
 from app.services.github_client import GitHubApiError, GitHubClient
 from app.services.github_config import read_github_config
+from app.services.repo_inspector import build_repo_map
 from app.tools import github_tools as tools
 
 
-def item(path, repo="org/app"):
-    return {"path": path, "repository": {"full_name": repo}}
+def _make_tarball(entries: list[tuple[str, bytes, int | None]]) -> bytes:
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+        for name, data, link_type in entries:
+            info = tarfile.TarInfo(f"org-app-abc/{name}")
+            if link_type is not None:
+                info.type = link_type
+                info.linkname = "/etc/passwd"
+                tf.addfile(info)
+            else:
+                info.size = len(data)
+                tf.addfile(info, io.BytesIO(data))
+    return buf.getvalue()
 
 
 @pytest.fixture
-def repo(monkeypatch):
-    source = SimpleNamespace(id=str(uuid4()), connection_id="connected", config={
-        "owner": "org", "repo": "app", "branch": "main", "path_prefix": "src",
-    })
+def snapshot_repo(tmp_path, monkeypatch):
+    monkeypatch.setattr(github_snapshot, "SNAPSHOT_CACHE_DIR", tmp_path)
+    tar_bytes = _make_tarball([
+        ("README.md", b"# Demo App\nSee src/auth/login.py\n", None),
+        ("src/auth/login.py", b"def authenticate(user):\n    return verify_token(user)\n", None),
+        ("src/auth/tokens.py", b"def verify_token(u):\n    return bool(u)\n", None),
+        ("src/main.ts", b"import { init } from './boot';\nexport const start = () => init();\n", None),
+        ("node_modules/pkg/index.js", b"authenticate('ignored');\n", None),
+        ("assets/logo.png", b"\x89PNG\r\n\x1a\n\x00\x00", None),
+        ("src/evil_link", b"", tarfile.SYMTYPE),
+        ("../outside.txt", b"secret", None),
+    ])
+    source = SimpleNamespace(
+        id=str(uuid4()), connection_id="connected",
+        config={"owner": "org", "repo": "app", "branch": "main", "path_prefix": ""},
+    )
     rows = MagicMock()
     rows.all.return_value = [source]
     client = AsyncMock(spec=GitHubClient)
-    client.get_branch_head_sha.return_value = "abc"
-    client.get_repo.return_value = {"default_branch": "main"}
-    client.search_code.return_value = {"items": [item("src/final.py")], "total_count": 1}
-    client.get_file_at_ref.return_value = "first\r\nSome.Func()\r\nsome.func()"
-    client.get_recursive_tree.return_value = {"tree": [
-        {"type": "blob", "path": name, "size": 40}
-        for name in ["src2/outside", "src/../invalid", "src/node_modules/pkg", "src/final.py"]
-    ], "truncated": False}
+    client.get_repo.return_value = {"default_branch": "main", "private": False}
+    client.get_branch_head_sha.return_value = "abc123"
+    client.download_tarball.return_value = tar_bytes
+    client.get_file_at_ref.side_effect = GitHubApiError(404, "not found")
     monkeypatch.setattr(tools, "resolve_github_access_token", AsyncMock(return_value="fixture"))
-    return dict(db=SimpleNamespace(scalars=AsyncMock(return_value=rows)), user_id=str(uuid4()),
-                space_id=str(uuid4()), github_client=client)
+    return dict(
+        db=SimpleNamespace(scalars=AsyncMock(return_value=rows)),
+        user_id=str(uuid4()),
+        space_id=str(uuid4()),
+        github_client=client,
+    )
 
 
-async def test_search_http_contract_and_commit_lines(repo):
-    requests = []
+async def test_snapshot_extraction_filters_and_caches(snapshot_repo, tmp_path):
+    res = await tools.repo_list_files(depth=2, **snapshot_repo)
+    assert res["method"] == "snapshot"
+    paths = {e["path"]: e for e in res["entries"]}
+    assert "src" in paths and paths["src"]["type"] == "tree"
+    assert "README.md" in paths
+    assert "node_modules" not in paths
+    assert not (tmp_path / "outside.txt").exists()
 
-    def respond(request):
-        requests.append(request)
-        assert request.headers["authorization"] == "Bearer fixture"
-        path = request.url.path
-        if path == "/repos/org/app/branches/main":
-            return httpx.Response(200, json={"commit": {"sha": "abc"}})
-        if path == "/repos/org/app":
-            return httpx.Response(200, json={"default_branch": "main", "full_name": "org/app", "html_url": ""})
-        if path == "/search/code":
-            assert request.url.params["q"] == '"some.func()" in:file repo:org/app path:src'
-            assert request.url.params["per_page"] == "5"
-            return httpx.Response(200, json={"total_count": 1, "incomplete_results": False,
-                                             "items": [item("src/a b.py", "Org/App")]})
-        assert path == "/repos/org/app/contents/src/a b.py"
-        assert request.url.params["ref"] == "abc"
-        return httpx.Response(200, text="first\r\nSome.Func()\r\nsome.func()")
-
-    repo["github_client"] = GitHubClient(read_github_config(), httpx.MockTransport(respond))
-    result = await tools.github_search_code("some.func()", **repo)
-    assert result["method"] == "github_search" and not result["truncated"]
-    assert [h["line"] for h in result["matches"]] == [2, 3]
-    assert result["matches"][0]["url"] == "https://github.com/org/app/blob/abc/src/a%20b.py#L2"
-    assert len(requests) == 4
+    # Second call hits local cache without re-downloading tarball
+    glob_res = await tools.repo_list_files(glob="*auth*", **snapshot_repo)
+    assert {e["path"] for e in glob_res["entries"]} == {"src/auth/login.py", "src/auth/tokens.py"}
+    snapshot_repo["github_client"].download_tarball.assert_awaited_once()
 
 
-async def test_scope_limits_duplicate_and_incomplete_results(repo):
-    client = repo["github_client"]
-    client.search_code.return_value = {"items": [
-        item("src/final.py", "wrong/repo"), item("src/other.py"), item("src/../outside"),
-        item("src/final.py"), item("src/final.py")
-    ], "incomplete_results": True}
-    result = await tools.github_search_code("some.func()", path="src/final.py", limit=1, **repo)
-    assert result["truncated"] and len(result["matches"]) == 1
-    client.get_file_at_ref.assert_awaited_once_with("org", "app", "src/final.py", "abc",
-                                                   token="fixture", max_bytes=1024 * 1024)
-    client.get_recursive_tree.assert_not_awaited()
+async def test_repo_grep_ripgrep_and_python_fallback(snapshot_repo, monkeypatch):
+    if shutil.which("rg"):
+        rg_res = await tools.repo_grep("verify_token", glob="*.py", context_lines=1, **snapshot_repo)
+        assert rg_res["method"] == "ripgrep"
+        assert {m["path"] for m in rg_res["matches"]} == {"src/auth/login.py", "src/auth/tokens.py"}
+        assert rg_res["matches"][0]["url"].startswith("https://github.com/org/app/blob/abc123/")
+
+    monkeypatch.setattr("app.services.repo_inspector.shutil.which", lambda _name: None)
+    py_res = await tools.repo_grep("verify_token|start", is_regex=True, **snapshot_repo)
+    assert py_res["method"] == "python_grep"
+    assert {m["path"] for m in py_res["matches"]} == {"src/auth/login.py", "src/auth/tokens.py", "src/main.ts"}
 
 
-@pytest.mark.parametrize("failure", ["public", "branch", 401, 403, 422, 429, 503, "timeout", "empty"])
-async def test_live_fallback(repo, failure):
-    client = repo["github_client"]
-    if failure == "public":
-        tools.resolve_github_access_token.return_value = None
-    elif failure == "branch":
-        repo["db"].scalars.return_value.all.return_value[0].config["branch"] = "feature/test"
-    elif failure == "timeout":
-        client.search_code.side_effect = httpx.ReadTimeout("timeout")
-    elif failure == "empty":
-        client.search_code.return_value = {"items": [], "total_count": 0}
-    else:
-        client.search_code.side_effect = GitHubApiError(failure, "unavailable")
-    result = await tools.github_search_code("some.func()", **repo)
-    assert result["method"] == "live" and result["truncated"]
-    assert result["files_searched"] == 1 and result["matches"][0]["path"] == "src/final.py"
-    assert "github_read_file" in result["next_step"]
-    if failure in ("public", "branch"):
-        client.search_code.assert_not_awaited()
-    if failure == "branch":
-        client.get_branch_head_sha.assert_awaited_once_with("org", "app", "feature/test", token="fixture")
+async def test_repo_read_file_numbered_lines_and_scope(snapshot_repo):
+    read_res = await tools.repo_read_file(path="src/auth/login.py", start_line=1, end_line=2, **snapshot_repo)
+    assert read_res["content"] == "1: def authenticate(user):\n2:     return verify_token(user)"
+    assert read_res["url"] == "https://github.com/org/app/blob/abc123/src/auth/login.py#L1-L2"
+
+    for bad in ("../etc/passwd", "src/evil_link", "node_modules/pkg/index.js"):
+        assert "error" in await tools.repo_read_file(path=bad, **snapshot_repo)
 
 
-async def test_stale_hit_and_bounded_tree_reads(repo):
-    client = repo["github_client"]
-    client.get_recursive_tree.return_value["tree"] += [
-        {"path": f"src/{i}.py", "type": "blob"} for i in range(400)
-    ] + [{"path": "src/needle.py", "type": "blob"}]
-    client.get_file_at_ref.side_effect = lambda o, r, p, *a, **kw: "needle" if p == "src/needle.py" else "old"
-    result = await tools.github_search_code("needle", **repo)
-    assert result["matches"][0]["path"] == "src/needle.py"
-    assert result["files_searched"] == 4 and client.get_file_at_ref.await_count == 4
-    client.get_branch_head_sha.return_value = "def"
-    assert (await tools.github_search_code(".*", **repo))["matches"] == []
-    assert client.get_file_at_ref.await_args.args[3] == "def"
-    repo["db"].scalars.return_value.all.return_value = []
-    assert "error" in await tools.github_search_code("needle", **repo)
+async def test_tarball_redirect_strips_auth_and_enforces_size_cap():
+    seen_headers = []
 
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen_headers.append((req.url.host, "authorization" in req.headers))
+        if req.url.host == "api.github.com":
+            return httpx.Response(302, headers={"location": "https://codeload.github.com/org/app/tar.gz/abc"})
+        return httpx.Response(200, content=b"0123456789")
 
-async def test_failed_tree_and_limited_file_response(repo):
-    client = repo["github_client"]
-    client.get_file_at_ref.side_effect = GitHubApiError(404, "missing")
-    client.get_recursive_tree.side_effect = GitHubApiError(403, "forbidden")
-    assert "github_read_file" in (await tools.github_search_code("needle", **repo))["error"]
-    api = GitHubClient(read_github_config(), httpx.MockTransport(lambda req: httpx.Response(200, content=b"abcd")))
+    client = GitHubClient(read_github_config(), httpx.MockTransport(handler))
+    data = await client.download_tarball("org", "app", "abc", token="secret", max_bytes=100)
+    assert data == b"0123456789"
+    assert seen_headers == [("api.github.com", True), ("codeload.github.com", False)]
+
     with pytest.raises(GitHubApiError, match="exceeds"):
-        await api.get_file_at_ref("org", "app", "src/file", "abc", max_bytes=3)
+        await client.download_tarball("org", "app", "abc", token="secret", max_bytes=5)
 
 
-@pytest.mark.parametrize("path", ["src/../private", "src2", "other", "../src"])
-async def test_reject_outside_scope(path, repo):
-    assert "error" in await tools.github_search_code("app", path=path, **repo)
-    assert "error" in await tools.github_read_file(path=path, **repo)
-    assert "error" in await tools.github_list_tree(path=path, **repo)
-    assert "error" in await tools.github_list_commits(path=path, **repo)
-    repo["github_client"].search_code.assert_not_awaited()
-    repo["github_client"].get_file_at_ref.assert_not_awaited()
+async def test_oversized_repo_falls_back_to_api_only(snapshot_repo, monkeypatch):
+    client = snapshot_repo["github_client"]
+    client.download_tarball.side_effect = GitHubApiError(413, "too large")
+    client.get_recursive_tree.return_value = {
+        "truncated": True,
+        "tree": [{"type": "blob", "path": "src/big.py", "size": 100}],
+    }
+    client.search_code.return_value = {"items": [{"path": "src/big.py"}], "total_count": 1}
+    client.get_file_at_ref.side_effect = None
+    client.get_file_at_ref.return_value = "def big():\n    return 1"
+
+    tree = await tools.repo_list_files(**snapshot_repo)
+    assert tree["method"] == "api_only" and tree["truncated"] is True
+    grep_res = await tools.repo_grep("big", **snapshot_repo)
+    assert grep_res["method"] == "api_only" and grep_res["matches"][0]["path"] == "src/big.py"
+    read_res = await tools.repo_read_file(path="src/big.py", **snapshot_repo)
+    assert "1: def big():" in read_res["content"]
 
 
-async def test_invalid_requests(repo):
-    for query in ("", "a\nb", "\x00", "a" * 201):
-        assert "error" in await tools.github_search_code(query, **repo)
-    assert "error" in await tools.github_search_code("a", repo="foreign", **repo)
-    assert "error" in await tools.github_search_code("a")
-    repo["github_client"].search_code.assert_not_awaited()
-
-
-async def test_repo_only_turn_searches_then_reads_without_prefetch(repo, monkeypatch):
+async def test_adhoc_public_repo_in_regular_chat_and_private_block(snapshot_repo, monkeypatch):
     from app.orchestrator.agent import AgentOrchestrator
     from app.providers.models import LLMChunk, LLMChunkType
     from evals.test_agent_loop import ToolThenAnswer
     from evals.test_stop_generation import EMPTY_MEMORY, EMPTY_SCOPE
 
-    class CodeLookup(ToolThenAnswer):
+    class AdhocLookup(ToolThenAnswer):
         async def stream_chat(self, messages, system_instruction, tools=None, temperature=0.2):
             self.calls.append([tool.name for tool in tools])
-            if len(self.calls) <= 2:
-                name, args = (
-                    ("github_search_code", {"query": "some.func()"})
-                    if len(self.calls) == 1 else ("github_read_file", {"path": "src/final.py"})
-                )
-                yield LLMChunk(type=LLMChunkType.TOOL_CALL, tool_call={
-                    "name": name, "args": args, "id": name,
-                })
-            else:
-                yield LLMChunk(type=LLMChunkType.TOKEN, text="Found in src/final.py")
-            yield LLMChunk(type=LLMChunkType.DONE)
-
-    provider = CodeLookup()
-    db = repo["db"]
-    db.commit = AsyncMock()
-    session = MagicMock()
-    session.return_value.__aenter__.return_value = db
-    client = repo["github_client"]
-    client.get_file_at_ref.return_value = "some.func()"
-    scope = dict(EMPTY_SCOPE, space_name="Code", always_search_kb=True, strict_kb_only=True,
-                 space_sources=[dict(id="s", title="org/app", kind="github_repo", status="ready", config={})])
-    monkeypatch.setattr(tools, "GitHubClient", lambda cfg: client)
-    monkeypatch.setattr("app.orchestrator.agent.LLMProviderRegistry.get_provider", lambda *a, **kw: provider)
-    monkeypatch.setattr("app.orchestrator.tool_executor.AsyncSessionLocal", session)
-    monkeypatch.setattr("app.orchestrator.tool_executor.ToolExecutor.record_tool_audit", AsyncMock())
-    monkeypatch.setattr("app.orchestrator.turn_context.TurnContext.load_scope", AsyncMock(return_value=scope))
-    monkeypatch.setattr("app.orchestrator.turn_context.TurnContext.load_summary", AsyncMock(return_value=("", None)))
-    monkeypatch.setattr("app.services.memory_context.MemoryContext.load", AsyncMock(return_value=dict(EMPTY_MEMORY)))
-    monkeypatch.setattr("app.services.chat_turns.ChatTurnPersistence.save_reply", AsyncMock(return_value=str(uuid4())))
-    retrieval = MagicMock()
-    monkeypatch.setattr("app.orchestrator.agent.KnowledgeRetrieval", retrieval)
-    agent = AgentOrchestrator(db=None, session_id=str(uuid4()), user_id=repo["user_id"],
-                              space_id=repo["space_id"], model_id=provider.model_id)
-    events = [event async for event in agent.run_stream("Where is some.func() used?", chat_history=[],
-                                                        user_message_already_persisted=True)]
-    retrieval.assert_not_called()
-    assert "github_search_code" in provider.calls[0]
-    assert "search_web" not in provider.calls[0]
-    assert [e["tool"] for e in events if e["type"] == "tool_end"] == ["github_search_code", "github_read_file"]
-    client.search_code.assert_awaited_once()
-    assert client.get_file_at_ref.await_count == 2
-    assert any(e.get("text") == "Found in src/final.py" for e in events)
-    assert events[-1]["type"] == "done"
-
-
-async def test_bounded_candidates_and_failed_reads_are_not_retried(repo):
-    client = repo["github_client"]
-    client.search_code.return_value = {"items": [item(f"src/{i}.py") for i in range(9)], "total_count": 9}
-    client.get_file_at_ref.side_effect = GitHubApiError(413, "oversized")
-    client.get_recursive_tree.return_value["tree"].append({"path": "src/0.py", "type": "blob"})
-    result = await tools.github_search_code("missing", **repo)
-    assert result["truncated"] and result["files_searched"] == 0 and not result["matches"]
-    assert [call.args[2] for call in client.get_file_at_ref.await_args_list] == [
-        "src/0.py", "src/1.py", "src/2.py", "src/3.py", "src/4.py", "src/final.py"
-    ]
-
-
-async def test_malformed_search_response_rejected():
-    api = GitHubClient(read_github_config(), httpx.MockTransport(
-        lambda req: httpx.Response(200, json={"items": [], "total_count": None})))
-    with pytest.raises(GitHubApiError, match="Incomplete"):
-        await api.search_code("org", "app", "test", path="", token="fixture", limit=5)
-
-
-@pytest.mark.parametrize("fallback", [False, True])
-async def test_connected_private_source_uses_installation_for_every_request(monkeypatch, fallback):
-    source = SimpleNamespace(id=uuid4(), connection_id=uuid4(), config={
-        "owner": "org", "repo": "private", "branch": "main", "installation_id": "42", "is_private": True,
-    })
-    rows = MagicMock()
-    rows.all.return_value = [source]
-    db = SimpleNamespace(scalars=AsyncMock(return_value=rows),
-                         scalar=AsyncMock(return_value=SimpleNamespace(installation_id="42")))
-    monkeypatch.setattr("app.services.github_connections.is_github_app_configured", lambda config: True)
-    client = AsyncMock(spec=GitHubClient)
-    client.get_installation_token.return_value = "fixture-installation"
-    client.get_branch_head_sha.return_value = "abc"
-    client.get_repo.return_value = {"default_branch": "main", "private": True}
-    client.search_code.return_value = {"items": [item("lib.py", "org/private")], "total_count": 1}
-    if fallback:
-        client.search_code.side_effect = GitHubApiError(429, "rate limit")
-    client.get_recursive_tree.return_value = {"tree": [{"type": "blob", "path": "lib.py"}], "truncated": False}
-    client.get_file_at_ref.return_value = "def run():"
-    kwargs = dict(db=db, user_id=str(uuid4()), space_id=str(uuid4()), github_client=client)
-    result = await tools.github_search_code("run", **kwargs)
-    assert result["method"] == ("live" if fallback else "github_search")
-    assert result["matches"][0]["path"] == "lib.py"
-    assert (await tools.github_read_file("lib.py", **kwargs))["content"] == "def run():"
-    assert "fixture-installation" not in str(result)
-    client.get_installation_token.assert_awaited_with("42")
-    assert client.get_recursive_tree.await_count == int(fallback)
-    for call in client.mock_calls:
-        if call[0] != "get_installation_token":
-            assert call.kwargs["token"] == "fixture-installation"
-
-
-@pytest.mark.parametrize("path", ["src/dist/app.js", "src/package-lock.json", "src/icon.png"])
-async def test_indexed_candidates_obey_live_file_policy(repo, path):
-    client = repo["github_client"]
-    client.search_code.return_value = {"items": [item(path)], "total_count": 1}
-    client.get_recursive_tree.return_value["tree"].append({"path": path, "type": "blob"})
-    result = await tools.github_search_code("some.func()", **repo)
-    assert {hit["path"] for hit in result["matches"]} == {"src/final.py"}
-    assert all(call.args[2] != path for call in client.get_file_at_ref.await_args_list)
-
-
-async def test_casefold_expansion_preserves_original_snippet(repo):
-    repo["github_client"].get_file_at_ref.return_value = "ß" * 180 + "Straße"
-    result = await tools.github_search_code("STRASSE", **repo)
-    assert result["matches"][0]["text"] == "ß" * 100 + "Straße"
-
-
-async def test_direct_github_commits_and_pr_tools_in_space(repo, monkeypatch):
-    from app.orchestrator.agent import AgentOrchestrator
-    from app.providers.models import LLMChunk, LLMChunkType
-    from evals.test_agent_loop import ToolThenAnswer
-    from evals.test_stop_generation import EMPTY_MEMORY, EMPTY_SCOPE
-
-    class DirectHistoryLookup(ToolThenAnswer):
-        async def stream_chat(self, messages, system_instruction, tools=None, temperature=0.2):
-            self.calls.append([tool.name for tool in (tools or [])])
             if len(self.calls) == 1:
+                assert "<ReferencedGitHubRepos>" in system_instruction
                 yield LLMChunk(type=LLMChunkType.TOOL_CALL, tool_call={
-                    "name": "github_list_commits", "args": {"limit": 5}, "id": "c1",
-                })
-                yield LLMChunk(type=LLMChunkType.TOOL_CALL, tool_call={
-                    "name": "github_get_pr_or_issue", "args": {"kind": "pr", "state": "open"}, "id": "c2",
+                    "name": "repo_grep", "args": {"query": "verify_token"}, "id": "g1",
                 })
             else:
-                yield LLMChunk(type=LLMChunkType.TOKEN, text="Checked commits and PRs.")
+                yield LLMChunk(type=LLMChunkType.TOKEN, text="Found verify_token in src/auth/login.py")
             yield LLMChunk(type=LLMChunkType.DONE)
 
-    provider = DirectHistoryLookup()
-    db = repo["db"]
-    db.commit = AsyncMock()
-    session = MagicMock()
-    session.return_value.__aenter__.return_value = db
-    client = repo["github_client"]
-    client.list_commits.return_value = [
-        {"sha": "abc1234", "short_sha": "abc1234", "message": "init", "author": "dev", "date": "2026-01-01", "html_url": "https://github.com/org/app/commit/abc1234"}
-    ]
-    client.list_issues_and_prs.return_value = [
-        {"number": 7, "kind": "pr", "title": "Fix bug", "state": "open", "author": "dev", "updated_at": "2026-01-01", "html_url": "https://github.com/org/app/pull/7"}
-    ]
-    scope = dict(EMPTY_SCOPE, space_name="Code", always_search_kb=True, strict_kb_only=True,
-                 space_sources=[dict(id="s", title="org/app", kind="github_repo", status="ready", config={})])
-    monkeypatch.setattr(tools, "GitHubClient", lambda cfg: client)
+    provider = AdhocLookup()
+    client = snapshot_repo["github_client"]
+    monkeypatch.setattr(tools, "get_shared_github_client", lambda _cfg: client)
+    monkeypatch.setattr(tools, "resolve_optional_user_token", AsyncMock(return_value=None))
     monkeypatch.setattr("app.orchestrator.agent.LLMProviderRegistry.get_provider", lambda *a, **kw: provider)
-    monkeypatch.setattr("app.orchestrator.tool_executor.AsyncSessionLocal", session)
     monkeypatch.setattr("app.orchestrator.tool_executor.ToolExecutor.record_tool_audit", AsyncMock())
-    monkeypatch.setattr("app.orchestrator.turn_context.TurnContext.load_scope", AsyncMock(return_value=scope))
+    monkeypatch.setattr("app.orchestrator.turn_context.TurnContext.load_scope", AsyncMock(return_value=dict(EMPTY_SCOPE)))
     monkeypatch.setattr("app.orchestrator.turn_context.TurnContext.load_summary", AsyncMock(return_value=("", None)))
     monkeypatch.setattr("app.services.memory_context.MemoryContext.load", AsyncMock(return_value=dict(EMPTY_MEMORY)))
     monkeypatch.setattr("app.services.chat_turns.ChatTurnPersistence.save_reply", AsyncMock(return_value=str(uuid4())))
-    monkeypatch.setattr("app.orchestrator.agent.KnowledgeRetrieval", MagicMock())
 
-    agent = AgentOrchestrator(db=None, session_id=str(uuid4()), user_id=repo["user_id"],
-                              space_id=repo["space_id"], model_id=provider.model_id)
-    events = [e async for e in agent.run_stream("Recent commits and open PRs?", chat_history=[],
-                                                user_message_already_persisted=True)]
-
-    assert {"github_list_commits", "github_get_pr_or_issue"} <= set(provider.calls[0])
-    assert [e["tool"] for e in events if e["type"] == "tool_end"] == ["github_list_commits", "github_get_pr_or_issue"]
-    assert agent.loop_limiter.current_turn == 1
-    client.list_commits.assert_awaited_once()
-    client.list_issues_and_prs.assert_awaited_once()
+    agent = AgentOrchestrator(db=None, session_id=str(uuid4()), user_id=snapshot_repo["user_id"], space_id=None, model_id=provider.model_id)
+    events = [e async for e in agent.run_stream(
+        "Explain https://github.com/org/app/blob/main/src/auth/login.py",
+        chat_history=[], user_message_already_persisted=True,
+    )]
+    assert "repo_grep" in provider.calls[0]
+    assert any(e["type"] == "tool_end" and e["tool"] == "repo_grep" and not e["error"] for e in events)
     assert events[-1]["type"] == "done"
+
+    # Private repos are blocked in ad-hoc mode
+    client.get_repo.return_value = {"default_branch": "main", "private": True}
+    priv_res = await tools.repo_grep("verify_token", adhoc_repos=[{"owner": "org", "repo": "secret"}])
+    assert "private" in priv_res["error"].lower()
+
+
+async def test_parallel_safe_tool_execution_preserves_order():
+    from app.orchestrator.loop_limiter import LoopLimiter
+    from app.orchestrator.registry import tool_registry
+    from app.orchestrator.retrieval_policy import RetrievalPolicy
+    from app.orchestrator.tool_executor import ToolExecutor, ValidatedCall
+    from app.orchestrator.turn_state import TurnState
+
+    entered = 0
+    both_running = asyncio.Event()
+
+    async def fake_invoke(defn, args, **kwargs):
+        nonlocal entered
+        entered += 1
+        if entered == 2:
+            both_running.set()
+        await asyncio.wait_for(both_running.wait(), timeout=2.0)
+        return {"path": args["path"]}
+
+    executor = ToolExecutor(TurnState(), LoopLimiter(), "u1", "s1", None, None, RetrievalPolicy(github=True))
+    executor.invoke = fake_invoke
+    executor.record_tool_audit = AsyncMock()
+    defn = tool_registry.get_definition("repo_read_file")
+    calls = [
+        ValidatedCall(defn, {"id": "c1", "name": "repo_read_file", "args": {"path": "a.py"}}, {"path": "a.py"}),
+        ValidatedCall(defn, {"id": "c2", "name": "repo_read_file", "args": {"path": "b.py"}}, {"path": "b.py"}),
+    ]
+    events = [ev async for ev in executor.execute(calls, set())]
+    assert [ev["args"]["path"] for ev in events if ev["type"] == "tool_end"] == ["a.py", "b.py"]
+
+
+def test_repo_map_and_lru_eviction(tmp_path):
+    repo_map = build_repo_map(["README.md", "package.json", "src/a.ts", "src/b.ts", "docs/guide.md"])
+    assert "src/ (2 files)" in repo_map and "README.md" in repo_map
+
+    for idx, mtime in enumerate((100.0, 200.0, 300.0)):
+        d = tmp_path / f"snap_{idx}"
+        (d / "files").mkdir(parents=True)
+        (d / "files" / "data.txt").write_bytes(b"x" * 100)
+        ready = d / ".ready"
+        ready.write_text("1")
+        import os
+        os.utime(ready, (mtime, mtime))
+
+    github_snapshot._evict_lru(tmp_path, 150, keep_key="snap_2")
+    assert not (tmp_path / "snap_0").exists()
+    assert (tmp_path / "snap_2").exists()

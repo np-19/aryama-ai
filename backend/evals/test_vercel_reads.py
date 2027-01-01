@@ -82,7 +82,7 @@ async def test_vercel_dependent_reads_and_denials(remote):
     result = await run_workspace(ctx, {"code": """
 import aryama, sys
 print("diagnostic", file=sys.stderr, end="", flush=True)
-for name in ("search_web", "github_list_tree", "remember_fact", "execute_python_code"):
+for name in ("search_web", "repo_list_files", "remember_fact", "execute_python_code"):
     try:
         aryama.call(name)
     except RuntimeError:

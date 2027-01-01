@@ -347,13 +347,7 @@ def _format_passages(valid_hits: list[dict], scope_ctx: dict, queries: list[str]
         hit_blocks = []
         for h in valid_hits:
             sk = h.get("source_kind")
-            if sk == "github_file":
-                line_range = (
-                    f"#L{h['start_line']}-L{h['end_line']}"
-                    if h.get("start_line") and h.get("end_line") else ""
-                )
-                header = f"[GitHub: {h.get('path') or h['document']}{line_range}]({h.get('url') or ''})"
-            elif sk in ("github_issue", "github_pr"):
+            if sk in ("github_issue", "github_pr"):
                 header = f"[GitHub: {h['document']}]({h.get('url') or ''})"
             elif sk == "url":
                 header = f"[Source: {h['document']}]({h.get('url') or ''})"

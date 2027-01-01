@@ -1,4 +1,5 @@
-"""GitHub App REST client, repo URL parser, RS256 JWT minting, and webhook signature verification."""
+"""GitHub App REST client, RS256 JWT minting, tarball streaming, and webhook verification."""
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -10,8 +11,10 @@ import httpx
 import jwt
 
 from app.services.github_config import GitHubConfig
+from app.services.github_url import parse_github_repo_input  # noqa: F401 (re-exported)
 
-_OWNER_REPO_SEG_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+_META_CACHE_TTL_S = 30.0
+_MAX_CACHE_ENTRIES = 256
 
 
 class GitHubApiError(Exception):
@@ -19,52 +22,6 @@ class GitHubApiError(Exception):
         super().__init__(message)
         self.status = status
         self.retryable = status == 429 or status >= 500
-
-
-def parse_github_repo_input(raw: str) -> Optional[Dict[str, str]]:
-    text = (raw or "").strip()
-    if not text:
-        return None
-
-    if "://" not in text and not text.startswith("github.com/"):
-        clean = re.sub(r"\.git$", "", text, flags=re.IGNORECASE).strip("/")
-        parts = clean.split("/")
-        if len(parts) != 2:
-            return None
-        owner, repo = parts
-        if not _OWNER_REPO_SEG_RE.match(owner) or not _OWNER_REPO_SEG_RE.match(repo):
-            return None
-        if owner in (".", "..") or repo in (".", ".."):
-            return None
-        return {"owner": owner, "repo": repo}
-
-    try:
-        parsed = urlsplit(f"https://{text}" if text.startswith("github.com/") else text)
-    except Exception:
-        return None
-
-    if parsed.scheme not in ("http", "https"):
-        return None
-    host = (parsed.hostname or "").lower()
-    if host not in ("github.com", "www.github.com"):
-        return None
-
-    segments = [seg for seg in parsed.path.split("/") if seg]
-    if len(segments) < 2:
-        return None
-    owner = segments[0]
-    repo = re.sub(r"\.git$", "", segments[1], flags=re.IGNORECASE)
-    if not _OWNER_REPO_SEG_RE.match(owner) or not _OWNER_REPO_SEG_RE.match(repo):
-        return None
-    if owner in (".", "..") or repo in (".", ".."):
-        return None
-
-    out: Dict[str, str] = {"owner": owner, "repo": repo}
-    if len(segments) >= 4 and segments[2] == "tree":
-        out["branch"] = segments[3]
-        if len(segments) > 4:
-            out["path_prefix"] = "/".join(segments[4:])
-    return out
 
 
 def create_github_app_jwt(app_id: str, private_key_pem: str, now_seconds: Optional[int] = None) -> str:
@@ -90,15 +47,23 @@ class GitHubClient:
         self.config = config
         self._transport = transport
         self._installation_token_cache: Dict[str, tuple[str, float]] = {}
+        self._repo_meta_cache: Dict[tuple[str, str, bool], tuple[Dict[str, Any], float]] = {}
+        self._branch_sha_cache: Dict[tuple[str, str, str, bool], tuple[str, float]] = {}
+        self._http_client: Optional[httpx.AsyncClient] = None
+        self._http_loop_id: Optional[int] = None
 
-    def _client(self, timeout: float = 20.0) -> httpx.AsyncClient:
-        kwargs: Dict[str, Any] = {
-            "timeout": timeout,
-            "trust_env": False,
-        }
+    def _get_pooled_client(self, timeout: float = 20.0) -> tuple[httpx.AsyncClient, bool]:
         if self._transport is not None:
-            kwargs["transport"] = self._transport
-        return httpx.AsyncClient(**kwargs)
+            return httpx.AsyncClient(timeout=timeout, trust_env=False, transport=self._transport), True
+        loop_id = id(asyncio.get_running_loop())
+        if self._http_client is None or self._http_client.is_closed or self._http_loop_id != loop_id:
+            self._http_client = httpx.AsyncClient(
+                timeout=timeout,
+                trust_env=False,
+                limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
+            )
+            self._http_loop_id = loop_id
+        return self._http_client, False
 
     async def _api_request(
         self,
@@ -123,7 +88,8 @@ class GitHubClient:
         elif token:
             headers["Authorization"] = f"Bearer {token}"
 
-        async with self._client(20.0) as client:
+        client, owns = self._get_pooled_client(20.0)
+        try:
             if max_bytes is not None:
                 async with client.stream(method, url, headers=headers, json=json_body) as res:
                     if res.status_code >= 400:
@@ -135,6 +101,9 @@ class GitHubClient:
                         content.extend(chunk)
                     return content.decode("utf-8", "replace")
             res = await client.request(method, url, headers=headers, json=json_body)
+        finally:
+            if owns:
+                await client.aclose()
 
         if res.status_code >= 400:
             msg = f"GitHub API error ({res.status_code})"
@@ -172,12 +141,16 @@ class GitHubClient:
         }
         if redirect_uri:
             body["redirect_uri"] = redirect_uri
-        async with self._client(15.0) as client:
+        client, owns = self._get_pooled_client(15.0)
+        try:
             res = await client.post(
                 f"{self.config.oauth_base_url}/login/oauth/access_token",
                 headers={"Accept": "application/json", "Content-Type": "application/json", "User-Agent": "Aryama-AI"},
                 json=body,
             )
+        finally:
+            if owns:
+                await client.aclose()
         if res.status_code >= 400:
             raise GitHubApiError(res.status_code, f"GitHub OAuth token exchange failed ({res.status_code})")
         data = res.json()
@@ -186,7 +159,8 @@ class GitHubClient:
         return data
 
     async def refresh_user_token(self, refresh_token: str) -> Dict[str, Any]:
-        async with self._client(15.0) as client:
+        client, owns = self._get_pooled_client(15.0)
+        try:
             res = await client.post(
                 f"{self.config.oauth_base_url}/login/oauth/access_token",
                 headers={"Accept": "application/json", "Content-Type": "application/json", "User-Agent": "Aryama-AI"},
@@ -197,6 +171,9 @@ class GitHubClient:
                     "refresh_token": refresh_token,
                 },
             )
+        finally:
+            if owns:
+                await client.aclose()
         if res.status_code >= 400:
             raise GitHubApiError(res.status_code, f"GitHub token refresh failed ({res.status_code})")
         data = res.json()
@@ -213,26 +190,35 @@ class GitHubClient:
         return installations if isinstance(installations, list) else []
 
     async def list_installation_repos(self, user_token: str, installation_id: str) -> List[Dict[str, Any]]:
-        res = await self._api_request(
-            f"/user/installations/{quote(installation_id, safe='')}/repositories?per_page=100",
-            token=user_token,
-        )
-        return [
-            {
-                "owner": (r.get("owner") or {}).get("login") or r["full_name"].split("/")[0],
-                "repo": r["name"],
-                "full_name": r["full_name"],
-                "private": bool(r.get("private")),
-                "default_branch": r.get("default_branch") or "main",
-                "description": r.get("description"),
-                "html_url": r["html_url"],
-            }
-            for r in (res.get("repositories") or [])
-        ]
+        repos: List[Dict[str, Any]] = []
+        for page in range(1, 11):
+            res = await self._api_request(
+                f"/user/installations/{quote(installation_id, safe='')}/repositories?per_page=100&page={page}",
+                token=user_token,
+            )
+            batch = res.get("repositories") or []
+            for r in batch:
+                repos.append({
+                    "owner": (r.get("owner") or {}).get("login") or r["full_name"].split("/")[0],
+                    "repo": r["name"],
+                    "full_name": r["full_name"],
+                    "private": bool(r.get("private")),
+                    "default_branch": r.get("default_branch") or "main",
+                    "description": r.get("description"),
+                    "html_url": r["html_url"],
+                })
+            if len(batch) < 100:
+                break
+        return repos
 
     async def get_repo(self, owner: str, repo: str, token: Optional[str] = None) -> Dict[str, Any]:
+        cache_key = (owner.lower(), repo.lower(), bool(token))
+        if self._transport is None:
+            cached = self._repo_meta_cache.get(cache_key)
+            if cached and cached[1] > time.time():
+                return dict(cached[0])
         r = await self._api_request(f"/repos/{quote(owner, safe='')}/{quote(repo, safe='')}", token=token)
-        return {
+        meta = {
             "owner": (r.get("owner") or {}).get("login") or owner,
             "repo": r.get("name") or repo,
             "full_name": r["full_name"],
@@ -241,6 +227,11 @@ class GitHubClient:
             "description": r.get("description"),
             "html_url": r["html_url"],
         }
+        if self._transport is None:
+            if len(self._repo_meta_cache) >= _MAX_CACHE_ENTRIES:
+                self._repo_meta_cache.clear()
+            self._repo_meta_cache[cache_key] = (dict(meta), time.time() + _META_CACHE_TTL_S)
+        return meta
 
     async def list_branches(self, owner: str, repo: str, token: Optional[str] = None) -> List[Dict[str, str]]:
         rows = await self._api_request(
@@ -250,6 +241,11 @@ class GitHubClient:
         return [{"name": b["name"], "sha": (b.get("commit") or {}).get("sha") or ""} for b in rows]
 
     async def get_branch_head_sha(self, owner: str, repo: str, branch: str, token: Optional[str] = None) -> str:
+        cache_key = (owner.lower(), repo.lower(), branch, bool(token))
+        if self._transport is None:
+            cached = self._branch_sha_cache.get(cache_key)
+            if cached and cached[1] > time.time():
+                return cached[0]
         data = await self._api_request(
             f"/repos/{quote(owner, safe='')}/{quote(repo, safe='')}/branches/{quote(branch, safe='')}",
             token=token,
@@ -257,7 +253,12 @@ class GitHubClient:
         sha = (data.get("commit") or {}).get("sha")
         if not sha:
             raise GitHubApiError(404, f"Branch '{branch}' not found in {owner}/{repo}.")
-        return str(sha)
+        sha_str = str(sha)
+        if self._transport is None:
+            if len(self._branch_sha_cache) >= _MAX_CACHE_ENTRIES:
+                self._branch_sha_cache.clear()
+            self._branch_sha_cache[cache_key] = (sha_str, time.time() + _META_CACHE_TTL_S)
+        return sha_str
 
     async def get_recursive_tree(self, owner: str, repo: str, sha: str, token: Optional[str] = None) -> Dict[str, Any]:
         data = await self._api_request(
@@ -287,14 +288,63 @@ class GitHubClient:
             raise GitHubApiError(502, "Incomplete GitHub code search response.")
         return data
 
-    async def get_blob_text(self, owner: str, repo: str, blob_sha: str, token: Optional[str] = None) -> str:
-        data = await self._api_request(
-            f"/repos/{quote(owner, safe='')}/{quote(repo, safe='')}/git/blobs/{quote(blob_sha, safe='')}",
-            token=token,
-        )
-        if data.get("encoding") == "base64" and isinstance(data.get("content"), str):
-            return base64.b64decode(re.sub(r"\s+", "", data["content"])).decode("utf-8", errors="replace")
-        return str(data.get("content") or "")
+    async def download_tarball(
+        self,
+        owner: str,
+        repo: str,
+        ref: str,
+        *,
+        token: Optional[str] = None,
+        max_bytes: int = 50 * 1024 * 1024,
+    ) -> bytes:
+        url = f"{self.config.api_base_url}/repos/{quote(owner, safe='')}/{quote(repo, safe='')}/tarball/{quote(ref, safe='')}"
+        base_host = (urlsplit(self.config.api_base_url).hostname or "").lower()
+        headers: Dict[str, str] = {
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "Aryama-AI",
+            "X-GitHub-Api-Version": "2022-11-28",
+        }
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+
+        client, owns = self._get_pooled_client(30.0)
+        try:
+            current_url = url
+            current_headers = dict(headers)
+            for _ in range(3):
+                async with client.stream("GET", current_url, headers=current_headers, follow_redirects=False) as res:
+                    if res.status_code in (301, 302, 303, 307, 308):
+                        loc = res.headers.get("location") or ""
+                        parsed = urlsplit(loc)
+                        host = (parsed.hostname or "").lower()
+                        allowed_redirect = (
+                            (parsed.scheme == "https" and (host.endswith(".github.com") or host.endswith(".githubusercontent.com") or host in ("github.com", "codeload.github.com")))
+                            or (base_host and host == base_host)
+                        )
+                        if not loc or not allowed_redirect:
+                            raise GitHubApiError(502, "Unexpected tarball redirect host.")
+                        if host != base_host:
+                            current_headers.pop("Authorization", None)
+                        current_url = loc
+                        continue
+                    if res.status_code >= 400:
+                        msg = f"GitHub tarball error ({res.status_code})"
+                        if res.status_code == 403 and res.headers.get("x-ratelimit-remaining") == "0":
+                            msg = "GitHub API rate limit exceeded. Connect a GitHub account or try again later."
+                        raise GitHubApiError(res.status_code, msg)
+                    content_len = res.headers.get("content-length")
+                    if content_len and content_len.isdigit() and int(content_len) > max_bytes:
+                        raise GitHubApiError(413, "Repository archive exceeds local snapshot size limit.")
+                    buf = bytearray()
+                    async for chunk in res.aiter_bytes():
+                        if len(buf) + len(chunk) > max_bytes:
+                            raise GitHubApiError(413, "Repository archive exceeds local snapshot size limit.")
+                        buf.extend(chunk)
+                    return bytes(buf)
+            raise GitHubApiError(502, "Too many redirects downloading repository archive.")
+        finally:
+            if owns:
+                await client.aclose()
 
     async def get_file_at_ref(
         self, owner: str, repo: str, file_path: str, ref: str, token: Optional[str] = None,
@@ -424,3 +474,15 @@ class GitHubClient:
             }
             for c in rows
         ]
+
+
+_shared_clients: Dict[tuple[str, str, str, str], GitHubClient] = {}
+
+
+def get_shared_github_client(config: GitHubConfig) -> GitHubClient:
+    key = (config.api_base_url, config.oauth_base_url, config.app_id, config.client_id)
+    client = _shared_clients.get(key)
+    if client is None:
+        client = GitHubClient(config)
+        _shared_clients[key] = client
+    return client

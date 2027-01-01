@@ -46,14 +46,24 @@ export const stepDetail = (tool: ToolBlockItem | null | undefined): string => {
       const range = pStart !== null ? (pEnd && pEnd !== pStart ? `p. ${pStart}–${pEnd}` : `p. ${pStart}`) : '';
       return [doc, range].filter(Boolean).join(' · ');
     }
+    case 'repo_grep': {
+      const q = typeof args.query === 'string' ? args.query : '';
+      const g = typeof args.glob === 'string' && args.glob ? args.glob : '';
+      return [q, g].filter(Boolean).join(' · ');
+    }
     case 'github_search_code':
       return typeof args.query === 'string' ? args.query : '';
+    case 'repo_read_file':
     case 'github_read_file':
       return typeof args.path === 'string' ? args.path : '';
+    case 'repo_list_files':
+      return (typeof args.glob === 'string' && args.glob) || (typeof args.path === 'string' && args.path) || (typeof args.repo === 'string' ? args.repo : '');
     case 'github_list_tree':
       return typeof args.path === 'string' && args.path ? args.path : typeof args.repo === 'string' ? args.repo : '';
+    case 'repo_list_commits':
     case 'github_list_commits':
       return typeof args.path === 'string' && args.path ? args.path : typeof args.repo === 'string' ? args.repo : '';
+    case 'repo_get_pr_or_issue':
     case 'github_get_pr_or_issue':
       return typeof args.number === 'number' ? `#${args.number}` : typeof args.repo === 'string' ? args.repo : '';
     case 'execute_python_code': {
@@ -113,6 +123,11 @@ const SINGLE_STEP_DONE: Record<string, string> = {
   execute_python_code: 'Ran Python',
   search_knowledge_base: 'Searched sources',
   read_space_source: 'Read source',
+  repo_grep: 'Searched repository',
+  repo_list_files: 'Listed repository files',
+  repo_read_file: 'Read repository file',
+  repo_list_commits: 'Checked commits',
+  repo_get_pr_or_issue: 'Checked GitHub issues/PRs',
   github_search_code: 'Searched repository',
   github_list_tree: 'Browsed repository',
   github_read_file: 'Read GitHub file',
@@ -132,6 +147,11 @@ const SINGLE_STEP_RUNNING: Record<string, string> = {
   execute_python_code: 'Running Python…',
   search_knowledge_base: 'Searching sources…',
   read_space_source: 'Reading source…',
+  repo_grep: 'Searching repository…',
+  repo_list_files: 'Listing repository files…',
+  repo_read_file: 'Reading repository file…',
+  repo_list_commits: 'Checking commits…',
+  repo_get_pr_or_issue: 'Checking GitHub issues/PRs…',
   github_search_code: 'Searching repository…',
   github_list_tree: 'Browsing repository…',
   github_read_file: 'Reading GitHub file…',

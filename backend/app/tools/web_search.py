@@ -6,6 +6,7 @@ import trafilatura
 
 from app.core.config import settings
 from app.orchestrator.registry import tool_registry
+from app.services.github_url import fetch_github_url_sync
 
 SEARCH_RESULT_TEXT_LIMIT = 320
 PAGE_CONTENT_LIMIT = 4000
@@ -379,6 +380,10 @@ def fetch_web_page(url: str) -> Dict[str, str]:
         url = _validate_public_url(url)
     except ValueError as e:
         return {"url": url, "error": str(e)}
+
+    gh = fetch_github_url_sync(url)
+    if gh is not None:
+        return gh
 
     # 1. Primary: Jina Reader (Executes JS, cleans ads, converts to markdown)
     try:

@@ -80,15 +80,17 @@ export const useGitHubRepos = (enabled = true) => {
   });
 };
 
-export const useGitHubBranches = (owner: string | null, repo: string | null) => {
+export const useGitHubBranches = (owner: string | null, repo: string | null, installationId?: string | null) => {
   const authenticated = useAuthStore(isAuthenticated);
 
   return useQuery<{ branches: Array<{ name: string; sha: string }> }, ApiError>({
-    queryKey: ['github-branches', owner, repo],
-    queryFn: () =>
-      apiRequest<{ branches: Array<{ name: string; sha: string }> }>(
-        `/api/connections/github/repos/${encodeURIComponent(owner!)}/${encodeURIComponent(repo!)}/branches`,
-      ),
+    queryKey: ['github-branches', owner, repo, installationId ?? null],
+    queryFn: () => {
+      const qs = installationId ? `?installation_id=${encodeURIComponent(installationId)}` : '';
+      return apiRequest<{ branches: Array<{ name: string; sha: string }> }>(
+        `/api/connections/github/repos/${encodeURIComponent(owner!)}/${encodeURIComponent(repo!)}/branches${qs}`,
+      );
+    },
     enabled: authenticated && Boolean(owner && repo),
     staleTime: 60 * 1000,
   });

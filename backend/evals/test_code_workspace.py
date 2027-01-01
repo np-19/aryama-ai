@@ -24,8 +24,8 @@ def context():
 async def test_sdk_permissions_and_schemas():
     ctx = context()
     names = {d.name: d for d in ctx.declarations()}
-    assert "github_list_tree" in names
-    assert {"github_list_tree", "github_list_commits", "github_get_pr_or_issue"} <= set(names)
+    assert "repo_list_files" in names
+    assert {"repo_list_files", "repo_list_commits", "repo_get_pr_or_issue"} <= set(names)
     python = names["execute_python_code"]
     assert python.to_openai_schema()["function"]["parameters"]["properties"]["files"]["items"]["type"] == "string"
     assert python.to_gemini_schema()["parameters"]["properties"]["files"]["items"]["type"] == "STRING"
@@ -35,9 +35,9 @@ async def test_sdk_permissions_and_schemas():
     ctx.invoke = AsyncMock(return_value={"paths":["demo"]})
     ctx.record_tool_audit = AsyncMock()
     result = await run_workspace(ctx, dict(code="import aryama; print(aryama.result()['paths'])",
-                                          requests_json='[{"tool":"github_list_tree"}]'))
+                                          requests_json='[{"tool":"repo_list_files"}]'))
     assert "demo" in result["stdout"], result
-    assert result["activity"][0]["tool"] == "github_list_tree"
+    assert result["activity"][0]["tool"] == "repo_list_files"
 
 
 def test_office_workspace():
@@ -175,7 +175,7 @@ async def test_runtime_denials_and_shared_budget():
 import aryama
 for name, args in [
     ("search_web", {"query":"private"}),
-    ("github_list_tree", {}),
+    ("repo_list_files", {}),
     ("remember_fact", {}),
     ("execute_python_code", {"code":"pass"}),
     ("read_space_source", {"mode":"visual"}),
@@ -238,7 +238,7 @@ async def test_runtime_capabilities(monkeypatch):
     assert set(capabilities(ctx, runtime=True)) == {"search_knowledge_base", "read_space_source"}
     monkeypatch.setattr(settings, "CODE_EXEC_BACKEND", "vercel")
     assert set(capabilities(ctx, runtime=True)) == {"search_knowledge_base", "read_space_source"}
-    assert "github_list_tree" in capabilities(ctx)
+    assert "repo_list_files" in capabilities(ctx)
     ctx.user_id = None
     assert not capabilities(ctx)
 
@@ -269,20 +269,20 @@ for i in range(4):
 
 async def test_repository_tree_is_directly_callable_in_github_spaces():
     ctx = context()
-    calls = [{"name": "github_list_tree", "args": {}}]
+    calls = [{"name": "repo_list_files", "args": {}}]
     batch = ctx.validate_batch(calls, ctx.declarations(), 4, "nvidia-nemotron-3-ultra-550b")
     assert not batch.recovery and not batch.error
     assert [call.original for call in batch.calls] == calls
 
 
 @pytest.mark.parametrize("args, reason", [
-    ({"max_entries": 201}, "github_list_tree.max_entries"),
+    ({"max_entries": 251}, "repo_list_files.max_entries"),
     ({"raw_arguments": "private content"}, "requires a JSON object"),
 ])
 async def test_tree_retry_describes_invalid_input_without_echoing_values(args, reason, caplog):
     ctx = context()
-    batch = ctx.validate_batch([{"name": "github_list_tree", "args": args}], ctx.declarations(), 4, "test")
+    batch = ctx.validate_batch([{"name": "repo_list_files", "args": args}], ctx.declarations(), 4, "test")
     assert not batch.calls
     assert reason in batch.recovery
-    assert "github_read_file" in batch.recovery
+    assert "repo_read_file" in batch.recovery
     assert "private content" not in batch.recovery + caplog.text

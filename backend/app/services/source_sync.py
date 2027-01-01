@@ -16,9 +16,10 @@ from app.services.document_ingest import (
     chunk_code_or_markdown,
     ingest_source_document,
 )
-from app.services.github_client import GitHubApiError, GitHubClient
+from app.services.github_client import GitHubApiError, GitHubClient, get_shared_github_client
 from app.services.github_config import GitHubConfig, read_github_config
-from app.services.github_connections import resolve_github_access_token
+from app.services.github_connections import resolve_github_access_token, resolve_optional_user_token
+from app.services.repo_inspector import build_repo_map
 from app.services.url_fetch import crawl_url_source
 
 logger = logging.getLogger(__name__)
@@ -204,37 +205,49 @@ async def _sync_github_repo_source(
         raise ValueError("GitHub source is missing owner or repository name.")
 
     gh_cfg = github_config or read_github_config()
-    gh_client = github_client or GitHubClient(gh_cfg)
+    gh_client = github_client or get_shared_github_client(gh_cfg)
 
-    token = await resolve_github_access_token(
-        db,
-        gh_client,
-        gh_cfg,
-        str(source.connection_id) if source.connection_id else None,
-        str(source.user_id),
-        installation_id,
-    )
+    if source.connection_id:
+        token = await resolve_github_access_token(
+            db,
+            gh_client,
+            gh_cfg,
+            str(source.connection_id),
+            str(source.user_id),
+            installation_id,
+        )
+        allow_unauth_fallback = False
+    else:
+        token = await resolve_optional_user_token(db, gh_client, gh_cfg, str(source.user_id))
+        allow_unauth_fallback = True
 
-    repo_meta = await gh_client.get_repo(owner, repo, token=token)
+    try:
+        repo_meta = await gh_client.get_repo(owner, repo, token=token)
+    except GitHubApiError as exc:
+        if allow_unauth_fallback and token and exc.status in (401, 403, 404):
+            token = None
+            repo_meta = await gh_client.get_repo(owner, repo, token=None)
+        else:
+            raise
     branch = str(cfg.get("branch") or "").strip() or repo_meta["default_branch"]
     commit_sha = await gh_client.get_branch_head_sha(owner, repo, branch, token=token)
     tree_res = await gh_client.get_recursive_tree(owner, repo, commit_sha, token=token)
-    if tree_res.get("truncated") is not False:
+    if not isinstance(tree_res.get("truncated"), bool):
         raise ValueError("GitHub tree is incomplete. Existing index retained.")
+    is_truncated = bool(tree_res["truncated"])
     tree = tree_res.get("tree")
     if not isinstance(tree, list) or any(
         not isinstance(entry, dict) or not entry.get("type") or not entry.get("path")
-        or (entry["type"] == "blob" and not entry.get("sha"))
         for entry in tree
     ):
         raise ValueError("GitHub tree is incomplete. Existing index retained.")
 
-    # The live search tool fetches code on demand. Retire legacy chunks
-    # only within the transaction publishing a verified source revision.
-    file_count = sum(
-        entry["type"] == "blob" and should_index_repo_path(entry["path"], int(entry.get("size") or 0), path_prefix)
-        for entry in tree
-    )
+    eligible_paths = [
+        entry["path"] for entry in tree
+        if entry["type"] == "blob" and should_index_repo_path(entry["path"], int(entry.get("size") or 0), path_prefix)
+    ]
+    file_count = len(eligible_paths)
+    repo_map = build_repo_map(eligible_paths)
     await db.execute(delete(Document).where(
         Document.source_id == source.id, Document.user_id == source.user_id,
         Document.source_kind == "github_file",
@@ -326,14 +339,15 @@ async def _sync_github_repo_source(
     )
     source.config = {
         **cfg,
-        "owner": repo_meta["owner"],
-        "repo": repo_meta["repo"],
+        "owner": repo_meta.get("owner", owner),
+        "repo": repo_meta.get("repo", repo),
         "branch": branch,
-        "is_private": repo_meta["private"],
-        "html_url": repo_meta["html_url"],
-        "truncated": False,
-        "retrieval": "live_search",
+        "is_private": bool(repo_meta.get("private", False)),
+        "html_url": repo_meta.get("html_url", f"https://github.com/{owner}/{repo}"),
+        "truncated": is_truncated,
+        "retrieval": "api_only" if is_truncated else "snapshot",
         "file_count": file_count,
+        "repo_map": repo_map,
     }
     source.status = "ready"
     source.sync_cursor = commit_sha

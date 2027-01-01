@@ -141,10 +141,21 @@ def test_github_tools_registered_in_registry():
 
 
 @pytest.mark.asyncio
-async def test_github_read_file_and_list_tree_scoped():
+async def test_github_read_file_and_list_tree_scoped(tmp_path, monkeypatch):
+    import io
+    import tarfile
     from types import SimpleNamespace
     from unittest.mock import AsyncMock, MagicMock
-    from app.tools.github_tools import github_list_tree, github_read_file
+    from app.services import github_snapshot
+    from app.tools.github_tools import repo_list_files, repo_read_file
+
+    monkeypatch.setattr(github_snapshot, "SNAPSHOT_CACHE_DIR", tmp_path)
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+        for name, body in [("octocat-hello-abc1234/src/app.py", b"line1\nline2\nline3\nline4"), ("octocat-hello-abc1234/README.md", b"# Hello")]:
+            info = tarfile.TarInfo(name)
+            info.size = len(body)
+            tf.addfile(info, io.BytesIO(body))
 
     fake_source = SimpleNamespace(
         id="src-1",
@@ -159,17 +170,11 @@ async def test_github_read_file_and_list_tree_scoped():
     fake_db.scalars = AsyncMock(return_value=fake_scalars)
 
     fake_client = MagicMock()
+    fake_client.get_repo = AsyncMock(return_value={"default_branch": "main", "private": False})
     fake_client.get_branch_head_sha = AsyncMock(return_value="abc1234")
-    fake_client.get_recursive_tree = AsyncMock(return_value={
-        "truncated": False,
-        "tree": [
-            {"path": "src/app.py", "type": "blob", "size": 50},
-            {"path": "README.md", "type": "blob", "size": 20},
-        ],
-    })
-    fake_client.get_file_at_ref = AsyncMock(return_value="line1\nline2\nline3\nline4")
+    fake_client.download_tarball = AsyncMock(return_value=buf.getvalue())
 
-    tree_res = await github_list_tree(
+    tree_res = await repo_list_files(
         db=fake_db,
         user_id="00000000-0000-0000-0000-000000000001",
         space_id="00000000-0000-0000-0000-000000000002",
@@ -178,7 +183,7 @@ async def test_github_read_file_and_list_tree_scoped():
     assert tree_res["repo"] == "octocat/hello"
     assert [e["path"] for e in tree_res["entries"]] == ["src/app.py"]
 
-    file_res = await github_read_file(
+    file_res = await repo_read_file(
         path="src/app.py",
         start_line=2,
         end_line=3,
@@ -187,10 +192,10 @@ async def test_github_read_file_and_list_tree_scoped():
         space_id="00000000-0000-0000-0000-000000000002",
         github_client=fake_client,
     )
-    assert file_res["content"] == "line2\nline3"
-    assert file_res["url"] == "https://github.com/octocat/hello/blob/main/src/app.py#L2-L3"
+    assert file_res["content"] == "2: line2\n3: line3"
+    assert file_res["url"] == "https://github.com/octocat/hello/blob/abc1234/src/app.py#L2-L3"
 
-    bad_path = await github_read_file(
+    bad_path = await repo_read_file(
         path="../secret",
         db=fake_db,
         user_id="00000000-0000-0000-0000-000000000001",
@@ -199,7 +204,7 @@ async def test_github_read_file_and_list_tree_scoped():
     )
     assert "Invalid repository file path" in bad_path["error"]
 
-    unattached = await github_read_file(
+    unattached = await repo_read_file(
         path="src/app.py",
         repo="other/repo",
         db=fake_db,
@@ -207,7 +212,44 @@ async def test_github_read_file_and_list_tree_scoped():
         space_id="00000000-0000-0000-0000-000000000002",
         github_client=fake_client,
     )
-    assert "not attached to this Space" in unattached["error"]
+    assert "not attached" in unattached["error"]
+
+
+@pytest.mark.asyncio
+async def test_parse_and_fetch_github_blob_and_pagination():
+    from app.services.github_client import GitHubClient
+    from app.services.github_config import read_github_config
+    from app.services.github_url import fetch_github_url_async, parse_github_url
+
+    parsed = parse_github_url("https://github.com/org/repo/blob/main/src/app.py#L10-L20")
+    assert parsed is not None
+    assert (parsed.owner, parsed.repo, parsed.kind, parsed.ref, parsed.path, parsed.line_start, parsed.line_end) == (
+        "org", "repo", "blob", "main", "src/app.py", 10, 20,
+    )
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.url.path == "/repos/org/repo/contents/src/app.py":
+            return httpx.Response(200, text="\n".join(f"line {i}" for i in range(1, 30)))
+        if req.url.path == "/user/installations/99/repositories":
+            page = req.url.params.get("page")
+            if page == "1":
+                return httpx.Response(200, json={"repositories": [
+                    {"name": f"r{i}", "full_name": f"org/r{i}", "owner": {"login": "org"}, "html_url": f"https://github.com/org/r{i}"}
+                    for i in range(100)
+                ]})
+            return httpx.Response(200, json={"repositories": [
+                {"name": "r100", "full_name": "org/r100", "owner": {"login": "org"}, "html_url": "https://github.com/org/r100"}
+            ]})
+        return httpx.Response(404)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        fetched = await fetch_github_url_async("https://github.com/org/repo/blob/main/src/app.py#L12-L14", client=client)
+        assert fetched is not None and fetched["engine"] == "github-api"
+        assert "12: line 12" in fetched["content"]
+
+    gh = GitHubClient(read_github_config(), httpx.MockTransport(handler))
+    repos = await gh.list_installation_repos("tok", "99")
+    assert len(repos) == 101 and repos[-1]["repo"] == "r100"
 
 
 @pytest.mark.asyncio

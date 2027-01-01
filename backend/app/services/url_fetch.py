@@ -6,6 +6,7 @@ from typing import Callable, Dict, List, Optional
 from urllib.parse import urljoin, urlsplit, urlunsplit
 import httpx
 
+from app.services.github_url import fetch_github_url_async, parse_github_url
 from app.tools.web_search import _validate_public_url
 
 _SKIP_CRAWL_EXT_RE = re.compile(
@@ -81,6 +82,17 @@ async def fetch_web_document(
     client: Optional[httpx.AsyncClient] = None,
 ) -> Dict[str, object]:
     current_url = validate_url(raw_url)
+    if parse_github_url(current_url):
+        gh = await fetch_github_url_async(current_url, client=client)
+        if gh is not None:
+            if gh.get("error"):
+                raise RuntimeError(str(gh["error"]))
+            return {
+                "url": str(gh.get("url") or current_url),
+                "title": str(gh.get("title") or current_url),
+                "text": str(gh.get("content") or ""),
+                "links": [],
+            }
     owns_client = client is None
     http_client = client or httpx.AsyncClient(timeout=REQUEST_TIMEOUT_S, follow_redirects=False, trust_env=False)
     res: Optional[httpx.Response] = None

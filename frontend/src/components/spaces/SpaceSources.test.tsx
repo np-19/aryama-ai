@@ -378,4 +378,32 @@ describe('SpaceSources', () => {
       method: 'POST', body: { kind: 'github_repo', url: 'org/public', include_issues: false, include_prs: false }
     }));
   });
+
+  it('shows Manage / Install GitHub App CTA when connected account has zero granted repos', async () => {
+    const user = userEvent.setup();
+    vi.mocked(apiRequest).mockImplementation((async (url: string, opts?: { method?: string }) => {
+      if (url === '/api/connections') {
+        return { connections: [{ id: 'c1', provider: 'github' }], github_app_configured: true };
+      }
+      if (url === '/api/connections/github/repos') {
+        return { connection_id: 'c1', account_login: 'octocat', repos: [] };
+      }
+      if (url === '/api/connections/github/start' && opts?.method === 'POST') {
+        return { url: '', state: 's1' };
+      }
+      return {};
+    }) as typeof apiRequest);
+
+    renderSources([]);
+    await user.click(screen.getByRole('button', { name: /Add GitHub repo/i }));
+    expect(await screen.findByText('No repositories granted yet.')).toBeInTheDocument();
+    const manageBtn = screen.getByRole('button', { name: 'Manage / Install GitHub App' });
+    await user.click(manageBtn);
+    await waitFor(() => {
+      expect(apiRequest).toHaveBeenCalledWith('/api/connections/github/start', {
+        method: 'POST',
+        body: { return_to: '/s/space-1?tab=sources', mode: 'install' },
+      });
+    });
+  });
 });

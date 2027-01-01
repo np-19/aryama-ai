@@ -283,6 +283,7 @@ async def list_github_repos(
 async def list_github_repo_branches(
     owner: str,
     repo: str,
+    installation_id: Optional[str] = Query(default=None),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -299,10 +300,14 @@ async def list_github_repo_branches(
         .limit(1)
     )
     token = (
-        await resolve_github_access_token(db, gh_client, gh_cfg, str(conn.id), str(current_user.id))
+        await resolve_github_access_token(
+            db, gh_client, gh_cfg, str(conn.id), str(current_user.id),
+            installation_id_override=installation_id,
+        )
         if conn else None
     )
     branches = await gh_client.list_branches(parsed["owner"], parsed["repo"], token=token)
+    await db.commit()
     return {"branches": branches}
 
 

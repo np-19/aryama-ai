@@ -39,14 +39,13 @@ async def test_failed_guest_write_never_reports_done():
     assert not any(event["type"] == "done" for event in events)
 
 
-@pytest.mark.parametrize("truncated", [True, None])
-async def test_incomplete_repository_snapshot_never_removes_documents(monkeypatch, truncated):
+async def test_incomplete_repository_snapshot_never_removes_documents(monkeypatch):
     source = SimpleNamespace(config={"owner": "x", "repo": "y"}, connection_id=None, user_id="u", id="s")
     client = AsyncMock()
     client.get_repo.return_value = {"default_branch": "main", "html_url": "repo"}
     client.get_recursive_tree.return_value = {
         "tree": [{"type": "blob", "path": "main.py", "sha": "abc", "size": 4}],
-        "truncated": truncated,
+        "truncated": None,
     }
     db = AsyncMock()
     db.execute.return_value = MagicMock()
@@ -54,6 +53,25 @@ async def test_incomplete_repository_snapshot_never_removes_documents(monkeypatc
     with pytest.raises(ValueError, match="incomplete"):
         await sync._sync_github_repo_source(db, source, github_config=object(), github_client=client)
     db.execute.assert_not_awaited()
+
+
+async def test_truncated_tree_syncs_as_api_only(monkeypatch):
+    source = SimpleNamespace(config={"owner": "x", "repo": "y"}, connection_id=None, user_id="u", id="s", space_id="sp")
+    client = AsyncMock()
+    client.get_repo.return_value = {"default_branch": "main", "html_url": "repo"}
+    client.get_branch_head_sha.return_value = "rev"
+    client.get_recursive_tree.return_value = {
+        "tree": [{"type": "blob", "path": "main.py", "sha": "abc", "size": 4}],
+        "truncated": True,
+    }
+    db = MagicMock()
+    db.execute = AsyncMock(return_value=MagicMock())
+    db.scalar = AsyncMock(return_value=0)
+    monkeypatch.setattr(sync, "resolve_optional_user_token", AsyncMock(return_value=None))
+    await sync._sync_github_repo_source(db, source, github_config=object(), github_client=client)
+    assert source.status == "ready"
+    assert source.config["retrieval"] == "api_only"
+    assert source.config["truncated"] is True
 
 
 @pytest.mark.parametrize("fail_old_sync", [False, True])
@@ -140,7 +158,7 @@ async def test_repo_sync_lazily_searches_code_without_embedding(monkeypatch, cou
     await sync._sync_github_repo_source(db, source, github_config=object(), github_client=client)
     assert source.status == "ready" and source.sync_cursor == "revision"
     assert source.item_count == count + int(with_issues)
-    assert source.config["retrieval"] == "live_search"
+    assert source.config["retrieval"] == "snapshot"
     assert db.execute.await_args_list[0].args[0].is_delete
     assert db.add_all.called == with_issues
     client.get_blob_text.assert_not_awaited()
@@ -162,7 +180,7 @@ async def test_tool_scope_applies_to_declaration_and_dispatch():
     names = {tool.name for tool in executor.declarations()}
     assert "search_knowledge_base" in names
     for name in ("search_web", "fetch_web_page", "remember_fact", "get_space_progress",
-                 "search_past_conversations", "github_list_tree", "get_tool_result"):
+                 "search_past_conversations", "repo_list_files", "get_tool_result"):
         assert name not in names
         with pytest.raises(ValueError, match="unavailable"):
             await executor.invoke(tool_registry.get_definition(name), {})
