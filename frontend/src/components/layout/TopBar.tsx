@@ -35,10 +35,10 @@ export const TopBar = ({ route }: { route: WorkspaceRoute }) => {
         <div className="workspace-topbar-context">
           <IconButton
             id="open-workspace-sidebar"
-            label="Open navigation"
-            title={`Open navigation (${shortcut('mod', 'B')})`}
-            size="lg"
-            className="workspace-topbar-icon md:hidden"
+            label="Show sidebar"
+            title={`Show sidebar (${shortcut('mod', 'B')})`}
+            size="md"
+            className="workspace-sidebar-expand md:hidden"
             aria-expanded={sidebarOpen}
             aria-controls={sidebarOpen ? 'workspace-navigation' : undefined}
             onClick={toggleSidebar}
@@ -72,11 +72,7 @@ export const TopBar = ({ route }: { route: WorkspaceRoute }) => {
               <span className="workspace-topbar-title" aria-current="page" title={title}>{title}</span>
             </nav>
           ) : kind === 'space' ? (
-            <nav aria-label="Space breadcrumb" className="workspace-breadcrumb">
-              <Link className="workspace-breadcrumb-root" to="/spaces">Spaces</Link>
-              <span className="workspace-breadcrumb-divider" aria-hidden="true">/</span>
-              <h1 className="workspace-topbar-display">{spaceName || 'Space'}</h1>
-            </nav>
+            <h1 className="workspace-topbar-display">{spaceName || 'Space'}</h1>
           ) : title ? (
             <h1 className="workspace-topbar-display">{title}</h1>
           ) : null}
