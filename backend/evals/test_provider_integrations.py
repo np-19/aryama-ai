@@ -487,3 +487,14 @@ async def test_integrations_api_enriches_and_backfills_models(encrypted):
             assert saved["name"] == "GPT-4.1"
             assert saved["context_window"] == 1_047_576
             assert saved["vision"] is False and saved["tools"] is True and saved["thinking"] is False
+
+
+def test_openai_compatible_catalogs_drop_non_chat_models_by_id():
+    from app.services.provider_connections import _is_chat_model
+
+    for model_id in ("nvidia/nv-embedqa-e5-v5", "nvidia/llama-3.2-nv-rerankqa-1b-v2",
+                     "meta/llama-guard-4-12b", "nvidia/parakeet-ctc-1.1b-asr"):
+        assert not _is_chat_model("custom", {"id": model_id, "object": "model"})
+    for model_id in ("meta/llama-3.3-70b-instruct", "nvidia/cosmos-reason1-7b",
+                     "nvidia/llama-3.1-nemotron-nano-vl-8b-v1"):
+        assert _is_chat_model("custom", {"id": model_id, "object": "model"})

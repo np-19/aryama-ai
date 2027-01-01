@@ -7,6 +7,7 @@ from typing import Any, Dict, List, Tuple
 
 # Ordered from most specific to most general. Matched against the normalized slug.
 FAMILY_RULES: List[Tuple[re.Pattern[str], Dict[str, Any]]] = [
+    (re.compile(r"cosmos-reason"), {"context_window": 131_072, "vision": True, "tools": False, "thinking": True}),
     # NVIDIA Nemotron (must precede Meta Llama so `llama-3.3-nemotron-*` matches here)
     (re.compile(r"nemotron.*(?:vl|vision)"), {"context_window": 131_072, "vision": True, "tools": True, "thinking": True}),
     (re.compile(r"nemotron"), {"context_window": 131_072, "vision": False, "tools": True, "thinking": True}),

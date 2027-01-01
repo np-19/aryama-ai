@@ -3,6 +3,7 @@ import asyncio
 import base64
 import json
 import os
+import re
 import uuid
 
 import httpx
@@ -77,6 +78,12 @@ _OPENAI_NON_CHAT_PREFIXES = (
     "text-davinci-", "text-curie-", "text-babbage-", "text-ada-",
 )
 _OPENAI_NON_CHAT_SUBSTRINGS = ("-realtime", "-transcribe", "-tts")
+# OpenAI-compatible catalogs (NVIDIA NIM, Together, ...) list embedding, rerank, safety and
+# speech models with no type field, so recognise them from the ID.
+_NON_CHAT_ID_RE = re.compile(
+    r"embed|rerank|guard|safety|reward|parakeet|canary|whisper|(?:^|[-_/])tts(?:$|[-_])|fastpitch|"
+    r"nv-clip|bge-|stable-diffusion|sdxl|(?:^|[-_/])flux|streampetr|nemoretriever|content-safety|topic-control"
+)
 
 
 def _extract_model_rows(provider: str, payload):
@@ -101,7 +108,7 @@ def _is_chat_model(provider: str, raw_row) -> bool:
             or any(sub in low_id for sub in _OPENAI_NON_CHAT_SUBSTRINGS)
         ):
             return False
-        return True
+        return not (provider in {"openai", "custom"} and _NON_CHAT_ID_RE.search(low_id))
     if not isinstance(raw_row, dict):
         return False
     if provider == "gemini":
@@ -122,6 +129,8 @@ def _is_chat_model(provider: str, raw_row) -> bool:
         if isinstance(output_mods, list) and output_mods:
             if "text" not in {str(m).lower() for m in output_mods}:
                 return False
+    if provider in {"openai", "custom"} and _NON_CHAT_ID_RE.search(str(raw_row.get("id") or "").lower()):
+        return False
     if provider == "openai":
         low_id = str(raw_row.get("id") or "").strip().lower()
         if low_id.startswith(_OPENAI_NON_CHAT_PREFIXES) or any(sub in low_id for sub in _OPENAI_NON_CHAT_SUBSTRINGS):
@@ -141,9 +150,9 @@ async def discover_models(provider, base_url, key):
         total_bytes = 0
         next_token = None
         seen_tokens = set()
-        async with asyncio.timeout(20):
+        async with asyncio.timeout(30):
             async with httpx.AsyncClient(
-                timeout=15, follow_redirects=False, trust_env=False,
+                timeout=25, follow_redirects=False, trust_env=False,
                 transport=ProviderTransport() if provider == "custom" else None,
             ) as client:
                 for _page in range(10):
