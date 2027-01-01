@@ -17,6 +17,7 @@ export const Sidebar = ({ route }: { route: WorkspaceRoute }) => {
   const { sessionId, authenticated, kind, spaceId } = route;
   const isMobile = useIsMobile();
   const sidebarOpen = useUIStore((state) => state.sidebarOpen);
+  const sidebarCollapsed = useUIStore((state) => state.sidebarCollapsed);
   const setSidebarOpen = useUIStore((state) => state.setSidebarOpen);
   const openSettings = useUIStore((state) => state.openSettings);
   const closeSidebar = () => setSidebarOpen(false);
@@ -85,7 +86,7 @@ export const Sidebar = ({ route }: { route: WorkspaceRoute }) => {
     <Modal open={sidebarOpen} onClose={closeSidebar} align="left" ariaLabel="Workspace navigation" className="sidebar-drawer">
       {content}
     </Modal>
-  ) : (
+  ) : sidebarCollapsed ? null : (
     <aside className="workspace-sidebar-desktop" aria-label="Workspace navigation">{content}</aside>
   );
 };

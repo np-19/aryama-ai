@@ -136,10 +136,29 @@ export const MessageItem = memo(({
         <header className="chat-turn-label">
           <UserRound aria-hidden="true" />
           <strong>You</strong>
+          {!editing && (
+            <div className="chat-prompt-actions">
+              {onShowVersion && (
+                <VersionSwitcher message={message} onShow={onShowVersion} disabled={versionsLocked} compact />
+              )}
+              {!isStreaming && (
+                <>
+                  <ActionButton
+                    icon={copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+                    label={copied ? 'Copied' : 'Copy'}
+                    onClick={copyMessage}
+                  />
+                  {onEditPrompt && (
+                    <ActionButton icon={<Pencil className="size-3.5" />} label="Edit" onClick={startEdit} />
+                  )}
+                </>
+              )}
+            </div>
+          )}
           {message.createdAt && <time dateTime={message.createdAt}>{formatTime(message.createdAt)}</time>}
         </header>
         {attachments.length > 0 && (
-          <div className="mb-2 flex flex-wrap gap-1.5">
+          <div className="mb-1.5 flex flex-wrap gap-1.5">
             {attachments.map((attachment, idx) => (
               <MessageAttachment
                 key={attachment.id || `${attachment.filename || attachment.name}-${idx}`}
@@ -152,7 +171,7 @@ export const MessageItem = memo(({
 
         <div
           className={cn(
-            'chat-air-user-bubble text-body leading-7 [overflow-wrap:anywhere]',
+            'chat-air-user-bubble text-body leading-6 [overflow-wrap:anywhere]',
             editing && 'chat-air-user-bubble--editing'
           )}
         >
@@ -217,26 +236,6 @@ export const MessageItem = memo(({
             <p className="whitespace-pre-wrap">{message.content}</p>
           )}
         </div>
-
-        {!editing && (
-          <footer className="chat-prompt-actions">
-            {onShowVersion && (
-              <VersionSwitcher message={message} onShow={onShowVersion} disabled={versionsLocked} compact />
-            )}
-            {!isStreaming && (
-              <>
-                <ActionButton
-                  icon={copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
-                  label={copied ? 'Copied' : 'Copy'}
-                  onClick={copyMessage}
-                />
-                {onEditPrompt && (
-                  <ActionButton icon={<Pencil className="size-3.5" />} label="Edit" onClick={startEdit} />
-                )}
-              </>
-            )}
-          </footer>
-        )}
       </article>
     );
   }

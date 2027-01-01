@@ -41,9 +41,11 @@ export interface UIState {
   setTextSize: (value: string) => void;
 
   sidebarOpen: boolean;
+  sidebarCollapsed: boolean;
   closeWorkspaceOverlays: () => void;
   setSidebarOpen: (sidebarOpen: boolean) => void;
   toggleSidebar: () => void;
+  toggleSidebarCollapsed: () => void;
 
   inspectorTab: InspectorTab | null;
   lastInspectorTab: InspectorTab;
@@ -132,6 +134,7 @@ export const useUIStore = create<UIState>((set, get) => ({
   },
 
   sidebarOpen: false,
+  sidebarCollapsed: false,
   closeWorkspaceOverlays: () => set(closeWorkspaceOverlays()),
   setSidebarOpen: (sidebarOpen) =>
     set({
@@ -139,6 +142,7 @@ export const useUIStore = create<UIState>((set, get) => ({
       sidebarOpen
     }),
   toggleSidebar: () => get().setSidebarOpen(!get().sidebarOpen),
+  toggleSidebarCollapsed: () => set((state) => ({ sidebarCollapsed: !state.sidebarCollapsed })),
 
   inspectorTab: null,
   lastInspectorTab: 'usage',

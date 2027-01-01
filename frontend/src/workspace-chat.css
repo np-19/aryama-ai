@@ -440,9 +440,9 @@
 
 .chat-air-message--user {
   display: grid;
-  gap: 0.5rem;
-  margin-block: 1.375rem 0.75rem;
-  padding: 0.875rem clamp(0.75rem, 2cqi, 1.25rem);
+  gap: 0.25rem;
+  margin-block: 1rem 0.5rem;
+  padding: 0.5rem clamp(0.75rem, 1.75cqi, 1rem) 0.625rem;
   border: 1px solid var(--line);
   border-radius: 0.625rem;
   background: var(--study-preview);
@@ -457,15 +457,17 @@
 .chat-turn-label {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
-  min-height: 1.75rem;
+  gap: 0.45rem;
+  min-height: 1.5rem;
   flex-wrap: wrap;
   color: var(--study-ink);
-  font-size: var(--text-small);
+  font-size: var(--text-caption);
 }
 
-.chat-turn-label > :is(svg, .aryama-brand-mark) { width: 1rem; height: 1rem; flex: none; }
-.chat-turn-label time { margin-inline-start: auto; color: var(--muted); font-size: var(--text-caption); font-variant-numeric: tabular-nums; }
+.chat-turn-label > :is(svg, .aryama-brand-mark) { width: 0.9375rem; height: 0.9375rem; flex: none; }
+.chat-turn-label time { color: var(--muted); font-size: var(--text-caption); font-variant-numeric: tabular-nums; }
+.chat-air-message--user .chat-prompt-actions { margin-inline-start: auto; }
+.chat-air-message--model > .chat-turn-label time { margin-inline-start: auto; }
 .chat-air-message--model > .chat-turn-label { margin-bottom: 0.75rem; padding-block-end: 0.5rem; border-bottom: 1px solid var(--line); }
 .chat-turn-model { margin-inline-start: auto; color: var(--muted); font-size: var(--text-caption); text-align: end; overflow-wrap: anywhere; }
 .chat-prompt-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0.25rem; }

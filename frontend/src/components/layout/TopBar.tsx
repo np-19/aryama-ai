@@ -22,6 +22,8 @@ export const TopBar = ({ route }: { route: WorkspaceRoute }) => {
   const title = titles[kind];
   const toggleSidebar = useUIStore((state) => state.toggleSidebar);
   const sidebarOpen = useUIStore((state) => state.sidebarOpen);
+  const sidebarCollapsed = useUIStore((state) => state.sidebarCollapsed);
+  const toggleSidebarCollapsed = useUIStore((state) => state.toggleSidebarCollapsed);
   const inspectorTab = useUIStore((state) => state.inspectorTab);
   const toggleInspector = useUIStore((state) => state.toggleInspector);
   const setCommandOpen = useUIStore((state) => state.setCommandOpen);
@@ -40,6 +42,18 @@ export const TopBar = ({ route }: { route: WorkspaceRoute }) => {
             aria-expanded={sidebarOpen}
             aria-controls={sidebarOpen ? 'workspace-navigation' : undefined}
             onClick={toggleSidebar}
+          >
+            <PanelLeft aria-hidden="true" />
+          </IconButton>
+          <IconButton
+            id="toggle-workspace-sidebar"
+            label={sidebarCollapsed ? 'Show sidebar' : 'Hide sidebar'}
+            title={sidebarCollapsed ? 'Show sidebar' : 'Hide sidebar'}
+            size="md"
+            className="workspace-topbar-icon hidden md:inline-flex"
+            aria-expanded={!sidebarCollapsed}
+            aria-controls={!sidebarCollapsed ? 'workspace-navigation' : undefined}
+            onClick={toggleSidebarCollapsed}
           >
             <PanelLeft aria-hidden="true" />
           </IconButton>
