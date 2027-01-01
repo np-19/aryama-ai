@@ -176,4 +176,56 @@ describe('FilesPage', () => {
       expect(vi.mocked(apiRequest).mock.calls.some(([url]) => String(url).includes('q=notes'))).toBe(true);
     });
   });
+
+  it('loads additional pages with offset, deduplicates items, and allows bulk deletion from page 2', async () => {
+    const user = userEvent.setup();
+    vi.mocked(apiRequest).mockImplementation((async (url: string) => {
+      if (url === '/api/files/bulk-delete') return { deleted_ids: ['p2-file'], freed_bytes: 2048 };
+      if (url.startsWith('/api/files')) {
+        const parsed = new URL(url, 'http://test');
+        const offset = Number(parsed.searchParams.get('offset') || '0');
+        if (offset === 0) {
+          return {
+            items: [{
+              id: 'p1-file', filename: 'page1.pdf', origin: 'chat_document', size_bytes: 1024,
+              is_image: false, created_at: '2026-01-01T00:00:00Z',
+            }],
+            total: 2,
+            has_more: true,
+          };
+        }
+        return {
+          items: [
+            {
+              id: 'p1-file', filename: 'page1.pdf', origin: 'chat_document', size_bytes: 1024,
+              is_image: false, created_at: '2026-01-01T00:00:00Z',
+            },
+            {
+              id: 'p2-file', filename: 'page2.pdf', origin: 'chat_document', size_bytes: 2048,
+              is_image: false, created_at: '2026-01-01T00:00:00Z',
+            },
+          ],
+          total: 2,
+          has_more: false,
+        };
+      }
+      return [];
+    }) as typeof apiRequest);
+
+    renderFiles();
+    expect(await screen.findByText('page1.pdf')).toBeInTheDocument();
+    expect(screen.getByText('Showing 1 of 2 files')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Load more files' }));
+    expect(await screen.findByText('page2.pdf')).toBeInTheDocument();
+    expect(screen.getAllByText('page1.pdf')).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: 'Load more files' })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('checkbox', { name: 'Select page2.pdf' }));
+    await user.click(screen.getByRole('button', { name: 'Delete selected' }));
+    await user.click(screen.getByRole('button', { name: 'Delete files' }));
+    expect(apiRequest).toHaveBeenCalledWith('/api/files/bulk-delete', {
+      method: 'POST', body: { ids: ['p2-file'] },
+    });
+  });
 });

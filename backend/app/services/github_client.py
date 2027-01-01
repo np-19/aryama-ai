@@ -1,16 +1,14 @@
-"""GitHub App REST client, RS256 JWT minting, tarball streaming, and webhook verification."""
+"""GitHub App REST client and tarball streaming helpers."""
 import asyncio
 import base64
-import hashlib
-import hmac
 from pathlib import Path
 import re
 import time
 from typing import Any, Dict, List, Optional
 from urllib.parse import quote, urlsplit
 import httpx
-import jwt
 
+from app.services.github_auth import create_github_app_jwt, verify_webhook_signature  # noqa: F401 (re-exported)
 from app.services.github_config import GitHubConfig
 from app.services.github_url import parse_github_repo_input  # noqa: F401 (re-exported)
 
@@ -23,24 +21,6 @@ class GitHubApiError(Exception):
         super().__init__(message)
         self.status = status
         self.retryable = status == 429 or status >= 500
-
-
-def create_github_app_jwt(app_id: str, private_key_pem: str, now_seconds: Optional[int] = None) -> str:
-    now = int(now_seconds if now_seconds is not None else time.time())
-    payload = {
-        "iss": app_id,
-        "iat": now - 60,
-        "exp": now + 540,
-    }
-    token = jwt.encode(payload, private_key_pem, algorithm="RS256")
-    return token if isinstance(token, str) else token.decode("utf-8")
-
-
-def verify_webhook_signature(raw_body: bytes, signature_header: Optional[str], secret: str) -> bool:
-    if not secret or not signature_header or not signature_header.startswith("sha256="):
-        return False
-    expected = "sha256=" + hmac.new(secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
-    return hmac.compare_digest(signature_header.encode("utf-8"), expected.encode("utf-8"))
 
 
 class GitHubClient:
@@ -472,16 +452,7 @@ class GitHubClient:
             f"/repos/{quote(owner, safe='')}/{quote(repo, safe='')}/pulls/{number}/files?per_page=30",
             token=token,
         )
-        return [
-            {
-                "filename": f["filename"],
-                "status": f["status"],
-                "additions": f["additions"],
-                "deletions": f["deletions"],
-                **({"patch": f["patch"]} if f.get("patch") else {}),
-            }
-            for f in files
-        ]
+        return self._map_diff_files(files)
 
     async def list_commits(
         self,
@@ -503,19 +474,7 @@ class GitHubClient:
             f"/repos/{quote(owner, safe='')}/{quote(repo, safe='')}/commits?{qs}",
             token=token,
         )
-        return [
-            {
-                "sha": c["sha"],
-                "short_sha": c["sha"][:7],
-                "message": ((c.get("commit") or {}).get("message") or "").split("\n")[0],
-                "author": (c.get("author") or {}).get("login")
-                or ((c.get("commit") or {}).get("author") or {}).get("name")
-                or "unknown",
-                "date": ((c.get("commit") or {}).get("author") or {}).get("date") or "",
-                "html_url": c["html_url"],
-            }
-            for c in rows
-        ]
+        return [self._map_commit_summary(c) for c in rows]
 
     @staticmethod
     def _map_commit_summary(c: Dict[str, Any]) -> Dict[str, str]:

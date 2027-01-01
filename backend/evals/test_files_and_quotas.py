@@ -219,3 +219,65 @@ async def test_migration_and_reconciliation_scripts(monkeypatch, tmp_path):
             u = await db.get(User, uid)
             if u:
                 await db.delete(u)
+
+
+async def test_bulk_delete_mixed_doc_and_standalone_without_sa_warning(monkeypatch, tmp_path):
+    import warnings
+    from sqlalchemy.exc import SAWarning
+
+    monkeypatch.setattr(settings, "STORAGE_DRIVER", "local")
+    monkeypatch.setattr(settings, "PRIVATE_UPLOADS_DIR", tmp_path)
+    monkeypatch.setattr("app.services.document_ingest.get_embeddings_batch", AsyncMock(return_value=[None]))
+    monkeypatch.setattr("app.api.files.enqueue_file_index", AsyncMock(return_value=True))
+
+    async with open_chat() as chat:
+        await chat.client.post(
+            "/api/chat/stream",
+            headers=chat.auth,
+            data={"prompt": "Upload both"},
+            files={
+                "images": ("img.png", PNG, "image/png"),
+                "files": ("doc.txt", b"Doc body", "text/plain"),
+            },
+        )
+        listed = (await chat.client.get("/api/files", headers=chat.auth)).json()["items"]
+        doc_sf = next(i for i in listed if i["filename"] == "doc.txt")
+        img_sf = next(i for i in listed if i["filename"] == "img.png")
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", SAWarning)
+            res = await chat.client.post(
+                "/api/files/bulk-delete",
+                headers=chat.auth,
+                json={"ids": [doc_sf["id"], img_sf["id"], doc_sf["id"]]},
+            )
+        assert res.status_code == 200, res.text
+        assert set(res.json()["deleted_ids"]) == {doc_sf["id"], img_sf["id"]}
+        assert res.json()["freed_bytes"] == len(PNG) + len(b"Doc body")
+
+
+async def test_list_files_pagination_tie_breakers():
+    async with open_chat() as chat:
+        me = (await chat.client.get("/api/auth/me", headers=chat.auth)).json()
+        uid = uuid.UUID(me["id"])
+        async with AsyncSessionLocal.begin() as db:
+            for idx in range(5):
+                db.add(StoredFile(
+                    user_id=uid,
+                    storage_key=f"local:chat/{uid.hex}/tie_{idx}",
+                    filename="same.txt",
+                    mime_type="text/plain",
+                    size_bytes=512,
+                    origin="chat_document",
+                ))
+
+        for sort_key in ("largest", "name"):
+            seen: list[str] = []
+            for offset, expected_more in ((0, True), (2, True), (4, False)):
+                page = await chat.client.get(f"/api/files?sort={sort_key}&limit=2&offset={offset}", headers=chat.auth)
+                assert page.status_code == 200
+                body = page.json()
+                assert body["total"] == 5
+                assert body["has_more"] is expected_more
+                seen.extend(item["id"] for item in body["items"])
+            assert len(seen) == 5 and len(set(seen)) == 5

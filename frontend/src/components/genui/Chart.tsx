@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type DependencyList, type RefObject } from 'react';
 import type { EChartsType } from 'echarts/core';
 import { ChartNoAxesCombined, Download, Expand, Table2, X } from 'lucide-react';
 import { toast } from 'sonner';
@@ -21,6 +21,59 @@ export {
   formatCompactNumber,
   enhanceEChartsOption
 } from './chartOptions';
+
+function useEChartsInstance(
+  containerRef: RefObject<HTMLDivElement | null>,
+  enabled: boolean,
+  getOption: (node: HTMLElement) => Record<string, unknown>,
+  deps: DependencyList,
+  onError?: () => void
+): RefObject<EChartsType | undefined> {
+  const instanceRef = useRef<EChartsType | undefined>(undefined);
+  const getOptionRef = useRef(getOption);
+  const onErrorRef = useRef(onError);
+  getOptionRef.current = getOption;
+  onErrorRef.current = onError;
+
+  useEffect(() => {
+    if (!enabled) return;
+    const node = containerRef.current;
+    if (!node) return;
+    let chart: EChartsType | undefined;
+    let disposed = false;
+
+    const paint = () => {
+      if (!chart) return;
+      chart.setOption(getOptionRef.current(node), true);
+    };
+    const theme = new MutationObserver(paint);
+    const observer = new ResizeObserver(() => chart?.resize());
+
+    import('./echarts')
+      .then(({ init }) => {
+        if (disposed) return;
+        chart = init(node, null, { renderer: 'svg' });
+        instanceRef.current = chart;
+        paint();
+        observer.observe(node);
+        theme.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-accent'] });
+      })
+      .catch(() => {
+        if (!disposed) onErrorRef.current?.();
+      });
+
+    return () => {
+      disposed = true;
+      instanceRef.current = undefined;
+      theme.disconnect();
+      observer.disconnect();
+      chart?.dispose();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [containerRef, enabled, ...deps]);
+
+  return instanceRef;
+}
 
 function downloadCsv(labels: Array<string | number>, seriesNames: string[], values: number[][]): void {
   const esc = (v: unknown): string => `"${String(v ?? '').replace(/"/g, '""')}"`;
@@ -70,12 +123,55 @@ async function exportChartPng(chart: EChartsType | undefined): Promise<void> {
   }
 }
 
+interface ExpandedChartModalProps {
+  open: boolean;
+  onClose: () => void;
+  title: string;
+  ariaLabel: string;
+  minHeightClass: string;
+  containerRef: RefObject<HTMLDivElement | null>;
+  onDownloadPng: () => void;
+}
+
+function ExpandedChartModal({
+  open,
+  onClose,
+  title,
+  ariaLabel,
+  minHeightClass,
+  containerRef,
+  onDownloadPng,
+}: ExpandedChartModalProps) {
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      align="fullscreen"
+      ariaLabel={ariaLabel}
+      className="flex flex-col"
+    >
+      <div className="flex items-center justify-between gap-2 border-b border-line px-4 py-3">
+        <span className="truncate font-semibold text-ink">{title}</span>
+        <div className="flex items-center gap-1">
+          <IconButton label="Download PNG" onClick={onDownloadPng}>
+            <Download />
+          </IconButton>
+          <IconButton label="Close" onClick={onClose}>
+            <X />
+          </IconButton>
+        </div>
+      </div>
+      <div className="min-h-0 flex-1 bg-panel p-6">
+        <div ref={containerRef} className={`h-full ${minHeightClass} w-full`} />
+      </div>
+    </Modal>
+  );
+}
+
 export default function Chart(props: ChartProps) {
   const { kind, labels = [], seriesNames = [], values = [], unit } = props;
   const ref = useRef<HTMLDivElement>(null);
   const modalRef = useRef<HTMLDivElement>(null);
-  const chartInstanceRef = useRef<EChartsType | undefined>(undefined);
-  const modalChartInstanceRef = useRef<EChartsType | undefined>(undefined);
   const [table, setTable] = useState(false);
   const [failed, setFailed] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -89,60 +185,19 @@ export default function Chart(props: ChartProps) {
     values.length === seriesNames.length &&
     values.every((row) => Array.isArray(row) && row.length === labels.length);
 
-  useEffect(() => {
-    if (!valid || table || failed) return;
-    const node = ref.current;
-    if (!node) return;
-    let chart: EChartsType | undefined;
-    let disposed = false;
-    const paint = () => chart?.setOption(buildOptions(props, node), true);
-    const theme = new MutationObserver(paint);
-    const observer = new ResizeObserver(() => chart?.resize());
-    import('./echarts')
-      .then(({ init }) => {
-        if (disposed) return;
-        chart = init(node, null, { renderer: 'svg' });
-        chartInstanceRef.current = chart;
-        paint();
-        observer.observe(node);
-        theme.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-accent'] });
-      })
-      .catch(() => {
-        if (!disposed) setFailed(true);
-      });
-    return () => {
-      disposed = true;
-      chartInstanceRef.current = undefined;
-      theme.disconnect();
-      observer.disconnect();
-      chart?.dispose();
-    };
-  }, [valid, kind, labels, seriesNames, values, unit, table, failed, props]);
-
-  useEffect(() => {
-    if (!expanded || !valid) return;
-    const node = modalRef.current;
-    if (!node) return;
-    let chart: EChartsType | undefined;
-    let disposed = false;
-    const paint = () => chart?.setOption(buildOptions(props, node), true);
-    const observer = new ResizeObserver(() => chart?.resize());
-    import('./echarts')
-      .then(({ init }) => {
-        if (disposed) return;
-        chart = init(node, null, { renderer: 'svg' });
-        modalChartInstanceRef.current = chart;
-        paint();
-        observer.observe(node);
-      })
-      .catch(() => undefined);
-    return () => {
-      disposed = true;
-      modalChartInstanceRef.current = undefined;
-      observer.disconnect();
-      chart?.dispose();
-    };
-  }, [expanded, valid, props]);
+  const chartInstanceRef = useEChartsInstance(
+    ref,
+    valid && !table && !failed,
+    (node) => buildOptions(props, node),
+    [kind, labels, seriesNames, values, unit, props],
+    () => setFailed(true)
+  );
+  const modalChartInstanceRef = useEChartsInstance(
+    modalRef,
+    expanded && valid,
+    (node) => buildOptions(props, node),
+    [props]
+  );
 
   if (!valid) {
     return <div className="text-small text-muted">Chart data is incomplete or misaligned.</div>;
@@ -200,31 +255,15 @@ export default function Chart(props: ChartProps) {
         <div key="plot" ref={ref} role="img" aria-label={seriesNames.join(', ')} className="genui-plot" />
       )}
 
-      <Modal
+      <ExpandedChartModal
         open={expanded}
         onClose={() => setExpanded(false)}
-        align="fullscreen"
+        title={seriesNames.join(' · ') || 'Chart'}
         ariaLabel={seriesNames.join(', ') || 'Expanded chart'}
-        className="flex flex-col"
-      >
-        <div className="flex items-center justify-between gap-2 border-b border-line px-4 py-3">
-          <span className="truncate font-semibold text-ink">{seriesNames.join(' · ') || 'Chart'}</span>
-          <div className="flex items-center gap-1">
-            <IconButton
-              label="Download PNG"
-              onClick={() => void exportChartPng(modalChartInstanceRef.current ?? chartInstanceRef.current)}
-            >
-              <Download />
-            </IconButton>
-            <IconButton label="Close" onClick={() => setExpanded(false)}>
-              <X />
-            </IconButton>
-          </div>
-        </div>
-        <div className="min-h-0 flex-1 bg-panel p-6">
-          <div ref={modalRef} className="h-full min-h-[460px] w-full" />
-        </div>
-      </Modal>
+        minHeightClass="min-h-[460px]"
+        containerRef={modalRef}
+        onDownloadPng={() => void exportChartPng(modalChartInstanceRef.current ?? chartInstanceRef.current)}
+      />
     </div>
   );
 }
@@ -232,72 +271,23 @@ export default function Chart(props: ChartProps) {
 export function EChartsOptionView({ option, height = 340 }: EChartsOptionViewProps) {
   const ref = useRef<HTMLDivElement>(null);
   const modalRef = useRef<HTMLDivElement>(null);
-  const chartInstanceRef = useRef<EChartsType | undefined>(undefined);
-  const modalChartInstanceRef = useRef<EChartsType | undefined>(undefined);
   const [failed, setFailed] = useState(false);
   const [expanded, setExpanded] = useState(false);
 
-  useEffect(() => {
-    if (!option || typeof option !== 'object' || failed) return;
-    const node = ref.current;
-    if (!node) return;
-    let chart: EChartsType | undefined;
-    let disposed = false;
-
-    const paint = () => {
-      if (!chart) return;
-      chart.setOption(enhanceEChartsOption(option, node), true);
-    };
-
-    const theme = new MutationObserver(paint);
-    const observer = new ResizeObserver(() => chart?.resize());
-
-    import('./echarts')
-      .then(({ init }) => {
-        if (disposed) return;
-        chart = init(node, null, { renderer: 'svg' });
-        chartInstanceRef.current = chart;
-        paint();
-        observer.observe(node);
-        theme.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-accent'] });
-      })
-      .catch(() => {
-        if (!disposed) setFailed(true);
-      });
-
-    return () => {
-      disposed = true;
-      chartInstanceRef.current = undefined;
-      theme.disconnect();
-      observer.disconnect();
-      chart?.dispose();
-    };
-  }, [option, failed]);
-
-  useEffect(() => {
-    if (!expanded || !option || typeof option !== 'object') return;
-    const node = modalRef.current;
-    if (!node) return;
-    let chart: EChartsType | undefined;
-    let disposed = false;
-    const paint = () => chart?.setOption(enhanceEChartsOption(option, node), true);
-    const observer = new ResizeObserver(() => chart?.resize());
-    import('./echarts')
-      .then(({ init }) => {
-        if (disposed) return;
-        chart = init(node, null, { renderer: 'svg' });
-        modalChartInstanceRef.current = chart;
-        paint();
-        observer.observe(node);
-      })
-      .catch(() => undefined);
-    return () => {
-      disposed = true;
-      modalChartInstanceRef.current = undefined;
-      observer.disconnect();
-      chart?.dispose();
-    };
-  }, [expanded, option]);
+  const hasValidOption = Boolean(option && typeof option === 'object');
+  const chartInstanceRef = useEChartsInstance(
+    ref,
+    hasValidOption && !failed,
+    (node) => enhanceEChartsOption(option!, node),
+    [option],
+    () => setFailed(true)
+  );
+  const modalChartInstanceRef = useEChartsInstance(
+    modalRef,
+    expanded && hasValidOption,
+    (node) => enhanceEChartsOption(option!, node),
+    [option]
+  );
 
   if (failed) {
     return <div className="text-small text-muted">Could not render ECharts visualization.</div>;
@@ -320,31 +310,15 @@ export function EChartsOptionView({ option, height = 340 }: EChartsOptionViewPro
         </IconButton>
       </div>
       <div ref={ref} role="img" aria-label="Interactive chart" style={{ height: safeHeight }} className="w-full" />
-      <Modal
+      <ExpandedChartModal
         open={expanded}
         onClose={() => setExpanded(false)}
-        align="fullscreen"
+        title="Interactive Chart"
         ariaLabel="Expanded interactive chart"
-        className="flex flex-col"
-      >
-        <div className="flex items-center justify-between gap-2 border-b border-line px-4 py-3">
-          <span className="truncate font-semibold text-ink">Interactive Chart</span>
-          <div className="flex items-center gap-1">
-            <IconButton
-              label="Download PNG"
-              onClick={() => void exportChartPng(modalChartInstanceRef.current ?? chartInstanceRef.current)}
-            >
-              <Download />
-            </IconButton>
-            <IconButton label="Close" onClick={() => setExpanded(false)}>
-              <X />
-            </IconButton>
-          </div>
-        </div>
-        <div className="min-h-0 flex-1 bg-panel p-6">
-          <div ref={modalRef} className="h-full min-h-[480px] w-full" />
-        </div>
-      </Modal>
+        minHeightClass="min-h-[480px]"
+        containerRef={modalRef}
+        onDownloadPng={() => void exportChartPng(modalChartInstanceRef.current ?? chartInstanceRef.current)}
+      />
     </div>
   );
 }

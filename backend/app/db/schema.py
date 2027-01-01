@@ -23,16 +23,28 @@ async def baseline(conn):
 MIGRATIONS = (baseline,)
 
 
+async def _read_schema_versions(conn) -> list[int] | None:
+    if not await conn.scalar(text("SELECT to_regclass('aryama_schema_versions') IS NOT NULL")):
+        return None
+    return list(await conn.scalars(text("SELECT version FROM aryama_schema_versions ORDER BY version")))
+
+
 async def require_schema(database=engine) -> None:
     async with database.connect() as conn:
-        if await conn.scalar(text("SELECT to_regclass('aryama_schema_versions') IS NOT NULL")):
-            versions = list(await conn.scalars(text("SELECT version FROM aryama_schema_versions ORDER BY version")))
-            if versions == list(range(1, len(MIGRATIONS) + 1)):
-                return
+        versions = await _read_schema_versions(conn)
+        if versions == list(range(1, len(MIGRATIONS) + 1)):
+            return
     raise RuntimeError("Incompatible database schema. Run python -m app.db.migrate with the matching release.")
 
 
 async def migrate_database(database=engine) -> None:
+    async with database.connect() as conn:
+        versions = await _read_schema_versions(conn)
+        if versions == list(range(1, len(MIGRATIONS) + 1)):
+            return
+        if versions is not None and (versions != list(range(1, len(versions) + 1)) or len(versions) > len(MIGRATIONS)):
+            raise RuntimeError("Unknown or incomplete schema history")
+
     async with database.begin() as conn:
         await conn.execute(text("SELECT pg_advisory_xact_lock(7341001)"))
         await conn.execute(text("""

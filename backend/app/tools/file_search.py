@@ -37,6 +37,126 @@ class FileSearchInput(BaseModel):
     )
 
 
+def _chunk_hit_query(*extra_cols: Any) -> Any:
+    """Base selectable for document-chunk search hits joined with document and space source metadata."""
+    return (
+        select(
+            DocumentChunk.id,
+            DocumentChunk.chunk_text,
+            DocumentChunk.page_number,
+            DocumentChunk.meta.label("chunk_meta"),
+            Document.filename,
+            Document.source_kind,
+            Document.external_path,
+            Document.canonical_url,
+            Document.meta.label("doc_meta"),
+            SpaceSource.title.label("source_title"),
+            *extra_cols,
+        )
+        .join(Document, DocumentChunk.document_id == Document.id)
+        .outerjoin(SpaceSource, Document.source_id == SpaceSource.id)
+    )
+
+
+async def _run_vector_search(
+    db: AsyncSession,
+    base_filter: Any,
+    query_vector: Any,
+    top_k: int,
+) -> List[Dict[str, Any]]:
+    try:
+        async with db.begin_nested():
+            await db.execute(text("SET LOCAL hnsw.iterative_scan = relaxed_order;"))
+    except Exception as scan_err:
+        logger.warning("Could not set hnsw.iterative_scan (%s)", type(scan_err).__name__)
+
+    dist_expr = DocumentChunk.embedding.cosine_distance(query_vector)
+    vec_stmt = (
+        _chunk_hit_query(dist_expr.label("distance"))
+        .where(
+            base_filter
+            & (DocumentChunk.embedding.isnot(None))
+            & (dist_expr <= MAX_SEMANTIC_DISTANCE)
+        )
+        .order_by(dist_expr.asc())
+        .limit(top_k * 2)
+    )
+    vec_rows: List[Dict[str, Any]] = []
+    try:
+        async with db.begin_nested():
+            for row in (await db.execute(vec_stmt)).fetchall():
+                vec_rows.append(_row_to_hit(row, round(max(0.0, 1.0 - float(row.distance)), 4)))
+    except Exception as vec_err:
+        logger.warning("Vector KB search failed (%s)", type(vec_err).__name__)
+    return vec_rows
+
+
+async def _run_fts_query(
+    db: AsyncSession,
+    base_filter: Any,
+    query_text: str,
+    top_k: int,
+    score: float,
+    seen_fts_ids: set[str],
+    fts_rows: List[Dict[str, Any]],
+    label: str,
+) -> None:
+    try:
+        doc_tsquery = (
+            func.websearch_to_tsquery("english", query_text)
+            .op("||")(func.websearch_to_tsquery("simple", query_text))
+        )
+        fts_stmt = (
+            _chunk_hit_query(func.ts_rank_cd(DocumentChunk.search_vector, doc_tsquery, 32).label("fts_rank"))
+            .where(base_filter & (DocumentChunk.search_vector.op("@@")(doc_tsquery)))
+            .order_by(text("fts_rank DESC"))
+            .limit(top_k * 2)
+        )
+        async with db.begin_nested():
+            for row in (await db.execute(fts_stmt)).fetchall():
+                hit = _row_to_hit(row, score)
+                if hit["id"] not in seen_fts_ids:
+                    seen_fts_ids.add(hit["id"])
+                    fts_rows.append(hit)
+    except Exception as fts_err:
+        logger.warning("%s FTS KB search failed (%s)", label, type(fts_err).__name__)
+
+
+async def _run_ilike_fallback(
+    db: AsyncSession,
+    base_filter: Any,
+    clean_q: str,
+    kw_terms: List[str],
+    top_k: int,
+    seen_fts_ids: set[str],
+    fts_rows: List[Dict[str, Any]],
+) -> None:
+    kw_clauses = [DocumentChunk.chunk_text.ilike(f"%{escape_like(clean_q)}%", escape="\\")]
+    score_parts = []
+    for term in kw_terms:
+        escaped = escape_like(term)
+        cond = DocumentChunk.chunk_text.ilike(f"%{escaped}%", escape="\\")
+        kw_clauses.append(cond)
+        score_parts.append(case((cond, 1), else_=0))
+
+    match_score = sum(score_parts) if score_parts else case((kw_clauses[0], 1), else_=0)
+    kw_stmt = (
+        _chunk_hit_query()
+        .where(base_filter & or_(*kw_clauses))
+        .order_by(match_score.desc(), DocumentChunk.page_number.asc())
+        .limit(top_k * 2)
+    )
+    try:
+        async with db.begin_nested():
+            for row in (await db.execute(kw_stmt)).fetchall():
+                hit = _row_to_hit(row, 0.8)
+                if hit["id"] not in seen_fts_ids:
+                    seen_fts_ids.add(hit["id"])
+                    fts_rows.append(hit)
+    except Exception as ilike_err:
+        logger.warning("ILIKE KB fallback failed (%s)", type(ilike_err).__name__)
+
+
 @tool_registry.register(
     name="search_knowledge_base",
     workspace="runtime",
@@ -82,178 +202,28 @@ async def search_knowledge_base(
             except Exception as emb_err:
                 logger.warning("KB query embedding skipped (%s)", type(emb_err).__name__)
 
-        vec_rows: List[Dict[str, Any]] = []
+        vec_rows = (
+            await _run_vector_search(db, base_filter, query_vector, top_k)
+            if query_vector is not None
+            else []
+        )
         fts_rows: List[Dict[str, Any]] = []
         seen_fts_ids: set[str] = set()
 
-        # 1. Semantic Vector Search (isolated in savepoint so errors never abort lexical search)
-        if query_vector is not None:
-            try:
-                async with db.begin_nested():
-                    await db.execute(text("SET LOCAL hnsw.iterative_scan = relaxed_order;"))
-            except Exception as scan_err:
-                logger.warning("Could not set hnsw.iterative_scan (%s)", type(scan_err).__name__)
-
-            dist_expr = DocumentChunk.embedding.cosine_distance(query_vector)
-            vec_stmt = (
-                select(
-                    DocumentChunk.id,
-                    DocumentChunk.chunk_text,
-                    DocumentChunk.page_number,
-                    DocumentChunk.meta.label("chunk_meta"),
-                    Document.filename,
-                    Document.source_kind,
-                    Document.external_path,
-                    Document.canonical_url,
-                    Document.meta.label("doc_meta"),
-                    SpaceSource.title.label("source_title"),
-                    dist_expr.label("distance"),
-                )
-                .join(Document, DocumentChunk.document_id == Document.id)
-                .outerjoin(SpaceSource, Document.source_id == SpaceSource.id)
-                .where(
-                    base_filter
-                    & (DocumentChunk.embedding.isnot(None))
-                    & (dist_expr <= MAX_SEMANTIC_DISTANCE)
-                )
-                .order_by(dist_expr.asc())
-                .limit(top_k * 2)
-            )
-            try:
-                async with db.begin_nested():
-                    for row in (await db.execute(vec_stmt)).fetchall():
-                        vec_rows.append(_row_to_hit(row, round(max(0.0, 1.0 - float(row.distance)), 4)))
-            except Exception as vec_err:
-                logger.warning("Vector KB search failed (%s)", type(vec_err).__name__)
-
-        # 2. Full-Text Search (strict websearch_to_tsquery, then relaxed OR query)
         kw_terms = _extract_keyword_terms(clean_q) if clean_q else []
         if clean_q:
-            try:
-                doc_tsquery = (
-                    func.websearch_to_tsquery("english", clean_q)
-                    .op("||")(func.websearch_to_tsquery("simple", clean_q))
-                )
-                fts_stmt = (
-                    select(
-                        DocumentChunk.id,
-                        DocumentChunk.chunk_text,
-                        DocumentChunk.page_number,
-                        DocumentChunk.meta.label("chunk_meta"),
-                        Document.filename,
-                        Document.source_kind,
-                        Document.external_path,
-                        Document.canonical_url,
-                        Document.meta.label("doc_meta"),
-                        SpaceSource.title.label("source_title"),
-                        func.ts_rank_cd(
-                            DocumentChunk.search_vector,
-                            doc_tsquery,
-                            32
-                        ).label("fts_rank")
-                    )
-                    .join(Document, DocumentChunk.document_id == Document.id)
-                    .outerjoin(SpaceSource, Document.source_id == SpaceSource.id)
-                    .where(
-                        base_filter &
-                        (DocumentChunk.search_vector.op("@@")(doc_tsquery))
-                    )
-                    .order_by(text("fts_rank DESC"))
-                    .limit(top_k * 2)
-                )
-                async with db.begin_nested():
-                    for row in (await db.execute(fts_stmt)).fetchall():
-                        hit = _row_to_hit(row, 1.0)
-                        seen_fts_ids.add(hit["id"])
-                        fts_rows.append(hit)
-            except Exception as fts_err:
-                logger.warning("Strict FTS KB search failed (%s)", type(fts_err).__name__)
+            await _run_fts_query(db, base_filter, clean_q, top_k, 1.0, seen_fts_ids, fts_rows, "Strict")
 
             if len(fts_rows) < top_k and kw_terms:
                 or_terms = [re.sub(r"[^A-Za-z0-9_+#.-]", "", t) for t in kw_terms]
                 or_terms = [t for t in or_terms if len(t) >= 2]
                 if or_terms:
-                    or_expr = " OR ".join(or_terms[:10])
-                    try:
-                        relaxed_tsquery = (
-                            func.websearch_to_tsquery("english", or_expr)
-                            .op("||")(func.websearch_to_tsquery("simple", or_expr))
-                        )
-                        relaxed_stmt = (
-                            select(
-                                DocumentChunk.id,
-                                DocumentChunk.chunk_text,
-                                DocumentChunk.page_number,
-                                DocumentChunk.meta.label("chunk_meta"),
-                                Document.filename,
-                                Document.source_kind,
-                                Document.external_path,
-                                Document.canonical_url,
-                                Document.meta.label("doc_meta"),
-                                SpaceSource.title.label("source_title"),
-                                func.ts_rank_cd(
-                                    DocumentChunk.search_vector,
-                                    relaxed_tsquery,
-                                    32
-                                ).label("fts_rank")
-                            )
-                            .join(Document, DocumentChunk.document_id == Document.id)
-                            .outerjoin(SpaceSource, Document.source_id == SpaceSource.id)
-                            .where(
-                                base_filter &
-                                (DocumentChunk.search_vector.op("@@")(relaxed_tsquery))
-                            )
-                            .order_by(text("fts_rank DESC"))
-                            .limit(top_k * 2)
-                        )
-                        async with db.begin_nested():
-                            for row in (await db.execute(relaxed_stmt)).fetchall():
-                                hit = _row_to_hit(row, 0.9)
-                                if hit["id"] not in seen_fts_ids:
-                                    seen_fts_ids.add(hit["id"])
-                                    fts_rows.append(hit)
-                    except Exception as rel_err:
-                        logger.warning("Relaxed OR FTS KB search failed (%s)", type(rel_err).__name__)
+                    await _run_fts_query(
+                        db, base_filter, " OR ".join(or_terms[:10]), top_k, 0.9, seen_fts_ids, fts_rows, "Relaxed OR"
+                    )
 
-        # 3. Ranked ILIKE fallback when FTS returns fewer than top_k hits
         if len(fts_rows) < top_k and clean_q and kw_terms:
-            kw_clauses = [DocumentChunk.chunk_text.ilike(f"%{escape_like(clean_q)}%", escape="\\")]
-            score_parts = []
-            for term in kw_terms:
-                escaped = escape_like(term)
-                cond = DocumentChunk.chunk_text.ilike(f"%{escaped}%", escape="\\")
-                kw_clauses.append(cond)
-                score_parts.append(case((cond, 1), else_=0))
-
-            match_score = sum(score_parts) if score_parts else case((kw_clauses[0], 1), else_=0)
-            kw_stmt = (
-                select(
-                    DocumentChunk.id,
-                    DocumentChunk.chunk_text,
-                    DocumentChunk.page_number,
-                    DocumentChunk.meta.label("chunk_meta"),
-                    Document.filename,
-                    Document.source_kind,
-                    Document.external_path,
-                    Document.canonical_url,
-                    Document.meta.label("doc_meta"),
-                    SpaceSource.title.label("source_title"),
-                )
-                .join(Document, DocumentChunk.document_id == Document.id)
-                .outerjoin(SpaceSource, Document.source_id == SpaceSource.id)
-                .where(base_filter & or_(*kw_clauses))
-                .order_by(match_score.desc(), DocumentChunk.page_number.asc())
-                .limit(top_k * 2)
-            )
-            try:
-                async with db.begin_nested():
-                    for row in (await db.execute(kw_stmt)).fetchall():
-                        hit = _row_to_hit(row, 0.8)
-                        if hit["id"] not in seen_fts_ids:
-                            seen_fts_ids.add(hit["id"])
-                            fts_rows.append(hit)
-            except Exception as ilike_err:
-                logger.warning("ILIKE KB fallback failed (%s)", type(ilike_err).__name__)
+            await _run_ilike_fallback(db, base_filter, clean_q, kw_terms, top_k, seen_fts_ids, fts_rows)
 
         # Fuse via RRF
         is_sym = is_symbol_heavy_query(clean_q)

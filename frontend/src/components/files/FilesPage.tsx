@@ -11,9 +11,10 @@ import {
 import { toast } from 'sonner';
 import {
   downloadProtectedFile,
+  flattenUserFilePages,
   useBulkDeleteUserFiles,
   useDeleteUserFile,
-  useUserFiles,
+  useInfiniteUserFiles,
 } from '../../hooks/useFiles';
 import { formatBytes, formatRelative } from '../../lib/format';
 import type { StorageOrigin, UserFileItem } from '../../types/api';
@@ -62,7 +63,15 @@ export const FilesPage = () => {
   const [bulkDeleteTargets, setBulkDeleteTargets] = useState<UserFileItem[]>([]);
   const [saveTarget, setSaveTarget] = useState<UserFileItem | null>(null);
 
-  const { data, isPending, isError, refetch } = useUserFiles({
+  const {
+    data,
+    isPending,
+    isError,
+    refetch,
+    hasNextPage,
+    isFetchingNextPage,
+    fetchNextPage,
+  } = useInfiniteUserFiles({
     q: search.trim() || undefined,
     origin,
     sort,
@@ -71,8 +80,7 @@ export const FilesPage = () => {
   const deleteFile = useDeleteUserFile();
   const bulkDelete = useBulkDeleteUserFiles();
 
-  const items = data?.items ?? [];
-  const summary = data?.summary;
+  const { items, total, summary } = flattenUserFilePages(data?.pages);
   const used = (summary?.used_bytes ?? 0) + (summary?.pending_bytes ?? 0);
   const quota = summary?.quota_bytes || 1;
   const pct = Math.min(100, Math.round((used / quota) * 100));
@@ -314,6 +322,21 @@ export const FilesPage = () => {
               </li>
             ))}
           </ul>
+        )}
+        {hasNextPage && (
+          <div className="flex items-center justify-between border-t border-line bg-surface-secondary/40 px-3 py-2.5">
+            <span className="text-caption tabular-nums text-muted">
+              Showing {items.length} of {total} files
+            </span>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={isFetchingNextPage}
+              onClick={() => void fetchNextPage()}
+            >
+              {isFetchingNextPage ? 'Loading more…' : 'Load more files'}
+            </Button>
+          </div>
         )}
       </div>
 

@@ -317,27 +317,122 @@ async def delete_session(
 
 GUEST_RPM_LIMIT = 10  # 10 requests per minute
 GUEST_WINDOW_SECONDS = 60
-_guest_request_timestamps: defaultdict[str, list[float]] = defaultdict(list)
+
+
+class _SlidingWindowRateLimiter:
+    """In-memory per-key sliding-window rate limiter with periodic stale-key eviction."""
+
+    def __init__(self, limit: int, window_seconds: int, max_keys: int = 1024):
+        self._limit = limit
+        self._window_seconds = window_seconds
+        self._max_keys = max_keys
+        self._timestamps: defaultdict[str, list[float]] = defaultdict(list)
+
+    def check_and_record(self, key: str) -> None:
+        now = time.monotonic()
+        if len(self._timestamps) > self._max_keys:
+            stale = [
+                k for k, ts in self._timestamps.items()
+                if not ts or now - ts[-1] >= self._window_seconds
+            ]
+            for k in stale:
+                self._timestamps.pop(k, None)
+        history = self._timestamps[key]
+        valid = [t for t in history if now - t < self._window_seconds]
+        if valid:
+            self._timestamps[key] = valid
+        else:
+            self._timestamps.pop(key, None)
+        if len(valid) >= self._limit:
+            raise HTTPException(
+                status_code=429,
+                detail=f"Guest rate limit reached (maximum {self._limit} requests/minute). Please sign in to continue chatting.",
+            )
+        self._timestamps[key].append(now)
+
+
+_guest_rate_limiter = _SlidingWindowRateLimiter(GUEST_RPM_LIMIT, GUEST_WINDOW_SECONDS)
+
 
 def enforce_guest_rate_limit(client_ip: str) -> None:
-    now = time.monotonic()
-    # Periodically evict stale IPs so the map never grows unbounded.
-    if len(_guest_request_timestamps) > 1024:
-        stale = [ip for ip, ts in _guest_request_timestamps.items() if not ts or now - ts[-1] >= GUEST_WINDOW_SECONDS]
-        for ip in stale:
-            _guest_request_timestamps.pop(ip, None)
-    history = _guest_request_timestamps[client_ip]
-    valid = [t for t in history if now - t < GUEST_WINDOW_SECONDS]
-    if valid:
-        _guest_request_timestamps[client_ip] = valid
-    else:
-        _guest_request_timestamps.pop(client_ip, None)
-    if len(valid) >= GUEST_RPM_LIMIT:
-        raise HTTPException(
-            status_code=429,
-            detail=f"Guest rate limit reached (maximum {GUEST_RPM_LIMIT} requests/minute). Please sign in to continue chatting."
+    _guest_rate_limiter.check_and_record(client_ip)
+
+
+def _resolve_client_timezone(timezone_form: Optional[str], request: Request) -> str:
+    client_tz = timezone_form or request.headers.get("x-timezone")
+    if client_tz:
+        return client_tz
+    try:
+        return str(datetime.now().astimezone().tzinfo) or "Asia/Kolkata"
+    except Exception:
+        return "Asia/Kolkata"
+
+
+class _SessionTitleTracker:
+    """Tracks streamed tokens on a new session to launch and await background title generation."""
+
+    def __init__(
+        self,
+        *,
+        enabled: bool,
+        session_id: str,
+        user_id: Optional[str],
+        user_prompt: str,
+        expected_title: str,
+    ):
+        self.enabled = enabled
+        self._session_id = session_id
+        self._user_id = user_id
+        self._user_prompt = user_prompt
+        self._expected_title = expected_title
+        self._task: Optional[asyncio.Task] = None
+        self._reply_chunks: List[str] = []
+        self._reply_chars = 0
+        self.completed = False
+
+    def _start(self, reply_preview: str) -> asyncio.Task:
+        task = asyncio.create_task(
+            generate_and_save_session_title(
+                session_id=self._session_id,
+                user_id=self._user_id,
+                user_prompt=self._user_prompt,
+                assistant_reply=reply_preview,
+                expected_title=self._expected_title,
+            )
         )
-    _guest_request_timestamps[client_ip].append(now)
+        track_background_title_task(task)
+        return task
+
+    async def observe_event(self, payload: dict) -> None:
+        if not self.enabled:
+            return
+        ev_type = payload.get("type")
+        if ev_type == "token" and self._task is None:
+            token_text = payload.get("text") or ""
+            if token_text:
+                self._reply_chunks.append(token_text)
+                self._reply_chars += len(token_text)
+                if self._reply_chars >= 160:
+                    self._task = self._start("".join(self._reply_chunks))
+        elif ev_type == "error":
+            self.cancel_if_incomplete()
+        elif ev_type == "done":
+            self.completed = True
+            if payload.get("message_id") and not payload.get("stop_reason"):
+                if self._task is None and self._reply_chunks:
+                    self._task = self._start("".join(self._reply_chunks))
+                if self._task is not None:
+                    try:
+                        generated_title = await asyncio.wait_for(asyncio.shield(self._task), timeout=2.5)
+                    except Exception:
+                        generated_title = None
+                    if generated_title:
+                        payload["title"] = generated_title
+
+    def cancel_if_incomplete(self) -> None:
+        if self._task is not None and not self._task.done() and not self.completed:
+            self._task.cancel()
+
 
 @router.post("/stream")
 async def chat_stream(
@@ -399,13 +494,7 @@ async def chat_stream(
     if response:
         response.headers["X-Session-ID"] = chat.resolved_session_id
 
-    # 4. Resolve client timezone (form data > request header > server host local timezone)
-    client_tz = timezone or request.headers.get("x-timezone")
-    if not client_tz:
-        try:
-            client_tz = str(datetime.now().astimezone().tzinfo) or "Asia/Kolkata"
-        except Exception:
-            client_tz = "Asia/Kolkata"
+    client_tz = _resolve_client_timezone(timezone, request)
 
     # 5. Initialize orchestrator and return SSE streaming response
     orchestrator = AgentOrchestrator(
@@ -437,24 +526,13 @@ async def chat_stream(
             lease_task = asyncio.create_task(keep_turn_open(uuid.UUID(chat.resolved_session_id), chat.lease_id, stream))
         else:
             orchestrator.turn_persistence.guest_lease_id = str(chat.lease_id)
-        title_task: Optional[asyncio.Task] = None
-        reply_chunks: List[str] = []
-        reply_chars = 0
-        turn_completed = False
-        user_id_str = str(current_user.id) if current_user else None
-
-        def _start_title_task(reply_preview: str) -> asyncio.Task:
-            task = asyncio.create_task(
-                generate_and_save_session_title(
-                    session_id=chat.resolved_session_id,
-                    user_id=user_id_str,
-                    user_prompt=chat.raw_display_prompt,
-                    assistant_reply=reply_preview,
-                    expected_title=chat.initial_title,
-                )
-            )
-            track_background_title_task(task)
-            return task
+        title_tracker = _SessionTitleTracker(
+            enabled=chat.is_new_session,
+            session_id=chat.resolved_session_id,
+            user_id=str(current_user.id) if current_user else None,
+            user_prompt=getattr(chat, "raw_display_prompt", ""),
+            expected_title=getattr(chat, "initial_title", ""),
+        )
 
         events = None
         try:
@@ -472,34 +550,10 @@ async def chat_stream(
                 undo_on_stop=not skip_save_user_message,
             )
             async for payload in events:
-                if chat.is_new_session:
-                    ev_type = payload.get("type")
-                    if ev_type == "token" and title_task is None:
-                        token_text = payload.get("text") or ""
-                        if token_text:
-                            reply_chunks.append(token_text)
-                            reply_chars += len(token_text)
-                            if reply_chars >= 160:
-                                title_task = _start_title_task("".join(reply_chunks))
-                    elif ev_type == "error":
-                        if title_task is not None and not title_task.done():
-                            title_task.cancel()
-                    elif ev_type == "done":
-                        turn_completed = True
-                        if payload.get("message_id") and not payload.get("stop_reason"):
-                            if title_task is None and reply_chunks:
-                                title_task = _start_title_task("".join(reply_chunks))
-                            if title_task is not None:
-                                try:
-                                    generated_title = await asyncio.wait_for(asyncio.shield(title_task), timeout=2.5)
-                                except Exception:
-                                    generated_title = None
-                                if generated_title:
-                                    payload["title"] = generated_title
+                await title_tracker.observe_event(payload)
                 yield f"data: {_json.dumps(payload)}\n\n"
         finally:
-            if title_task is not None and not title_task.done() and not turn_completed:
-                title_task.cancel()
+            title_tracker.cancel_if_incomplete()
             # Closing while sending an SSE frame leaves run_stream suspended.
             # Finish the turn while it still owns the lease.
             with anyio.CancelScope(shield=True):

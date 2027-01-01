@@ -144,6 +144,7 @@ export const SpaceSources = ({ space, files, sources, hidden }: SpaceSourcesProp
           ref={fileInputRef}
           type="file"
           multiple
+          disabled={isUploading}
           accept={DOC_ACCEPT}
           className="hidden"
           onChange={(e) => {
@@ -153,19 +154,26 @@ export const SpaceSources = ({ space, files, sources, hidden }: SpaceSourcesProp
         />
 
         <div
+          aria-disabled={isUploading || undefined}
           onDragOver={(e) => {
             e.preventDefault();
+            if (isUploading) {
+              setDragging(false);
+              return;
+            }
             setDragging(true);
           }}
           onDragLeave={() => setDragging(false)}
           onDrop={(e) => {
             e.preventDefault();
             setDragging(false);
+            if (isUploading) return;
             handleUpload(Array.from(e.dataTransfer.files || []));
           }}
           className={cn(
             'flex flex-col items-center rounded-surface border border-dashed px-4 py-5 text-center transition-colors',
             dragging ? 'border-accent bg-accent-tint' : 'border-line-strong bg-canvas',
+            isUploading && 'opacity-60',
           )}
         >
           <Upload className="size-4 text-muted" />

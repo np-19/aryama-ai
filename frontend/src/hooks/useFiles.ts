@@ -1,7 +1,7 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiRequest } from '../lib/api';
 import { useAuthStore, type AuthState } from '../store/useAuthStore';
-import type { StorageOrigin, StorageSummary, UserFilesResponse } from '../types/api';
+import type { StorageOrigin, StorageSummary, UserFileItem, UserFilesResponse } from '../types/api';
 
 const isAuthenticated = (state: AuthState): boolean =>
   state.status === 'authenticated' && Boolean(state.token);
@@ -43,8 +43,7 @@ export const useFilesSummary = (enabled = true) => {
   });
 };
 
-export const useUserFiles = (params: FilesQueryParams, enabled = true) => {
-  const authenticated = useAuthStore(isAuthenticated);
+export function buildFilesQueryString(params: FilesQueryParams): string {
   const query = new URLSearchParams();
   if (params.q) query.set('q', params.q);
   if (params.origin && params.origin !== 'all') query.set('origin', params.origin);
@@ -52,11 +51,65 @@ export const useUserFiles = (params: FilesQueryParams, enabled = true) => {
   if (params.sort) query.set('sort', params.sort);
   if (params.limit != null) query.set('limit', String(params.limit));
   if (params.offset != null) query.set('offset', String(params.offset));
-  const qs = query.toString();
+  return query.toString();
+}
+
+export function flattenUserFilePages(pages?: UserFilesResponse[]): {
+  items: UserFileItem[];
+  total: number;
+  summary: StorageSummary | undefined;
+} {
+  if (!pages || pages.length === 0) {
+    return { items: [], total: 0, summary: undefined };
+  }
+  const seen = new Set<string>();
+  const items: UserFileItem[] = [];
+  for (const page of pages) {
+    for (const item of page.items ?? []) {
+      if (!seen.has(item.id)) {
+        seen.add(item.id);
+        items.push(item);
+      }
+    }
+  }
+  const first = pages[0]!;
+  const last = pages[pages.length - 1]!;
+  return {
+    items,
+    total: last.total ?? first.total ?? items.length,
+    summary: first.summary ?? last.summary,
+  };
+}
+
+export const useUserFiles = (params: FilesQueryParams, enabled = true) => {
+  const authenticated = useAuthStore(isAuthenticated);
+  const qs = buildFilesQueryString(params);
 
   return useQuery<UserFilesResponse>({
     queryKey: ['files', params],
     queryFn: () => apiRequest<UserFilesResponse>(`/api/files${qs ? `?${qs}` : ''}`),
+    enabled: authenticated && enabled,
+    staleTime: 15 * 1000,
+  });
+};
+
+export const useInfiniteUserFiles = (
+  params: Omit<FilesQueryParams, 'offset'>,
+  enabled = true,
+) => {
+  const authenticated = useAuthStore(isAuthenticated);
+  return useInfiniteQuery<UserFilesResponse>({
+    queryKey: ['files', 'infinite', params],
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) => {
+      const offset = typeof pageParam === 'number' ? pageParam : 0;
+      const qs = buildFilesQueryString({ ...params, offset });
+      return apiRequest<UserFilesResponse>(`/api/files${qs ? `?${qs}` : ''}`);
+    },
+    getNextPageParam: (lastPage, allPages) => {
+      if (!lastPage.has_more) return undefined;
+      return allPages.reduce((count, page) => count + (page.items?.length ?? 0), 0);
+    },
     enabled: authenticated && enabled,
     staleTime: 15 * 1000,
   });

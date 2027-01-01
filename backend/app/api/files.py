@@ -108,11 +108,13 @@ async def _delete_stored_files(
     storage_keys = {sf.storage_key for sf in files if sf.storage_key}
 
     doc_ids = [sf.document_id for sf in files if sf.document_id]
+    cascaded_doc_ids: set[uuid.UUID] = set()
     space_doc_source_ids: list[uuid.UUID] = []
     if doc_ids:
         docs = list((await db.scalars(
             select(Document).where(Document.user_id == user_id, Document.id.in_(doc_ids))
         )).all())
+        cascaded_doc_ids = {doc.id for doc in docs}
         for doc in docs:
             if doc.source_id and doc.source_kind == "file":
                 space_doc_source_ids.append(doc.source_id)
@@ -147,9 +149,10 @@ async def _delete_stored_files(
                 flag_modified(msg, "meta")
 
     for sf in files:
-        existing = await db.get(StoredFile, sf.id)
-        if existing is not None:
-            await db.delete(existing)
+        if sf.document_id and sf.document_id in cascaded_doc_ids:
+            db.expunge(sf)
+        else:
+            await db.delete(sf)
 
     queued = await queue_attachment_cleanup(db, storage_keys)
     return deleted_ids, freed_bytes, queued
@@ -186,9 +189,9 @@ async def list_files(
     order_map = {
         "newest": (desc(StoredFile.created_at), desc(StoredFile.id)),
         "oldest": (asc(StoredFile.created_at), asc(StoredFile.id)),
-        "largest": (desc(StoredFile.size_bytes), desc(StoredFile.created_at)),
-        "smallest": (asc(StoredFile.size_bytes), desc(StoredFile.created_at)),
-        "name": (asc(func.lower(StoredFile.filename)), desc(StoredFile.created_at)),
+        "largest": (desc(StoredFile.size_bytes), desc(StoredFile.created_at), desc(StoredFile.id)),
+        "smallest": (asc(StoredFile.size_bytes), desc(StoredFile.created_at), desc(StoredFile.id)),
+        "name": (asc(func.lower(StoredFile.filename)), desc(StoredFile.created_at), desc(StoredFile.id)),
     }
 
     total = int(await db.scalar(select(func.count(StoredFile.id)).where(*filters)) or 0)

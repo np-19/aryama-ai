@@ -16,10 +16,51 @@ MAX_OPENUI_BYTES = 32_000
 MAX_SVG_BYTES = 48_000
 MAX_ARTIFACT_BYTES = 120_000
 
-# Lightweight in-memory session state for spec tracking, retry caps, and artifact patching.
-_spec_reads: "OrderedDict[str, set[str]]" = OrderedDict()
-_retry_counts: "OrderedDict[Tuple[str, str], int]" = OrderedDict()
-_artifact_store: "OrderedDict[Tuple[str, str], Dict[str, Any]]" = OrderedDict()
+class _UISessionStore:
+    """Bounded LRU store for per-session UI spec reads, retry counters, and artifacts."""
+
+    def __init__(self, max_entries: int = MAX_SESSIONS_CACHED):
+        self._max_entries = max_entries
+        self._spec_reads: "OrderedDict[str, set[str]]" = OrderedDict()
+        self._retry_counts: "OrderedDict[Tuple[str, str], int]" = OrderedDict()
+        self._artifacts: "OrderedDict[Tuple[str, str], Dict[str, Any]]" = OrderedDict()
+
+    def _touch(self, store: OrderedDict, key: Any, value: Any) -> Any:
+        store[key] = value
+        store.move_to_end(key)
+        while len(store) > self._max_entries:
+            store.popitem(last=False)
+        return value
+
+    def has_read_spec(self, session_key: str, tier: str) -> bool:
+        return tier in self._spec_reads.get(session_key, set())
+
+    def mark_spec_read(self, session_key: str, tier: str) -> None:
+        tiers = self._spec_reads.get(session_key, set())
+        tiers.add(tier)
+        self._touch(self._spec_reads, session_key, tiers)
+
+    def bump_retry(self, session_key: str, tier: str) -> int:
+        key = (session_key, tier)
+        count = self._retry_counts.get(key, 0) + 1
+        return self._touch(self._retry_counts, key, count)
+
+    def reset_retry(self, session_key: str, tier: str) -> None:
+        self._retry_counts.pop((session_key, tier), None)
+
+    def get_artifact(self, session_key: str, artifact_id: str) -> Optional[Dict[str, Any]]:
+        return self._artifacts.get((session_key, artifact_id))
+
+    def put_artifact(self, session_key: str, artifact_id: str, record: Dict[str, Any]) -> Dict[str, Any]:
+        return self._touch(self._artifacts, (session_key, artifact_id), record)
+
+    def clear(self) -> None:
+        self._spec_reads.clear()
+        self._retry_counts.clear()
+        self._artifacts.clear()
+
+
+_ui_store = _UISessionStore(max_entries=MAX_SESSIONS_CACHED)
 
 _FENCE_RE = re.compile(r"^\s*```[a-zA-Z0-9_-]*\s*\n([\s\S]*?)\n```\s*$")
 _UNSAFE_SVG_TAG_RE = re.compile(r"<\s*(script|foreignObject|iframe|object|embed)\b", re.IGNORECASE)
@@ -35,14 +76,6 @@ _OPENUI_ALLOWED = {
 }
 
 
-def _touch(store: OrderedDict, key: Any, value: Any) -> Any:
-    store[key] = value
-    store.move_to_end(key)
-    while len(store) > MAX_SESSIONS_CACHED:
-        store.popitem(last=False)
-    return value
-
-
 def _strip_fences(code: str) -> str:
     text = (code or "").strip()
     match = _FENCE_RE.match(text)
@@ -50,24 +83,19 @@ def _strip_fences(code: str) -> str:
 
 
 def _has_read_spec(session_key: str, tier: str) -> bool:
-    return tier in _spec_reads.get(session_key, set())
+    return _ui_store.has_read_spec(session_key, tier)
 
 
 def _mark_spec_read(session_key: str, tier: str) -> None:
-    tiers = _spec_reads.get(session_key, set())
-    tiers.add(tier)
-    _touch(_spec_reads, session_key, tiers)
+    _ui_store.mark_spec_read(session_key, tier)
 
 
 def _bump_retry(session_key: str, tier: str) -> int:
-    key = (session_key, tier)
-    count = _retry_counts.get(key, 0) + 1
-    _touch(_retry_counts, key, count)
-    return count
+    return _ui_store.bump_retry(session_key, tier)
 
 
 def _reset_retry(session_key: str, tier: str) -> None:
-    _retry_counts.pop((session_key, tier), None)
+    _ui_store.reset_retry(session_key, tier)
 
 
 def _check_balanced_delimiters(code: str) -> Optional[str]:
@@ -342,14 +370,14 @@ async def manage_artifact(
             "version": 1,
             "content": cleaned,
         }
-        _touch(_artifact_store, (session_key, aid), record)
+        _ui_store.put_artifact(session_key, aid, record)
         return {"ok": True, "artifact": record}
 
     aid = (artifact_id or "").strip()
     if not aid:
         return {"ok": False, "error": "artifact_id is required for 'patch' and 'replace'."}
 
-    existing = _artifact_store.get((session_key, aid))
+    existing = _ui_store.get_artifact(session_key, aid)
     prev_version = existing["version"] if existing else 0
 
     if action == "patch":
@@ -383,7 +411,7 @@ async def manage_artifact(
             "version": prev_version + 1,
             "content": cleaned,
         }
-        _touch(_artifact_store, (session_key, aid), record)
+        _ui_store.put_artifact(session_key, aid, record)
         return {"ok": True, "artifact": record}
 
     # action == "replace"
@@ -399,7 +427,7 @@ async def manage_artifact(
         "version": prev_version + 1,
         "content": cleaned,
     }
-    _touch(_artifact_store, (session_key, aid), record)
+    _ui_store.put_artifact(session_key, aid, record)
     return {"ok": True, "artifact": record}
 
 

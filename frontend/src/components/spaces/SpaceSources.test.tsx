@@ -406,4 +406,39 @@ describe('SpaceSources', () => {
       });
     });
   });
+
+  it('ignores a second drop while an upload batch is in progress and allows another after it finishes', async () => {
+    let finishFirst!: () => void;
+    const firstPending = new Promise<void>((resolve) => { finishFirst = resolve; });
+    let callCount = 0;
+    vi.mocked(uploadWithProgress).mockImplementation(async () => {
+      callCount += 1;
+      if (callCount === 1) {
+        await firstPending;
+      }
+      return {};
+    });
+
+    renderSources([]);
+    const dropTarget = screen.getByText('Drop files here, up to 10 at once');
+    const first = new File(['one'], 'first.pdf', { type: 'application/pdf' });
+    const second = new File(['two'], 'second.pdf', { type: 'application/pdf' });
+    const third = new File(['three'], 'third.pdf', { type: 'application/pdf' });
+
+    fireEvent.drop(dropTarget, { dataTransfer: { files: [first] } });
+    expect(await screen.findByText('first.pdf')).toBeInTheDocument();
+
+    // Second drop during an active batch is ignored without starting a concurrent upload.
+    fireEvent.drop(dropTarget, { dataTransfer: { files: [second] } });
+    expect(screen.queryByText('second.pdf')).not.toBeInTheDocument();
+    expect(uploadWithProgress).toHaveBeenCalledTimes(1);
+
+    finishFirst();
+    expect(await screen.findByText('Added')).toBeInTheDocument();
+
+    // Once the first batch finishes, a subsequent drop proceeds normally.
+    fireEvent.drop(dropTarget, { dataTransfer: { files: [third] } });
+    expect(await screen.findByText('third.pdf')).toBeInTheDocument();
+    await waitFor(() => expect(uploadWithProgress).toHaveBeenCalledTimes(2));
+  });
 });

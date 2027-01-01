@@ -28,4 +28,4 @@ USER appuser
 
 EXPOSE 8000
 
-CMD ["python", "-m", "app.workers.memory_worker"]
+CMD ["sh", "-c", "python -m app.db.migrate && exec python -m app.workers.memory_worker"]

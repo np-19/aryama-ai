@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { FileText, FolderOpen, Image as ImageIcon, Search } from 'lucide-react';
-import { useUserFiles } from '../../hooks/useFiles';
+import { flattenUserFilePages, useInfiniteUserFiles } from '../../hooks/useFiles';
 import { formatBytes } from '../../lib/format';
 import type { StorageOrigin, UserFileItem } from '../../types/api';
 import { Button } from '../ui/Button';
@@ -33,28 +33,43 @@ export const FilePickerDialog = ({
   maxSelect,
 }: FilePickerDialogProps) => {
   const [search, setSearch] = useState('');
-  const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const { data, isPending, isError, refetch } = useUserFiles(
+  const [selectedById, setSelectedById] = useState<Record<string, UserFileItem>>({});
+  const {
+    data,
+    isPending,
+    isError,
+    refetch,
+    hasNextPage,
+    isFetchingNextPage,
+    fetchNextPage,
+  } = useInfiniteUserFiles(
     { q: search.trim() || undefined, sort: 'newest', limit: 50 },
     open,
   );
 
-  const items = data?.items ?? [];
-  const selectedSet = new Set(selectedIds);
+  useEffect(() => {
+    if (!open) setSelectedById({});
+  }, [open]);
+
+  const { items } = flattenUserFilePages(data?.pages);
+  const selectedList = Object.values(selectedById);
 
   const toggle = (item: UserFileItem) => {
     if (item.is_image && !supportsVision) return;
-    setSelectedIds((prev) => {
-      if (prev.includes(item.id)) return prev.filter((id) => id !== item.id);
-      if (prev.length >= maxSelect) return prev;
-      return [...prev, item.id];
+    setSelectedById((prev) => {
+      if (prev[item.id]) {
+        const next = { ...prev };
+        delete next[item.id];
+        return next;
+      }
+      if (Object.keys(prev).length >= maxSelect) return prev;
+      return { ...prev, [item.id]: item };
     });
   };
 
   const confirm = () => {
-    const chosen = items.filter((item) => selectedSet.has(item.id));
-    onSelect(chosen);
-    setSelectedIds([]);
+    onSelect(selectedList);
+    setSelectedById({});
     onClose();
   };
 
@@ -97,7 +112,7 @@ export const FilePickerDialog = ({
             <ul className="divide-y divide-line">
               {items.map((item) => {
                 const disabled = item.is_image && !supportsVision;
-                const checked = selectedSet.has(item.id);
+                const checked = Boolean(selectedById[item.id]);
                 return (
                   <li key={item.id}>
                     <label
@@ -128,6 +143,18 @@ export const FilePickerDialog = ({
               })}
             </ul>
           )}
+          {hasNextPage && (
+            <div className="border-t border-line bg-surface-secondary/40 p-2 text-center">
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={isFetchingNextPage}
+                onClick={() => void fetchNextPage()}
+              >
+                {isFetchingNextPage ? 'Loading more…' : 'Load more'}
+              </Button>
+            </div>
+          )}
         </div>
       </div>
       <div className="workspace-dialog-footer items-center justify-between gap-3">
@@ -136,8 +163,8 @@ export const FilePickerDialog = ({
         </span>
         <div className="flex items-center gap-2">
           <Button variant="ghost" onClick={onClose}>Cancel</Button>
-          <Button variant="primary" onClick={confirm} disabled={selectedIds.length === 0}>
-            Attach {selectedIds.length > 0 ? `(${selectedIds.length})` : ''}
+          <Button variant="primary" onClick={confirm} disabled={selectedList.length === 0}>
+            Attach {selectedList.length > 0 ? `(${selectedList.length})` : ''}
           </Button>
         </div>
       </div>

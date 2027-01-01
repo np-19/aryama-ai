@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import type { Space, SpaceSource } from '../types/api';
@@ -24,6 +24,7 @@ export function useSpaceUploads(space: Space, sources?: SpaceSource[]) {
   const { id: spaceId } = space;
   const queryClient = useQueryClient();
   const [uploadQueue, setUploadQueue] = useState<UploadQueueItem[]>([]);
+  const uploadingRef = useRef(false);
   // Once the persisted row arrives, it alone owns indexing, errors and readiness.
   useEffect(() => {
     const pending = uploadQueue.filter(item => item.deadline);
@@ -59,74 +60,83 @@ export function useSpaceUploads(space: Space, sources?: SpaceSource[]) {
       toast.error('You can upload up to 10 files at a time.');
       return;
     }
-
-    const batchItems: UploadQueueItem[] = valid.map((file) => ({
-      id: createId(),
-      name: file.name,
-      size: file.size,
-      status: 'queued',
-      percent: 0,
-      error: null,
-    }));
-
-    setUploadQueue((prev) => [...prev.filter((i) => i.status !== 'done'), ...batchItems]);
-
-    let succeeded = 0;
-    let failed = 0;
-    let cursor = 0;
-
-    const worker = async () => {
-      while (cursor < batchItems.length) {
-        const index = cursor++;
-        const current = batchItems[index]!;
-        updateQueueItem(current.id, { status: 'uploading', percent: 0 });
-        try {
-          if (current.size > MAX_SPACE_FILE_BYTES) throw new Error(SPACE_FILE_SIZE_ERROR);
-          const sourceId = await uploadSpaceFile(
-            spaceId,
-            current.id,
-            valid[index]!,
-            ({ percent }) => updateQueueItem(current.id, {
-              status: percent >= 100 ? 'indexing' : 'uploading',
-              percent,
-            }),
-            (label, percent) => updateQueueItem(current.id, {
-              status: 'indexing',
-              indexProgress: { label, percent },
-            }),
-          );
-          succeeded += 1;
-          void queryClient.invalidateQueries({ queryKey: ['space', spaceId] });
-          updateQueueItem(current.id, sourceId
-            ? { status: 'accepted', sourceId, deadline: Date.now() + 10000, percent: 100 }
-            : { status: 'done', deadline: Date.now() + 2500, percent: 100 });
-        } catch (err: unknown) {
-          failed += 1;
-          const message = err instanceof Error ? err.message : '';
-          updateQueueItem(current.id, { status: 'error', error: message || 'Upload failed' });
-        }
-      }
-    };
-
-    await Promise.all([worker(), worker()]);
-
-    if (succeeded > 0 || failed > 0) {
-      void queryClient.invalidateQueries({ queryKey: ['space', spaceId] });
-      void queryClient.invalidateQueries({ queryKey: ['spaces'] });
-      void queryClient.invalidateQueries({ queryKey: ['files'] });
-      void queryClient.invalidateQueries({ queryKey: ['files-summary'] });
+    if (uploadingRef.current) {
+      toast.info('Wait for the current upload batch to finish before adding more files.');
+      return;
     }
 
-    if (succeeded > 0 && failed === 0) {
-      toast.success(
-        succeeded === 1
-          ? `Uploaded ${batchItems[0]!.name} to ${space?.name || 'the Space'}.`
-          : `Uploaded ${succeeded} files to ${space?.name || 'the Space'}.`,
-      );
-    } else if (succeeded > 0 && failed > 0) {
-      toast.warning(`Uploaded ${succeeded} of ${succeeded + failed} files. ${failed} failed.`);
-    } else if (failed > 0) {
-      toast.error(failed === 1 ? 'Could not add the file.' : `Could not add ${failed} files.`);
+    uploadingRef.current = true;
+    try {
+      const batchItems: UploadQueueItem[] = valid.map((file) => ({
+        id: createId(),
+        name: file.name,
+        size: file.size,
+        status: 'queued',
+        percent: 0,
+        error: null,
+      }));
+
+      setUploadQueue((prev) => [...prev.filter((i) => i.status !== 'done'), ...batchItems]);
+
+      let succeeded = 0;
+      let failed = 0;
+      let cursor = 0;
+
+      const worker = async () => {
+        while (cursor < batchItems.length) {
+          const index = cursor++;
+          const current = batchItems[index]!;
+          updateQueueItem(current.id, { status: 'uploading', percent: 0 });
+          try {
+            if (current.size > MAX_SPACE_FILE_BYTES) throw new Error(SPACE_FILE_SIZE_ERROR);
+            const sourceId = await uploadSpaceFile(
+              spaceId,
+              current.id,
+              valid[index]!,
+              ({ percent }) => updateQueueItem(current.id, {
+                status: percent >= 100 ? 'indexing' : 'uploading',
+                percent,
+              }),
+              (label, percent) => updateQueueItem(current.id, {
+                status: 'indexing',
+                indexProgress: { label, percent },
+              }),
+            );
+            succeeded += 1;
+            void queryClient.invalidateQueries({ queryKey: ['space', spaceId] });
+            updateQueueItem(current.id, sourceId
+              ? { status: 'accepted', sourceId, deadline: Date.now() + 10000, percent: 100 }
+              : { status: 'done', deadline: Date.now() + 2500, percent: 100 });
+          } catch (err: unknown) {
+            failed += 1;
+            const message = err instanceof Error ? err.message : '';
+            updateQueueItem(current.id, { status: 'error', error: message || 'Upload failed' });
+          }
+        }
+      };
+
+      await Promise.all([worker(), worker()]);
+
+      if (succeeded > 0 || failed > 0) {
+        void queryClient.invalidateQueries({ queryKey: ['space', spaceId] });
+        void queryClient.invalidateQueries({ queryKey: ['spaces'] });
+        void queryClient.invalidateQueries({ queryKey: ['files'] });
+        void queryClient.invalidateQueries({ queryKey: ['files-summary'] });
+      }
+
+      if (succeeded > 0 && failed === 0) {
+        toast.success(
+          succeeded === 1
+            ? `Uploaded ${batchItems[0]!.name} to ${space?.name || 'the Space'}.`
+            : `Uploaded ${succeeded} files to ${space?.name || 'the Space'}.`,
+        );
+      } else if (succeeded > 0 && failed > 0) {
+        toast.warning(`Uploaded ${succeeded} of ${succeeded + failed} files. ${failed} failed.`);
+      } else if (failed > 0) {
+        toast.error(failed === 1 ? 'Could not add the file.' : `Could not add ${failed} files.`);
+      }
+    } finally {
+      uploadingRef.current = false;
     }
 
   };

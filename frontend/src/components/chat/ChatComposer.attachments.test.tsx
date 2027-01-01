@@ -28,6 +28,16 @@ vi.mock('../../hooks/useFiles', () => ({
     isError: false,
     refetch: vi.fn(),
   }),
+  useInfiniteUserFiles: () => ({
+    data: { pages: [{ items: [], total: 0, has_more: false }] },
+    isPending: false,
+    isError: false,
+    hasNextPage: false,
+    isFetchingNextPage: false,
+    fetchNextPage: vi.fn(),
+    refetch: vi.fn(),
+  }),
+  flattenUserFilePages: () => ({ items: [], total: 0, summary: undefined }),
 }));
 
 vi.mock('sonner', () => ({

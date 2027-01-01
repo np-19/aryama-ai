@@ -338,3 +338,32 @@ def test_artifact_guidance_matches_capabilities(available):
     for prompt in (system, context):
         assert ("manage_artifact" in prompt) == available
         assert ("get_ui_spec" in prompt) == available
+
+
+def test_ui_session_store_lru_eviction_and_clear():
+    from app.tools.ui_tool import _UISessionStore
+
+    store = _UISessionStore(max_entries=2)
+    store.mark_spec_read("s1", "openui")
+    store.mark_spec_read("s2", "svg")
+    store.mark_spec_read("s1", "html")  # s1 becomes most recently used; s2 is evicted next
+    store.mark_spec_read("s3", "openui")
+
+    assert store.has_read_spec("s1", "openui") is True
+    assert store.has_read_spec("s2", "svg") is False
+    assert store.has_read_spec("s3", "openui") is True
+
+    assert store.bump_retry("s1", "openui") == 1
+    assert store.bump_retry("s1", "openui") == 2
+    store.reset_retry("s1", "openui")
+    assert store.bump_retry("s1", "openui") == 1
+
+    store.put_artifact("s1", "a1", {"id": "a1", "version": 1})
+    store.put_artifact("s2", "a2", {"id": "a2", "version": 1})
+    store.put_artifact("s3", "a3", {"id": "a3", "version": 1})
+    assert store.get_artifact("s1", "a1") is None
+    assert store.get_artifact("s3", "a3") == {"id": "a3", "version": 1}
+
+    store.clear()
+    assert store.has_read_spec("s3", "openui") is False
+    assert store.get_artifact("s3", "a3") is None

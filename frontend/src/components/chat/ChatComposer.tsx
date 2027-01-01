@@ -11,7 +11,7 @@ import {
   type SyntheticEvent
 } from 'react';
 import { useNavigate } from 'react-router';
-import { CircleStop, FileText, FolderOpen, Paperclip, Send, Upload, X } from 'lucide-react';
+import { CircleStop, Paperclip, Send } from 'lucide-react';
 import { toast } from 'sonner';
 import { useChatStore } from '../../store/useChatStore';
 import { useUIStore } from '../../store/useUIStore';
@@ -19,18 +19,15 @@ import { useAuthStore } from '../../store/useAuthStore';
 import { useComposerModel } from '../../hooks/useComposerModel';
 import { useFloatingDismiss } from '../../hooks/useFloating';
 import { ChatColumn } from '../layout/ChatColumn';
-import { FilePickerDialog } from '../files/FilePickerDialog';
 import { Button } from '../ui/Button';
 import { Textarea } from '../ui/Field';
-import { FloatingPanel } from '../ui/Floating';
-import { IconButton } from '../ui/IconButton';
-import { ListRow } from '../ui/ListRow';
+import { ComposerAttachmentList } from './ComposerAttachmentList';
+import { ComposerAttachMenu } from './ComposerAttachMenu';
 import { ModelSelector } from './ModelSelector';
 import { ContextUsage } from './ContextUsage';
 import { useContextUsage } from '../../hooks/useContextUsage';
 import { ALL_UPLOAD_ACCEPT, chatInputLimitError, MAX_CHAT_FILE_BYTES, MAX_CHAT_IMAGE_BYTES, MAX_UPLOAD_FILES } from '../../lib/constants';
 import { compressChatImage } from '../../lib/imageCompression';
-import { formatBytes } from '../../lib/format';
 import { cn } from '../../lib/cn';
 import { shortcut } from '../../lib/keys';
 import type { UserFileItem } from '../../types/api';
@@ -380,45 +377,8 @@ export const ChatComposer = ({
           </div>
         )}
 
-        {authenticated && attachments.length > 0 && (
-          <div className="composer-attachments">
-            <ul aria-label="Attached files" className="composer-file-list">
-              {attachments.map((att) => (
-                <li key={att.id} className="composer-file">
-                  {att.isImage && att.previewUrl ? (
-                    <img
-                      src={att.previewUrl}
-                      alt=""
-                      className="size-8 shrink-0 rounded-sm object-cover"
-                    />
-                  ) : (
-                    <FileText aria-hidden="true" className="size-4 shrink-0 text-muted" />
-                  )}
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-small text-ink" title={att.name}>
-                      {att.name}
-                    </p>
-                    <p className="text-caption tabular-nums text-note">
-                      {formatBytes(att.size)}
-                    </p>
-                  </div>
-                  <IconButton
-                    size="sm"
-                    label={`Remove ${att.name}`}
-                    title="Remove attachment"
-                    onClick={() => removeAttachment(att.id)}
-                  >
-                    <X />
-                  </IconButton>
-                </li>
-              ))}
-            </ul>
-            {attachments.length > 1 && (
-              <p className="px-3 pb-1 text-caption tabular-nums text-note">
-                {attachments.length} / {MAX_UPLOAD_FILES} files attached
-              </p>
-            )}
-          </div>
+        {authenticated && (
+          <ComposerAttachmentList attachments={attachments} onRemove={removeAttachment} />
         )}
 
         <div className="composer-row">
@@ -543,55 +503,20 @@ export const ChatComposer = ({
         </ChatColumn>
       )}
       {authenticated && (
-        <>
-          <FloatingPanel
-            open={attachMenuOpen && !isStreaming}
-            anchorRef={attachBtnRef}
-            panelRef={attachMenuRef}
-            width={224}
-            height={92}
-            className="p-1"
-          >
-            <div role="menu" aria-label="Attach options">
-              <ListRow
-                role="menuitem"
-                density="default"
-                className="cursor-pointer"
-                onClick={() => {
-                  setAttachMenuOpen(false);
-                  fileInputRef.current?.click();
-                }}
-              >
-                <Upload className="size-4 shrink-0 text-muted" aria-hidden="true" />
-                <span className="min-w-0 flex-1 truncate text-small font-medium text-ink">
-                  Upload from device
-                </span>
-              </ListRow>
-              <ListRow
-                role="menuitem"
-                density="default"
-                className="cursor-pointer disabled:cursor-not-allowed disabled:opacity-45"
-                disabled={attachments.length >= MAX_UPLOAD_FILES}
-                onClick={() => {
-                  setAttachMenuOpen(false);
-                  setFilePickerOpen(true);
-                }}
-              >
-                <FolderOpen className="size-4 shrink-0 text-muted" aria-hidden="true" />
-                <span className="min-w-0 flex-1 truncate text-small font-medium text-ink">
-                  Choose from My Files
-                </span>
-              </ListRow>
-            </div>
-          </FloatingPanel>
-          <FilePickerDialog
-            open={filePickerOpen}
-            onClose={() => setFilePickerOpen(false)}
-            onSelect={attachExistingFiles}
-            supportsVision={supportsVision}
-            maxSelect={Math.max(0, MAX_UPLOAD_FILES - attachments.length)}
-          />
-        </>
+        <ComposerAttachMenu
+          open={attachMenuOpen}
+          anchorRef={attachBtnRef}
+          panelRef={attachMenuRef}
+          isStreaming={isStreaming}
+          attachmentCount={attachments.length}
+          fileInputRef={fileInputRef}
+          filePickerOpen={filePickerOpen}
+          supportsVision={supportsVision}
+          onCloseMenu={() => setAttachMenuOpen(false)}
+          onOpenFilePicker={() => setFilePickerOpen(true)}
+          onCloseFilePicker={() => setFilePickerOpen(false)}
+          onSelectExistingFiles={attachExistingFiles}
+        />
       )}
     </div>
   );

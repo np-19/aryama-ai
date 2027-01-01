@@ -1,11 +1,11 @@
-import { memo, useEffect, useState, type ReactNode } from 'react';
-import { Check, Copy, FileText, Pencil, RotateCw } from 'lucide-react';
+import { memo, useState, type ReactNode } from 'react';
+import { Check, Copy, Pencil, RotateCw } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '../ui/Button';
-import { CircleProgress } from '../ui/CircleProgress';
 import { PlainButton } from '../ui/ListRow';
 import { Textarea } from '../ui/Field';
 import { MessageContent } from './MessageContent';
+import { MessageAttachment, type MessageAttachmentItem } from './MessageAttachment';
 import { GenUIRenderer, type GenUIToolCall } from '../genui/GenUIRenderer';
 import { SourcesButton } from './SourcesButton';
 import { StepsBlock } from './StepsBlock';
@@ -13,30 +13,15 @@ import { ThinkingTrace } from './ThinkingTrace';
 import { VersionSwitcher } from './VersionSwitcher';
 import { useUIStore } from '../../store/useUIStore';
 import { useChatStore } from '../../store/useChatStore';
-import { apiRequest, assetUrl } from '../../lib/api';
-import { formatBytes, formatTime, formatModelLabel } from '../../lib/format';
+import { assetUrl } from '../../lib/api';
+import { formatTime, formatModelLabel } from '../../lib/format';
 import { isUtilityTool, toolRunningText } from '../../lib/constants';
 import { cn } from '../../lib/cn';
 import { Tag } from '../ui/Tag';
-import type { AttachmentLike, NormalizedTool } from '../../lib/inspector';
+import type { NormalizedTool } from '../../lib/inspector';
 import type { NormalizedHistoryMessage } from '../../lib/messages';
 
-export interface MessageAttachmentItem extends AttachmentLike {
-  id?: string;
-  download_path?: string;
-  preview_content_type?: string;
-  generated?: boolean;
-  deleted?: boolean;
-  uploading?: boolean;
-  previewFile?: File;
-  is_image?: boolean;
-  url?: string;
-  previewUrl?: string;
-  filename?: string;
-  name?: string;
-  size?: number;
-  isImage?: boolean;
-}
+export type { MessageAttachmentItem };
 
 export interface ChatMessageItem extends Omit<NormalizedHistoryMessage, 'tools' | 'images' | 'createdAt' | 'attachments'> {
   attachments?: MessageAttachmentItem[];
@@ -74,150 +59,6 @@ const STOP_LABELS: Record<string, string> = {
   repetition: 'Cut off: repeating'
 };
 const EMPTY_ITEMS: never[] = [];
-
-interface AttachmentSource {
-  url: string;
-  release?: () => void;
-}
-
-async function getAttachmentSource(path: string, signal?: AbortSignal): Promise<AttachmentSource> {
-  const response = await apiRequest(path, { signal, rawResponse: true }) as Response;
-  if (response.headers.get('content-type')?.startsWith('application/json')) {
-    const { url } = (await response.json()) as { url: string };
-    return { url };
-  }
-  const url = URL.createObjectURL(await response.blob());
-  return { url, release: () => URL.revokeObjectURL(url) };
-}
-
-interface PreviewState {
-  file?: File;
-  path?: string;
-  url: string;
-  signed?: boolean;
-}
-
-interface MessageAttachmentProps {
-  attachment: MessageAttachmentItem;
-  onPreview: (url: string) => void;
-}
-
-function MessageAttachment({ attachment, onPreview }: MessageAttachmentProps) {
-  const [preview, setPreview] = useState<PreviewState | null>(null);
-  const [downloading, setDownloading] = useState(false);
-  const { download_path: path, preview_content_type: previewType, previewFile } = attachment;
-  const name = attachment.filename || attachment.name || 'Attachment';
-  const isImage = attachment.is_image || attachment.isImage;
-  const legacyUrl = attachment.url || attachment.previewUrl;
-
-  useEffect(() => {
-    if (!isImage) return;
-    if (previewFile) {
-      const url = URL.createObjectURL(previewFile);
-      setPreview({ file: previewFile, url });
-      return () => URL.revokeObjectURL(url);
-    }
-    if (!path || !previewType) return;
-    const controller = new AbortController();
-    let release: (() => void) | undefined;
-    getAttachmentSource(path, controller.signal).then((source) => {
-      if (controller.signal.aborted) {
-        source.release?.();
-        return;
-      }
-      release = source.release;
-      setPreview({ path, url: source.url, signed: !source.release });
-    }).catch(() => {});
-    return () => {
-      controller.abort();
-      release?.();
-    };
-  }, [isImage, path, previewFile, previewType]);
-
-  const previewUrl = previewFile
-    ? (preview?.file === previewFile ? preview.url : null)
-    : (path ? (preview?.path === path ? preview.url : null) : (legacyUrl && assetUrl(legacyUrl)));
-
-  if (attachment.deleted) {
-    return (
-      <div className="chat-air-att-pill opacity-70" title={`${name} was deleted`}>
-        <FileText className="size-3.5 shrink-0 text-muted" />
-        <span className="max-w-[180px] truncate font-mono text-caption text-muted line-through">{name}</span>
-        <span className="meta text-caption text-faint">Removed</span>
-      </div>
-    );
-  }
-
-  if (isImage && previewUrl) {
-    const isSigned = preview?.signed;
-    const openPreview = async () => {
-      try {
-        // A thumbnail can stay on screen longer than its signed URL is valid.
-        const url = isSigned && path ? (await getAttachmentSource(path)).url : previewUrl;
-        onPreview(url);
-      } catch {
-        toast.error('Could not open attachment.');
-      }
-    };
-    return (
-      <PlainButton
-        onClick={openPreview}
-        className="chat-air-att-pill p-1 pr-3 text-left"
-        title={`Preview ${name}`}
-      >
-        <img src={previewUrl} alt="" className="size-7 shrink-0 rounded-full object-cover" />
-        <span className="max-w-[160px] truncate font-mono text-caption text-ink">{name}</span>
-        {attachment.uploading && (
-          <CircleProgress value={null} size={14} strokeWidth={2} label={`Uploading ${name}`} />
-        )}
-      </PlainButton>
-    );
-  }
-
-  const download = async () => {
-    if (!path) return;
-    setDownloading(true);
-    try {
-      const { url, release } = await getAttachmentSource(path);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = name;
-      link.click();
-      if (release) window.setTimeout(release, 1000);
-    } catch {
-      toast.error('Could not download attachment.');
-    } finally {
-      setDownloading(false);
-    }
-  };
-
-  if (path) {
-    return (
-      <PlainButton
-        onClick={download}
-        disabled={downloading}
-        className="chat-air-att-pill"
-        title={`Download ${name}`}
-      >
-        <FileText className="size-3.5 shrink-0 text-muted" />
-        <span className="max-w-[180px] truncate font-mono text-caption text-ink">{name}</span>
-        {attachment.size ? <span className="meta text-caption text-faint">{formatBytes(attachment.size)}</span> : null}
-      </PlainButton>
-    );
-  }
-
-  return (
-    <div className="chat-air-att-pill" title={name}>
-      {attachment.uploading ? (
-        <CircleProgress value={null} size={14} strokeWidth={2} label={`Uploading ${name}`} />
-      ) : (
-        <FileText className="size-3.5 shrink-0 text-muted" />
-      )}
-      <span className="max-w-[180px] truncate font-mono text-caption text-ink">{name}</span>
-      {attachment.size ? <span className="meta text-caption text-faint">{formatBytes(attachment.size)}</span> : null}
-    </div>
-  );
-}
 
 export interface MessageItemProps {
   message: ChatMessageItem;
