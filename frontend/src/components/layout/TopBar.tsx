@@ -45,18 +45,19 @@ export const TopBar = ({ route }: { route: WorkspaceRoute }) => {
           >
             <PanelLeft aria-hidden="true" />
           </IconButton>
-          <IconButton
-            id="toggle-workspace-sidebar"
-            label={sidebarCollapsed ? 'Show sidebar' : 'Hide sidebar'}
-            title={sidebarCollapsed ? 'Show sidebar' : 'Hide sidebar'}
-            size="md"
-            className="workspace-topbar-icon hidden md:inline-flex"
-            aria-expanded={!sidebarCollapsed}
-            aria-controls={!sidebarCollapsed ? 'workspace-navigation' : undefined}
-            onClick={toggleSidebarCollapsed}
-          >
-            <PanelLeft aria-hidden="true" />
-          </IconButton>
+          {sidebarCollapsed && (
+            <IconButton
+              id="toggle-workspace-sidebar"
+              label="Show sidebar"
+              title="Show sidebar"
+              size="md"
+              className="workspace-sidebar-expand hidden md:inline-flex"
+              aria-expanded="false"
+              onClick={toggleSidebarCollapsed}
+            >
+              <PanelLeft aria-hidden="true" />
+            </IconButton>
+          )}
           {inChat ? (
             <nav aria-label="Conversation breadcrumb" className="workspace-breadcrumb chat-breadcrumb">
               <Link
@@ -74,7 +75,7 @@ export const TopBar = ({ route }: { route: WorkspaceRoute }) => {
             <nav aria-label="Space breadcrumb" className="workspace-breadcrumb">
               <Link className="workspace-breadcrumb-root" to="/spaces">Spaces</Link>
               <span className="workspace-breadcrumb-divider" aria-hidden="true">/</span>
-              <span className="workspace-topbar-title" aria-current="page">{spaceName || 'Space'}</span>
+              <h1 className="workspace-topbar-display">{spaceName || 'Space'}</h1>
             </nav>
           ) : title ? (
             <h1 className="workspace-topbar-display">{title}</h1>

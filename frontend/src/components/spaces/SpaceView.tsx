@@ -107,6 +107,7 @@ export const SpaceView = () => {
     <Workbench className="study-directory motion-content">
       <WorkbenchHeader
         title={space.name}
+        hideTitle
         description={space.description}
         icon={<SpaceIcon name={space.icon} />}
         actions={

@@ -28,8 +28,34 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 0.5rem;
   flex: none;
-  padding: 0.2rem 0.5rem 0.75rem;
+  padding: 0.2rem 0.25rem 0.75rem 0.5rem;
+}
+
+.workspace-sidebar-toggle {
+  flex: none;
+  color: var(--rail-mute);
+}
+
+.workspace-sidebar-toggle:hover {
+  background: var(--rail-hover);
+  color: var(--rail-ink);
+}
+
+.workspace-sidebar-expand {
+  flex: none;
+  width: 2.125rem;
+  height: 2.125rem;
+  padding: 0;
+  justify-content: center;
+  align-items: center;
+  color: var(--muted);
+}
+
+.workspace-sidebar-expand:hover {
+  background: var(--hover);
+  color: var(--ink);
 }
 
 .spine-nav,

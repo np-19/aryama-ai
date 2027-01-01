@@ -1,5 +1,5 @@
 import { Link, useLocation, useNavigate } from 'react-router';
-import { BookOpen, FolderOpen, House, LogIn, MessageCircle, Settings, X } from 'lucide-react';
+import { BookOpen, FolderOpen, House, LogIn, MessageCircle, PanelLeftClose, Settings, X } from 'lucide-react';
 import { useUIStore } from '../../store/useUIStore';
 import { useIsMobile } from '../../hooks/useIsMobile';
 import { QUICK_CHAT_PATH } from '../../lib/constants';
@@ -19,6 +19,7 @@ export const Sidebar = ({ route }: { route: WorkspaceRoute }) => {
   const sidebarOpen = useUIStore((state) => state.sidebarOpen);
   const sidebarCollapsed = useUIStore((state) => state.sidebarCollapsed);
   const setSidebarOpen = useUIStore((state) => state.setSidebarOpen);
+  const toggleSidebarCollapsed = useUIStore((state) => state.toggleSidebarCollapsed);
   const openSettings = useUIStore((state) => state.openSettings);
   const closeSidebar = () => setSidebarOpen(false);
   const inSpaces = kind === 'spaces' || kind === 'space';
@@ -53,9 +54,22 @@ export const Sidebar = ({ route }: { route: WorkspaceRoute }) => {
     <div className="workspace-sidebar" id="workspace-navigation">
       <header className="workspace-sidebar-brand">
         <Brand onClick={() => { closeSidebar(); navigate('/'); }} />
-        {isMobile && (
+        {isMobile ? (
           <IconButton id="close-workspace-sidebar" size="lg" label="Close navigation" onClick={closeSidebar}>
             <X aria-hidden="true" />
+          </IconButton>
+        ) : (
+          <IconButton
+            id="collapse-workspace-sidebar"
+            size="sm"
+            label="Hide sidebar"
+            title="Hide sidebar"
+            className="workspace-sidebar-toggle"
+            aria-expanded="true"
+            aria-controls="workspace-navigation"
+            onClick={toggleSidebarCollapsed}
+          >
+            <PanelLeftClose aria-hidden="true" />
           </IconButton>
         )}
       </header>
