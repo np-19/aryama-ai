@@ -3,10 +3,11 @@ import asyncio
 import mimetypes
 from uuid import UUID
 
-from sqlalchemy import select, or_, func
+from sqlalchemy import select
+from app.db.chat_history import active_session, accessible_file
 
 from app.db.database import AsyncSessionLocal
-from app.db.models import Document, Session, Message
+from app.db.models import Document, Session, Message, StoredFile
 from app.services.attachment_storage import (
     attachments_from, save_attachment, public_attachments, delete_stored_attachments, read_attachment,
     preview_content_type,
@@ -16,8 +17,7 @@ from app.services.storage_quota import add_stored_file, assert_storage_quota
 
 
 def session_filter(ctx):
-    return (Session.id == UUID(str(ctx.session_id)), Session.user_id == UUID(str(ctx.user_id)),
-            or_(Session.temporary_until.is_(None), Session.temporary_until > func.now()))
+    return (Session.id == UUID(str(ctx.session_id)), active_session(UUID(str(ctx.user_id))))
 
 
 async def catalog(ctx):
@@ -33,6 +33,13 @@ async def catalog(ctx):
             for item in reversed(attachments_from(meta)):
                 if item.get("id") and item.get("storage_key"):
                     records[str(item["id"])] = item
+        linked = {k: item["storage_key"] for k, item in records.items() if item.get("linked_file")}
+        if linked:
+            available = set(await db.scalars(select(StoredFile.storage_key).where(
+                accessible_file(session.user_id), StoredFile.storage_key.in_(linked.values()))))
+            for key, storage_key in linked.items():
+                if storage_key not in available:
+                    del records[key]
         if session.space_id and str(session.space_id) == str(ctx.space_id):
             docs = await db.scalars(select(Document).where(
                 Document.user_id == session.user_id, Document.space_id == session.space_id,

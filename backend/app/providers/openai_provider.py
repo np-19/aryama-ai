@@ -13,6 +13,7 @@ from app.providers.error_logging import (
 from app.providers.base import BaseLLMProvider
 from app.providers.catalog import model_supports_tool_calls
 from app.providers.models import LLMMessage, LLMToolDeclaration, LLMChunk, LLMChunkType, Role
+from app.presentation.compact import IMAGE_TOKENS
 
 # Thinking tokens Nemotron may spend in balanced mode before it must answer.
 NEMOTRON_BALANCED_BUDGET = 8192
@@ -123,10 +124,16 @@ class OpenAICompatibleProvider(BaseLLMProvider):
             payload["tools"] = [t.to_openai_schema() for t in tools]
             payload["tool_choice"] = "auto"
 
-        approx_input_chars = sum(
-            len(m["content"]) if isinstance(m.get("content"), str) else len(json.dumps(m.get("content", "")))
-            for m in openai_messages
-        )
+        approx_input_tokens = len(system_instruction or "") // 4
+        for message in openai_messages:
+            content = message.get("content") or ""
+            if isinstance(content, str):
+                approx_input_tokens += len(content) // 4
+            else:
+                approx_input_tokens += sum(
+                    IMAGE_TOKENS if part["type"] == "image_url" else len(part.get("text") or "") // 4
+                    for part in content
+                )
         output_chars = 0
         last_usage: Optional[Dict[str, Any]] = None
 
@@ -136,6 +143,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         last_delta_len: Dict[int, int] = {}
         declared_names = {tool.name for tool in (tools or [])}
         finish_reason: Optional[str] = None
+        saw_terminal = False
 
         try:
             timeout = httpx.Timeout(STREAM_PROGRESS_TIMEOUT_SECONDS, connect=15.0)
@@ -190,12 +198,13 @@ class OpenAICompatibleProvider(BaseLLMProvider):
                             line = line.strip()
                             if not line:
                                 continue
-                            if line == "data: [DONE]":
-                                break
                             if not line.startswith("data:"):
                                 continue
 
                             raw_json = line[len("data:"):].strip()
+                            if raw_json == "[DONE]":
+                                saw_terminal = True
+                                break
                             try:
                                 chunk = json.loads(raw_json)
                             except Exception:
@@ -242,7 +251,9 @@ class OpenAICompatibleProvider(BaseLLMProvider):
                             if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
                                 continue
 
-                            if reason := choices[0].get("finish_reason"):
+                            reason = choices[0].get("finish_reason")
+                            if isinstance(reason, str) and reason:
+                                saw_terminal = True
                                 if reason == "content_filter":
                                     log_provider_failure(
                                         provider, "chat", reason="content_filtered",
@@ -333,6 +344,16 @@ class OpenAICompatibleProvider(BaseLLMProvider):
                                     deadline = clock.time() + STREAM_PROGRESS_TIMEOUT_SECONDS
                         break
 
+            if not saw_terminal:
+                log_provider_failure(provider, "chat", reason="incomplete_stream", **diagnostic)
+                yield LLMChunk(
+                    type=LLMChunkType.ERROR,
+                    error="The provider closed the response before finishing. Try again.",
+                    error_code="incomplete_stream",
+                    retryable=True,
+                )
+                return
+
             # Emit accumulated tool calls once stream completes
             for idx, call_data in sorted(accumulated_tools.items()):
                 name = call_data["name"]
@@ -352,7 +373,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
                 )
 
             if last_usage is None:
-                est_in = max(1, approx_input_chars // 4) if approx_input_chars else 0
+                est_in = approx_input_tokens
                 est_out = max(1, output_chars // 4) if output_chars else 0
                 last_usage = {
                     "input_tokens": est_in,

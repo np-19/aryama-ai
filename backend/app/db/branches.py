@@ -161,9 +161,15 @@ async def conversation(db: AsyncSession, session_id) -> List[Dict[str, Any]]:
 
 async def position_prompt(db: AsyncSession, prompt: Message, edited: Message | None) -> None:
     if edited is None:
-        chain = await link_chain(db, prompt.session_id)
+        active = select(Message.id, Message.turn_seq, Message.parent_id).where(
+            Message.session_id == prompt.session_id, Message.is_active.is_(True),
+        )
+        chain = (await db.execute(active.order_by(Message.created_at.asc()))).all()
+        if any(message.parent_id is None for message in chain[1:]):
+            # Preserve repair of imported histories before extending the branch.
+            await link_chain(db, prompt.session_id)
         prompt.parent_id = chain[-1].id if chain else None
-        prompt.turn_seq = max((m.turn_seq or 0 for m in chain), default=0) + 1
+        prompt.turn_seq = max((message.turn_seq or 0 for message in chain), default=0) + 1
     else:
         prompt.parent_id = edited.parent_id
         prompt.turn_seq = edited.turn_seq or (await db.scalar(

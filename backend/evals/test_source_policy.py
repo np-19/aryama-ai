@@ -27,7 +27,7 @@ async def test_push_does_not_restore_disconnected_source(monkeypatch):
                           config={"owner": str(uid), "repo": "app", "branch": "main"})
         await queue_source(db, src)
     try:
-        schedule.assert_awaited_once_with(str(sid), str(uid))
+        schedule.assert_awaited_once_with(str(sid), str(uid), src.updated_at.isoformat())
         async with AsyncSessionLocal() as push:
             assert await queue_push(push, str(uid), "app", "other") == 0
             assert await queue_push(push, str(uid), "app", "main") == 1
@@ -84,3 +84,45 @@ def test_strict_empty_space_keeps_source_restriction():
     prompt = space_context(scope, RetrievalPolicy.from_scope(scope, in_space=True))
     assert "STRICT KB-ONLY" in prompt
     assert "attach a source" in prompt
+
+
+async def test_delayed_retry_cannot_claim_new_edit_or_completed_source(monkeypatch):
+    from app.services import source_sync as sync
+    uid, space, sid = uuid4(), uuid4(), uuid4()
+    monkeypatch.setattr(source_sync_scheduler, "schedule", AsyncMock())
+    async with AsyncSessionLocal() as db:
+        db.add(User(id=uid, email=f"{uid}@example.com", password_hash="test"))
+        await db.flush()
+        db.add(Space(id=space, user_id=uid, name="retry"))
+        await db.flush()
+        src = SpaceSource(id=sid, user_id=uid, space_id=space, title="note", kind="note")
+        await queue_source(db, src)
+        first = src.updated_at.isoformat()
+
+    async def deliver(revision):
+        async with AsyncSessionLocal() as db:
+            await sync.sync_space_source(db, source_id=str(sid), user_id=str(uid),
+                                         expected_revision=revision, retry_pending=True)
+
+    async def publish(db, source):
+        source.status = "ready"
+
+    try:
+        ingest = AsyncMock(side_effect=RuntimeError("retry"))
+        monkeypatch.setattr(sync, "_sync_note_source", ingest)
+        with pytest.raises(RuntimeError):
+            await deliver(first)
+        async with AsyncSessionLocal() as db:
+            src = await db.get(SpaceSource, sid, with_for_update=True)
+            assert src.updated_at.isoformat() == first and src.status == "queued"
+            await queue_source(db, src)
+            second = src.updated_at.isoformat()
+        ingest.side_effect = publish
+        await deliver(first)
+        assert ingest.await_count == 1
+        await deliver(second)
+        await deliver(second)
+        assert ingest.await_count == 2
+    finally:
+        async with AsyncSessionLocal.begin() as db:
+            await db.execute(delete(User).where(User.id == uid))

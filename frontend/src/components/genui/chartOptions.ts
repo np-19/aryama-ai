@@ -39,7 +39,11 @@ export function formatCompactNumber(value: unknown): string {
   if (abs >= 1e9) return `${trim(num / 1e9)}B`;
   if (abs >= 1e6) return `${trim(num / 1e6)}M`;
   if (abs >= 1e3) return `${trim(num / 1e3)}k`;
-  if (abs < 1 && abs > 0) return num.toPrecision(2).replace(/\.?0+$/, '');
+  if (abs < 1) {
+    const [mantissa, exponent] = num.toPrecision(2).split('e');
+    const compact = mantissa.replace(/\.?0+$/, '');
+    return exponent === undefined ? compact : `${compact}e${exponent}`;
+  }
   return Number.isInteger(num) ? String(num) : num.toFixed(2).replace(/\.?0+$/, '');
 }
 

@@ -99,29 +99,37 @@ export const writeTurnToCache = ({
       created_at: newMsg.createdAt
     };
 
-    const appendedMsgs = skipSaveUserMessage
-      ? [...baseMsgs, modelEntry]
-      : [
-          ...baseMsgs,
-          {
-            id: userMsgId,
-            role: 'user',
-            content: text,
-            metadata: {
-              ...(attachmentMetas.length > 0
-                ? { attachment: attachmentMetas[0], attachments: attachmentMetas }
-                : {})
-            },
-            created_at: new Date().toISOString()
-          },
-          modelEntry
-        ];
+    const messages = [...baseMsgs];
+    if (!skipSaveUserMessage && !messages.some((message) => message.id === userMsgId)) {
+      messages.push({
+        id: userMsgId,
+        role: 'user',
+        content: text,
+        metadata: attachmentMetas.length
+          ? { attachment: attachmentMetas[0], attachments: attachmentMetas }
+          : {},
+        created_at: new Date().toISOString()
+      });
+    }
+
+    const modelIndex = messages.findIndex((message) => message.id === modelEntry.id);
+    if (modelIndex === -1) {
+      messages.push(modelEntry);
+    } else {
+      const existing = messages[modelIndex];
+      messages[modelIndex] = {
+        ...existing,
+        ...modelEntry,
+        created_at: existing.created_at ?? modelEntry.created_at,
+        metadata: { ...existing.metadata, ...modelEntry.metadata }
+      };
+    }
 
     return {
       session: old?.session
         ? { ...old.session, ...(generatedTitle ? { title: generatedTitle } : {}) }
         : { id: sessionId, title },
-      messages: appendedMsgs
+      messages
     };
   });
 };

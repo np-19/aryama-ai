@@ -1,3 +1,4 @@
+import ts from 'typescript-eslint'
 import js from '@eslint/js'
 import globals from 'globals'
 import reactHooks from 'eslint-plugin-react-hooks'
@@ -27,11 +28,26 @@ export default defineConfig([
     },
   },
   {
+    files: ['src/**/*.{ts,tsx}'],
+    languageOptions: { parser: ts.parser, globals: globals.browser },
+    plugins: { '@typescript-eslint': ts.plugin, 'react-hooks': reactHooks },
+    rules: {
+      'no-debugger': 'error',
+      'no-unreachable': 'error',
+      'no-constant-condition': 'error',
+      'no-duplicate-case': 'error',
+      'no-unsafe-finally': 'error',
+      '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_', caughtErrors: 'none', varsIgnorePattern: '^_' }],
+      'react-hooks/rules-of-hooks': 'error',
+      'react-hooks/exhaustive-deps': 'error',
+    },
+  },
+  {
     // Controls come from src/components/ui (Button, IconButton, Tag, ListRow/PlainButton,
     // Menu, Tabs, SegmentedControl, Swatch) and fields from ui/Field (Input, SearchField, Textarea,
     // Select) so sizes and states stay consistent.
-    files: ['src/**/*.jsx'],
-    ignores: ['src/components/ui/**', 'src/**/*.test.jsx'],
+    files: ['src/**/*.{jsx,tsx}'],
+    ignores: ['src/components/ui/**', 'src/**/*.test.{jsx,tsx}'],
     rules: {
       'no-restricted-syntax': [
         'error',

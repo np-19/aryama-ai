@@ -22,6 +22,9 @@ If you want to run backend processes directly on the host for debugging or evals
 
 ```bash
 cd backend
+uv venv --python 3.12 .venv  # first setup only
+uv pip sync --require-hashes requirements-dev.txt
+.venv/bin/python -m app.db.migrate
 .venv/bin/python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 ```
 
@@ -77,7 +80,8 @@ Restart the API and worker with matching settings. Test a signed-in chat upload 
 
 ### Upload limits
 
-- **Chat attachments:** up to 10 files per message; 20 MB per image, 50 MB per document.
+- **Chat attachments:** up to 10 files and 64 MiB per message across new and linked files. Each image can be up to 20 MiB and each document up to 50 MiB. The chat HTTP body limit is 66 MiB, including multipart overhead.
+- **Chat prompts:** signed-in users can submit up to 32,000 characters. The selected model's context can impose a smaller combined limit on the prompt and attachments. Document excerpts are bounded while the original uploads remain available in Files.
 - **Space uploads:** up to 100 MiB per file and per request. Use disk-backed temporary storage (set `TMPDIR` before startup) for both API and worker. Multipart uploads spool before storage, and remote PDFs download to a temporary file for indexing. RAM-backed temporary directories count against the memory budget. For local storage, both processes need the same private upload directory. File size alone does not bound PDF decompression or OCR memory.
 
 ## Main API areas
@@ -112,7 +116,7 @@ Use dedicated test PostgreSQL and Redis resources. Run `npm run db:migrate` from
 
 ## Memory behavior and rollout
 
-Start the updated API before the worker. The API startup migration adds the memory controls, evidence and temporary-chat fields. Stop older worker versions before enabling the new write path. No new services are required.
+Stop old workers before rollout. Run `python -m app.db.migrate` once from the matching release before starting the API and worker. Both check the version ledger on startup. Compose runs the migration automatically. See [deployment steps](../DEPLOYMENT.md#release-order) for upgrade and rollback.
 
 - **Account controls** separate the master switch, automatic learning, reference to prior chats and global learning from Spaces. Cross-Space learning defaults to off. Local-only and disabled turns cannot later be promoted by the summarizer. A Space can use the account defaults, restrict recall to itself, or disable memory. Editing saved facts in Settings remains available.
 - **Temporary chat** is hidden from lists and search. Its authenticated link works for 24 hours. The worker removes expired chats and schedules attachment cleanup during maintenance. This is server-side storage with a time limit. An offline worker delays physical removal.
@@ -141,3 +145,22 @@ For public URLs without a connection, other branches, search failures or no veri
 ## Code workspace
 
 See the [architecture guide](../ARCHITECTURE.md#7-hybrid-code-execution-and-file-inspection). Install the updated requirements in the interpreter used by Bubblewrap, including a custom PYTHON_SANDBOX_BIN if configured. PDF inspection uses Poppler. Office page rendering requires /usr/bin/libreoffice. SANDBOX_DATASETS defaults to an empty mapping. Configure only operator-approved public endpoints. No database migration is required.
+
+## Durable work and expiry
+
+Source jobs carry the committed UTC update timestamp through retries. A newer edit or completion invalidates the previous job. Documentation crawls visit up to 30 distinct URLs with up to four requests per URL, 15 successful pages, a 45-second crawl deadline and 2 MiB of decoded web content per page. A partial crawl keeps unverified pages. Direct child 404/410 responses remove those pages. Refresh a partial source to retry it.
+
+Temporary chats stop authorizing owner reads at their deadline. Files explicitly copied to a Space have their own storage records and survive. Linked files still depend on their original owner record. Signed downloads expire within five minutes or the remaining session lifetime, whichever is shorter. Already downloaded bytes cannot be revoked. Expired files count toward storage until cleanup.
+
+## Release checks
+
+The default pytest lane uses a background Gemini stub. Run `.venv/bin/python -m pytest -m live evals/test_memory_system.py` only with a working provider key. Use dedicated disposable databases for tests. `npm run typecheck:backend` checks the API, worker and schema modules listed in `mypy.ini`. Compilation remains a separate build step. ESLint checks TS and TSX, with existing shared-control and hook dependency findings counted per file in `frontend/eslint-suppressions.json`. Prune the counts as findings are fixed.
+
+Edit the input files and regenerate both hash locks with uv 0.13.4 from the backend directory. Review resolution changes before merging.
+
+```bash
+uv pip compile --python-version 3.12 --universal --generate-hashes requirements.in -o requirements.txt
+uv pip compile --python-version 3.12 --universal --generate-hashes -c requirements.txt requirements-dev.in -o requirements-dev.txt
+```
+
+Release images use only the runtime lock. Frontend builds use `npm ci`, with Tailwind and Vite confined to build dependencies. The browser bundle uses React Router, KaTeX and Refractor. Recheck both full and production npm audits on updates. Pillow is transitive through Matplotlib. The [ImageMath advisory](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9) has no listed patched release at review time. No direct application call was identified. Recheck the advisory and refresh the lock when a fix is available.

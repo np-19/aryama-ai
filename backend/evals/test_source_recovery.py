@@ -64,3 +64,18 @@ async def test_source_recovery(monkeypatch):
         await queue.obliterate(force=True)
         await queue.close()
         jobs._queues.pop(name, None)
+
+
+async def test_terminal_job_cannot_block_republication(monkeypatch):
+    from unittest.mock import AsyncMock
+    add = AsyncMock()
+    monkeypatch.setattr(jobs, "_queue", lambda _: type("Queue", (), {"add": add})())
+    monkeypatch.setattr(jobs, "notify_worker_wake", lambda: None)
+    payload = dict(source_id=str(uuid4()), user_id=str(uuid4()), revision=datetime.now(timezone.utc).isoformat())
+    assert await jobs.enqueue_source_sync_task(payload)
+    assert await jobs.recover_source_job(**payload)
+    normal, recovery = [call.args for call in add.await_args_list]
+    assert normal[2]["jobId"] == recovery[2]["jobId"]
+    for _, data, options in (normal, recovery):
+        assert data["revision"] == payload["revision"]
+        assert options["removeOnComplete"] is True and options["removeOnFail"] is True

@@ -253,51 +253,6 @@ async def test_parse_and_fetch_github_blob_and_pagination():
 
 
 @pytest.mark.asyncio
-async def test_enqueue_and_retry_source_sync_task_uses_ts_envelope():
-    import json
-    from unittest.mock import patch
-    from app.core import queue
-
-    pushed = []
-    scheduled = []
-
-    class FakeRedis:
-        async def lpush(self, name, value):
-            pushed.append((name, value))
-            return 1
-
-        async def eval(self, script, key_count, processing, delayed, raw, delay_ms, value):
-            assert key_count == 2
-            scheduled.append((processing, delayed, raw, delay_ms, value))
-            return 1
-
-    with patch.object(queue, "get_redis_client", return_value=FakeRedis()):
-        ok = await queue.enqueue_source_sync_task({"source_id": "src-1", "user_id": "usr-1"})
-        assert ok is True
-        q_name, raw_msg = pushed[-1]
-        assert q_name == queue.SOURCE_SYNC_QUEUE
-        envelope = json.loads(raw_msg)
-        assert envelope["task_type"] == "sync_space_source"
-        assert envelope["attempts"] == 0
-        assert isinstance(envelope["task_id"], str) and len(envelope["task_id"]) > 10
-        assert isinstance(envelope["enqueued_at"], float)
-        assert envelope["payload"] == {"source_id": "src-1", "user_id": "usr-1"}
-
-        envelope["_queue_raw"] = raw_msg
-        await queue.retry_source_sync_task(envelope)
-        assert len(pushed) == 1
-        processing, delayed, raw, delay_ms, payload = scheduled[-1]
-        assert processing == queue.SOURCE_SYNC_PROCESSING
-        assert delayed == "source_sync_queue_delayed"
-        assert raw == raw_msg
-        assert 2500 <= delay_ms <= 5000
-        retried = json.loads(payload)
-        assert retried["attempts"] == 1
-        assert "_attempts" not in retried
-        assert retried["task_id"] == envelope["task_id"]
-
-
-@pytest.mark.asyncio
 async def test_delete_connection_updates_space_sources_before_deleting_conn():
     import uuid
     from types import SimpleNamespace

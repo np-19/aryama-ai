@@ -1,9 +1,9 @@
-"""Apply the same database migrations used at API startup."""
+"""Apply pending database migrations before API and worker rollout."""
 
 import asyncio
 
 from app.db.database import engine
-from app.main import migrate_database
+from app.db.schema import migrate_database
 
 
 async def main():

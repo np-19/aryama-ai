@@ -9,7 +9,6 @@ from app.db.database import AsyncSessionLocal
 from app.db.models import User, Session as DbSession, Message, UserMemory, SessionSummary, Document, DocumentChunk
 from app.db.guest_sessions import create_or_update_guest_session, get_guest_session
 from app.core.security import hash_password
-from app.core.queue import enqueue_memory_task, pop_memory_task
 from app.orchestrator.arbiter import arbitrate_fact_relation
 from app.workers.memory_worker import rollback_session_memories, summarize_session
 from app.tools.calculator import calculate

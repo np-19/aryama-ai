@@ -12,12 +12,12 @@ from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, R
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm.attributes import flag_modified
 
 from app.core import active_streams
 from app.db.database import get_db
-from app.db.chat_history import visible_chat_session
+from app.db.chat_history import active_session, accessible_file, visible_chat_session
 from app.db.models import Session as DbSession, Message, User, Space, Document, ChatTurnLease, GuestSessionDeletion, StoredFile
 from app.services.session_titles import generate_and_save_session_title, track_background_title_task
 from app.services.attachment_cleanup import clean_queued_attachments, queue_attachment_cleanup
@@ -62,8 +62,8 @@ async def get_session_history(
     sid = session_uuid(session_id)
     if current_user:
         stmt = select(DbSession).where(
-            (DbSession.id == sid) & (DbSession.user_id == current_user.id) &
-            (visible_chat_session(current_user.id) | (DbSession.temporary_until > func.now()))
+            DbSession.id == sid, active_session(current_user.id),
+            visible_chat_session(current_user.id) | DbSession.temporary_until.isnot(None)
         )
         res = await db.execute(stmt)
         session = res.scalar_one_or_none()
@@ -147,20 +147,33 @@ async def open_chat_attachment(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    meta = await db.scalar(
-        select(Message.meta).join(DbSession)
+    row = (await db.execute(
+        select(Message.meta, DbSession.temporary_until).join(DbSession)
         .where(Message.session_id == session_id, Message.id == message_id,
-               Message.role == "user", DbSession.user_id == current_user.id)
-    )
+               Message.role == "user", active_session(current_user.id))
+    )).one_or_none()
+    if not row:
+        raise HTTPException(404, "Attachment not found")
+    meta, expires_at = row
 
     attachment = next((item for item in attachments_from(meta)
                        if item.get("id") == str(attachment_id)), None)
     if not attachment or attachment.get("deleted") or not attachment.get("storage_key"):
         raise HTTPException(status_code=404, detail="Attachment not found")
+    if attachment.get("linked_file"):
+        linked = (await db.execute(
+            select(StoredFile.id, DbSession.temporary_until)
+            .outerjoin(DbSession, DbSession.id == StoredFile.session_id)
+            .where(StoredFile.storage_key == attachment["storage_key"], accessible_file(current_user.id))
+        )).one_or_none()
+        if not linked:
+            raise HTTPException(404, "Attachment not found")
+        if linked.temporary_until:
+            expires_at = min(expires_at, linked.temporary_until) if expires_at else linked.temporary_until
     try:
         backend, key = split_storage_key(attachment["storage_key"])
         if backend == "s3":
-            return JSONResponse({"url": await download_url(key)}, headers={"Cache-Control": "private, no-store"})
+            return JSONResponse({"url": await download_url(key, expires_at)}, headers={"Cache-Control": "private, no-store"})
         path = local_attachment_path(key)
         if not await asyncio.to_thread(path.is_file):
             raise FileNotFoundError
@@ -188,7 +201,7 @@ async def rename_session(
         raise HTTPException(status_code=400, detail="Invalid session ID")
 
     res = await db.execute(
-        select(DbSession).where((DbSession.id == sid) & (DbSession.user_id == current_user.id))
+        select(DbSession).where(DbSession.id == sid, active_session(current_user.id))
     )
     session = res.scalar_one_or_none()
     if not session:
@@ -213,7 +226,7 @@ async def show_version(
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid ID")
     session = await db.scalar(select(DbSession).where(
-        DbSession.id == sid, DbSession.user_id == current_user.id,
+        DbSession.id == sid, active_session(current_user.id),
     ).with_for_update())
     message = session and await db.scalar(select(Message).where((Message.id == mid) & (Message.session_id == sid)))
     if not message:
@@ -304,7 +317,7 @@ async def delete_session(
 
 GUEST_RPM_LIMIT = 10  # 10 requests per minute
 GUEST_WINDOW_SECONDS = 60
-_guest_request_timestamps = defaultdict(list)
+_guest_request_timestamps: defaultdict[str, list[float]] = defaultdict(list)
 
 def enforce_guest_rate_limit(client_ip: str) -> None:
     now = time.monotonic()
@@ -411,6 +424,8 @@ async def chat_stream(
         regenerate_message_id=chat.regenerate_message_id,
         request_id=getattr(request.state, "request_id", None),
     )
+
+    orchestrator.history_summary = chat.history_summary
 
     async def event_generator():
         # Deleting this chat cancels the reply (see delete_session).

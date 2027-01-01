@@ -10,8 +10,8 @@ from app.services.source_sync import source_sync_scheduler
 
 async def _publish(db, targets):
     await db.commit()
-    for source_id, user_id in targets:
-        await source_sync_scheduler.schedule(str(source_id), str(user_id))
+    for source_id, user_id, revision in targets:
+        await source_sync_scheduler.schedule(str(source_id), str(user_id), revision.isoformat())
 
 
 async def queue_source(db: AsyncSession, source: SpaceSource) -> None:
@@ -23,7 +23,7 @@ async def queue_source(db: AsyncSession, source: SpaceSource) -> None:
     source.updated_at = datetime.now(timezone.utc)
     db.add(source)
     await db.flush()
-    await _publish(db, [(source.id, source.user_id)])
+    await _publish(db, [(source.id, source.user_id, source.updated_at)])
     await db.refresh(source)
 
 
@@ -35,7 +35,7 @@ async def queue_push(db: AsyncSession, owner: str, repo: str, branch: str) -> in
           AND lower(config->>'owner') = lower(:owner)
           AND lower(config->>'repo') = lower(:repo)
           AND (config->>'branch' = :branch OR COALESCE(config->>'branch', '') = '')
-        RETURNING id, user_id
+        RETURNING id, user_id, updated_at
     """), {"owner": owner, "repo": repo, "branch": branch})).all()
     await _publish(db, targets)
     return len(targets)

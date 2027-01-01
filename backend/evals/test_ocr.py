@@ -190,6 +190,8 @@ async def test_ingest_scoped_document_reuses_preparsed_output(monkeypatch):
 async def test_store_chat_uploads_preserves_ocr_metadata(monkeypatch):
     import uuid
     from unittest.mock import AsyncMock, MagicMock
+    from fastapi import UploadFile
+    from io import BytesIO
     from app.services import chat_preparation
 
     uid = uuid.uuid4()
@@ -220,7 +222,9 @@ async def test_store_chat_uploads_preserves_ocr_metadata(monkeypatch):
         user_id=uid,
         session_id=sid,
         images=[],
-        documents=[("scan.pdf", b"%PDF-1.4", parsed_pdf)],
+        documents=[chat_preparation.PendingChatDocument(
+            "scan.pdf", UploadFile(BytesIO(b"%PDF-1.4")), len(b"%PDF-1.4"), parsed_pdf,
+        )],
     )
     assert len(stored) == 1
     assert stored[0]["filename"] == "scan.pdf"

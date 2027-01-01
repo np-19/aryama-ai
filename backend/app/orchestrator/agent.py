@@ -4,6 +4,7 @@ import asyncio
 import anyio
 import uuid
 import logging
+from contextlib import aclosing
 from datetime import datetime
 from typing import AsyncGenerator, Dict, Any, List, Optional
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -12,6 +13,7 @@ from app.orchestrator.retrieval_policy import RetrievalPolicy
 from app.orchestrator.turn_lifecycle import TurnLifecycle
 from app.core.config import settings
 from app.services.attachment_storage import attachments_from, load_attached_images
+from app.services.chat_input_limits import MAX_CHAT_ATTACHMENT_BYTES, MAX_CHAT_IMAGE_BYTES, chat_input_tokens
 from app.services.chat_turns import ChatTurnPersistence
 from app.orchestrator.registry import tool_registry
 from app.orchestrator.loop_limiter import LoopLimiter
@@ -74,6 +76,7 @@ class AgentOrchestrator:
         self.request_id = request_id or str(uuid.uuid4())
         self.prompt_id = prompt_id
         self.db = db
+        self.history_summary: tuple[str, datetime | None] | None = None
         self.session_id = session_id
         self.user_id = user_id
         self.space_id = space_id
@@ -136,8 +139,9 @@ class AgentOrchestrator:
             image_attachment_meta=image_attachment_meta,
         )
         try:
-            async for event in self._run_turn(lifecycle, chat_history, image_bytes, image_mime, image_attachments):
-                yield event
+            async with aclosing(self._run_turn(lifecycle, chat_history, image_bytes, image_mime, image_attachments)) as events:
+                async for event in events:
+                    yield event
         except (asyncio.CancelledError, GeneratorExit):
             with anyio.CancelScope(shield=True):
                 await lifecycle.stop()
@@ -157,6 +161,10 @@ class AgentOrchestrator:
         supports_vision = model_spec.supports_vision if model_spec else False
         supports_tools = self.turn.model.supports_tools
         model_context_window = model_spec.context_window if model_spec else 131072
+        current_img_atts = list(image_attachments or [])
+        if not current_img_atts and image_bytes is not None:
+            current_img_atts = [{"bytes": image_bytes, "mime_type": image_mime or "image/png"}]
+        remaining_image_bytes = MAX_CHAT_ATTACHMENT_BYTES - sum(len(att["bytes"]) for att in current_img_atts)
 
         messages: List[LLMMessage] = []
         history = [] if lookup_query else list(chat_history or [])
@@ -177,7 +185,9 @@ class AgentOrchestrator:
         can_compact = bool(self.user_id and self.session_id and not lookup_query)
         context_summary = ""
         if can_compact:
-            context_summary, summary_until = await self.context.load_summary()
+            context_summary, summary_until = (
+                self.history_summary if self.history_summary is not None else await self.context.load_summary()
+            )
             if summary_until:
                 history = [
                     m for m in history
@@ -188,7 +198,7 @@ class AgentOrchestrator:
             return (
                 int(model_context_window * HISTORY_SHARE)
                 - (len(system_instruction) + len(context_summary) + len(turn_context)) // 4
-                - estimate_tokens({"content": user_prompt or ""})
+                - chat_input_tokens(user_prompt or "", len(current_img_atts))
             )
 
         # Compact only at the limit: below it the prompt stays cacheable turn to turn.
@@ -237,9 +247,12 @@ class AgentOrchestrator:
             for msg in kept_history:
                 role = Role.USER if msg.get("role") == "user" else Role.ASSISTANT
                 hist_atts = (
-                    await load_attached_images(msg.get("meta"))
+                    await load_attached_images(
+                        msg.get("meta"), user_id=self.user_id, max_file_bytes=MAX_CHAT_IMAGE_BYTES, max_total_bytes=remaining_image_bytes,
+                    )
                     if role == Role.USER and supports_vision and (not self.user_id or not supports_tools) else []
                 )
+                remaining_image_bytes -= sum(len(att["bytes"]) for att in hist_atts)
                 messages.append(LLMMessage(
                     role=role,
                     content=msg.get("content", ""),
@@ -248,9 +261,6 @@ class AgentOrchestrator:
                     attachments=hist_atts,
                 ))
 
-        current_img_atts = list(image_attachments or [])
-        if not current_img_atts and image_bytes is not None:
-            current_img_atts = [{"bytes": image_bytes, "mime_type": image_mime or "image/png"}]
         self.turn.img_atts = current_img_atts
 
         # Append current user prompt, with this turn's context in front (model-facing only)
@@ -407,5 +417,6 @@ class AgentOrchestrator:
                 yield event
             if lifecycle.phase is not Phase.ACTIVE:
                 return
-        async for event in generate(self.provider, executor, lifecycle):
-            yield event
+        async with aclosing(generate(self.provider, executor, lifecycle)) as events:
+            async for event in events:
+                yield event

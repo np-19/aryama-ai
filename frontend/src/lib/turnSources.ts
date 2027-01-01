@@ -6,6 +6,9 @@ import {
   type MessageMetadataLike
 } from './inspector';
 
+const isHttpUrl = (url: unknown): url is string =>
+  typeof url === 'string' && /^https?:\/\//i.test(url.trim());
+
 export interface ExtractTurnSourcesInput {
   tools?: NormalizedTool[];
   userPrompt?: string;
@@ -190,17 +193,22 @@ export const extractTurnSources = ({
       });
     } else if ((tool.name === 'repo_grep' || tool.name === 'github_search_code') && typeof res === 'object' && !Array.isArray(res)) {
       const result = res as Record<string, unknown>;
+      const verifiedSha = typeof result.commit === 'string' && result.commit.trim() ? result.commit.trim().slice(0, 7) : null;
       if (Array.isArray(result.matches)) {
         result.matches.forEach((hit, index) => {
-          if (typeof hit?.path !== 'string' || typeof hit.line !== 'number') return;
+          if (!hit || typeof hit !== 'object') return;
+          if (hit.verified === false) return;
+          if (typeof hit.path !== 'string' || typeof hit.line !== 'number' || !Number.isFinite(hit.line) || hit.line < 1) return;
+          const url = isHttpUrl(hit.url) ? hit.url.trim() : undefined;
           sources.push({
             id: `${turnId}-gh-match-${tool.id || tIdx}-${index}`,
             kind: 'rag',
             badge: 'GITHUB',
             title: hit.path,
             subtitle: `${result.repo || 'GitHub'} · L${hit.line}`,
-            url: typeof hit.url === 'string' ? hit.url : undefined,
+            url,
             content: typeof hit.text === 'string' ? hit.text : '',
+            status: verifiedSha ? `Verified at ${verifiedSha}` : undefined,
             turnNumber,
             isLive
           });
@@ -210,16 +218,24 @@ export const extractTurnSources = ({
       const resObj = res as Record<string, unknown>;
       if (!resObj.error && typeof resObj.path === 'string') {
         const range = typeof resObj.start_line === 'number'
-          ? `L${resObj.start_line}${typeof resObj.end_line === 'number' ? `–L${resObj.end_line}` : ''}`
+          ? `L${resObj.start_line}${typeof resObj.end_line === 'number' && resObj.end_line !== resObj.start_line ? `–L${resObj.end_line}` : ''}`
           : '';
+        const url = isHttpUrl(resObj.url) ? resObj.url.trim() : undefined;
+        const rawCommit = typeof resObj.commit === 'string'
+          ? resObj.commit
+          : typeof resObj.commit_sha === 'string'
+            ? resObj.commit_sha
+            : '';
+        const commitSha = rawCommit.trim() ? rawCommit.trim().slice(0, 7) : null;
         sources.push({
           id: `${turnId}-gh-file-${tool.id || tIdx}`,
           kind: 'rag',
           badge: 'GITHUB',
           title: resObj.path,
           subtitle: `${(resObj.repo as string) || 'GitHub'}${range ? ` · ${range}` : ''}`,
-          url: typeof resObj.url === 'string' ? resObj.url : undefined,
+          url,
           content: typeof resObj.content === 'string' ? resObj.content : '',
+          status: commitSha ? `Verified at ${commitSha}` : undefined,
           turnNumber,
           isLive
         });

@@ -430,3 +430,39 @@ async def test_paraphrase_recall_requires_the_right_property_and_scope(account):
         assert await service.delete_memory_with_tombstone(db, user.id, color.id, forget_everywhere=True)
         await db.commit()
         assert "COBALT82" not in str(await agent.memory.load(prompt))
+
+
+async def test_temporary_reads_stop_before_cleanup(account, monkeypatch):
+    from fastapi import HTTPException
+    from app.api import chat, files
+    from app.db.models import StoredFile
+    from app.services import attachment_storage as storage
+    db, user, session, prompt = account
+    deadline = datetime.now(timezone.utc) + timedelta(seconds=60)
+    session.temporary_until = deadline
+    fid = uuid4()
+    key = f"s3:users/{user.id.hex}/chat/{fid.hex}"
+    prompt.meta = {"attachments": [{"id": str(fid), "filename": "a.txt", "storage_key": key}]}
+    db.add(StoredFile(id=fid, user_id=user.id, session_id=session.id, storage_key=key,
+                      size_bytes=1, filename="a.txt", origin="chat_document"))
+    await db.commit()
+    sign = Mock(return_value="https://example.org/signed")
+    monkeypatch.setattr(storage, "_call_s3", sign)
+    async def listing():
+        return await files.list_files("", "all", None, "newest", 50, 0, user, db)
+    async def attachment():
+        return await chat.open_chat_attachment(session.id, prompt.id, fid, user, db)
+    assert (await listing())["total"] == 1
+    await attachment()
+    await files.download_user_file(fid, user, db)
+    assert all(0 < call.kwargs["ExpiresIn"] <= 60 for call in sign.call_args_list)
+    session.temporary_until = datetime.now(timezone.utc) - timedelta(seconds=1)
+    await db.commit()
+    assert (await listing())["total"] == 0
+    for read in (attachment, lambda: files.download_user_file(fid, user, db),
+                 lambda: files.save_file_to_space(fid, files.SaveToSpaceRequest(space_id=uuid4()), user, db),
+                 lambda: chat.show_version(str(session.id), str(prompt.id), user, db)):
+        with pytest.raises(HTTPException) as error:
+            await read()
+        assert error.value.status_code == 404
+    assert sign.call_count == 2

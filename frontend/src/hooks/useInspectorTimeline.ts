@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import {
+  buildInspectorHistory,
   buildInspectorTimeline,
   type BuildInspectorTimelineInput,
   type InspectorTimeline
@@ -26,11 +27,12 @@ export const useInspectorTimeline = ({
   imageAttachment = null,
   selectedModel = null,
   activeContextWindow = 1048576
-}: BuildInspectorTimelineInput = {}): InspectorTimeline =>
-  useMemo(
+}: BuildInspectorTimelineInput = {}): InspectorTimeline => {
+  const history = useMemo(() => buildInspectorHistory(messages, activeContextWindow), [messages, activeContextWindow]);
+
+  return useMemo(
     () =>
       buildInspectorTimeline({
-        messages,
         isStreaming,
         activePrompt,
         streamingContent,
@@ -44,9 +46,9 @@ export const useInspectorTimeline = ({
         imageAttachment,
         selectedModel,
         activeContextWindow
-      }),
+      }, history),
     [
-      messages,
+      history,
       isStreaming,
       activePrompt,
       streamingContent,
@@ -62,3 +64,4 @@ export const useInspectorTimeline = ({
       activeContextWindow
     ]
   );
+};

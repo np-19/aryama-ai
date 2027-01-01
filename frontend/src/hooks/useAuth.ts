@@ -13,6 +13,7 @@ export interface AuthCredentials {
 }
 
 export const useAuthBootstrap = (): void => {
+  const queryClient = useQueryClient();
   const token = useAuthStore((state) => state.token);
   const setUser = useAuthStore((state) => state.setUser);
   const setStatus = useAuthStore((state) => state.setStatus);
@@ -20,7 +21,7 @@ export const useAuthBootstrap = (): void => {
 
   const query = useQuery<User, ApiError>({
     queryKey: ['auth', 'me'],
-    queryFn: () => apiRequest<User>('/api/auth/me'),
+    queryFn: ({ signal }) => apiRequest<User>('/api/auth/me', { signal }),
     enabled: Boolean(token),
     retry: false,
     staleTime: 5 * 60 * 1000
@@ -41,11 +42,12 @@ export const useAuthBootstrap = (): void => {
     const handleUnauthorized = (): void => {
       if (!useAuthStore.getState().token) return;
       logout();
+      queryClient.clear();
       toast.error('You were signed out. Sign in again to continue.');
     };
     window.addEventListener('bench:unauthorized', handleUnauthorized);
     return () => window.removeEventListener('bench:unauthorized', handleUnauthorized);
-  }, [logout]);
+  }, [logout, queryClient]);
 };
 
 export const useLogin = () => {
@@ -72,6 +74,7 @@ export const useLogin = () => {
     },
     onSuccess: (data) => {
       const token = data?.access_token || data?.accessToken || '';
+      queryClient.removeQueries();
       setSession({ token, user: data?.user ?? null });
       if (data?.claimed_session_id) {
         clearGuestSessionId();
@@ -110,6 +113,7 @@ export const useRegister = () => {
     },
     onSuccess: (data) => {
       const token = data?.access_token || data?.accessToken || '';
+      queryClient.removeQueries();
       setSession({ token, user: data?.user ?? null });
       if (data?.claimed_session_id) {
         clearGuestSessionId();

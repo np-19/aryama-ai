@@ -77,6 +77,20 @@ const IMAGE_ACCEPT = 'image/*';
 export const ALL_UPLOAD_ACCEPT = `${IMAGE_ACCEPT},${DOC_ACCEPT}`;
 export const MAX_CHAT_IMAGE_BYTES = 20 * 1024 * 1024;
 export const MAX_CHAT_FILE_BYTES = 50 * 1024 * 1024;
+export const MAX_CHAT_ATTACHMENT_BYTES = 64 * 1024 * 1024;
+export const MAX_CHAT_PROMPT_CHARS = 32_000;
+export function chatInputLimitError(
+  text: string,
+  attachments: ReadonlyArray<{ size?: number; file?: File }>,
+  authenticated: boolean,
+): string | null {
+  if (authenticated && text.length > MAX_CHAT_PROMPT_CHARS && Array.from(text).length > MAX_CHAT_PROMPT_CHARS) {
+    return 'Chat prompts are limited to 32,000 characters.';
+  }
+  const bytes = attachments.reduce((total, item) => total + (item.size ?? item.file?.size ?? 0), 0);
+  return bytes > MAX_CHAT_ATTACHMENT_BYTES ? 'Chat attachments are limited to 64 MiB total per message.' : null;
+}
+
 export const MAX_SPACE_FILE_BYTES = 100 * 1024 * 1024;
 export const SPACE_FILE_SIZE_ERROR = 'This file exceeds the 100 MiB limit.';
 export const MAX_UPLOAD_FILES = 10;

@@ -4,6 +4,15 @@ Aryama AI can run across a split free-tier stack without a credit card while kee
 
 > **Why Vercel Sandbox and Direct Mode are used in the cloud:** Managed container PaaS hosts (Render, Railway) block nested Linux user/mount namespaces (`CLONE_NEWUSER`) at the host kernel/seccomp layer, so `bwrap --unshare-all` cannot run inside those containers. Setting `CODE_EXEC_BACKEND=vercel` and `OFFICE_PREVIEW_MODE=direct` routes Python execution and LibreOffice visual rendering (`mode="visual"`) to Vercel Sandbox microVMs while keeping local `bwrap` as the default for local Linux or full VM hosts.
 
+## Release order
+
+1. Back up PostgreSQL and private storage together. Drain or stop previous workers before switching writers. Old workers can consume jobs without enforcing their requested revision.
+2. Run `python -m app.db.migrate` from the new API image with the target database settings. The command serializes upgrades, runs the existing schema and data backfill once as version 1, and records successful versions in the same transaction. Schedule the first upgrade for low traffic because DDL can wait for readers. Compose runs this as the one-shot `migrate` service.
+3. Start the API and worker only after the command succeeds. Both require the exact version sequence. Check API and worker `/health`, then worker `/ready` for Redis connectivity when the health server is enabled. If migration fails, inspect the original error, correct it and retry. A failed transaction records no version.
+4. To roll back, stop the new writers. Use the previous image only with a compatible schema. Restore the coordinated backup if incompatible. This baseline keeps existing storage keys and the legacy Redis importer. Future changes append a migration to `app/db/schema.py` and require a compatibility review before rollback.
+
+Legacy queue entries with invalid envelopes go to the Redis set `<queue-key>:invalid`. Restrict access like the source queues. Revisionless source jobs are acknowledged without fetching. Once the queue drains, maintenance republishes committed queued or interrupted requests from PostgreSQL. Do not purge pending rows or storage during rollout.
+
 ## Architecture
 
 | Role | Provider | Container / Target |

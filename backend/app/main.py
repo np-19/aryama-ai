@@ -8,18 +8,18 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
-from sqlalchemy import text
 
 from app.core.config import settings
 from app.core.embeddings import close_embeddings_client
 from app.core.logging_config import configure_console_logging
 from app.core.jobs import close_job_queues, notify_worker_wake
 from app.core.queue import close_redis
-from app.db.database import engine, Base
-import app.db.models  # Register all models with Base.metadata
+from app.db.database import engine
+from app.db.schema import require_schema
 from app.api import auth, chat, files, github, integrations, memory, preferences, spaces
 from app.providers.error_logging import format_error
 from app.services.attachment_storage import AttachmentStorageError
+from app.services.chat_input_limits import ChatBodyLimitMiddleware
 from app.services.storage_quota import StorageQuotaError
 
 logger = logging.getLogger("app.http")
@@ -31,7 +31,7 @@ settings.PLOTS_DIR.mkdir(parents=True, exist_ok=True)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     configure_console_logging(sql_logging=settings.SQL_LOGGING)
-    await migrate_database()
+    await require_schema()
     notify_worker_wake(force=True)
     try:
         yield
@@ -45,28 +45,13 @@ async def lifespan(app: FastAPI):
         await engine.dispose()
 
 
-async def migrate_database():
-    async with engine.begin() as conn:
-        await conn.execute(text("SELECT pg_advisory_xact_lock(7341001)"))
-        await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
-        await conn.run_sync(Base.metadata.create_all)
-        await conn.execute(text("ALTER TABLE spaces ADD COLUMN IF NOT EXISTS default_model_id TEXT"))
-        await conn.execute(text("ALTER TABLE sessions ADD COLUMN IF NOT EXISTS space_id UUID REFERENCES spaces(id) ON DELETE CASCADE"))
-        await conn.execute(text("ALTER TABLE spaces ADD COLUMN IF NOT EXISTS always_search_kb BOOLEAN NOT NULL DEFAULT TRUE"))
-        await conn.execute(text("ALTER TABLE spaces ADD COLUMN IF NOT EXISTS strict_kb_only BOOLEAN NOT NULL DEFAULT FALSE"))
-        await conn.execute(text("ALTER TABLE spaces ADD COLUMN IF NOT EXISTS icon VARCHAR(24) NOT NULL DEFAULT 'folder'"))
-        await conn.execute(text("ALTER TABLE documents ADD COLUMN IF NOT EXISTS space_id UUID REFERENCES spaces(id) ON DELETE CASCADE"))
-        await conn.execute(text("ALTER TABLE documents ADD COLUMN IF NOT EXISTS session_id UUID REFERENCES sessions(id) ON DELETE CASCADE"))
-        await conn.execute(text("ALTER TABLE documents ADD COLUMN IF NOT EXISTS storage_key TEXT"))
-        from app.db.migrations import ensure_memory_v2_schema
-        await ensure_memory_v2_schema(conn)
-
 app = FastAPI(
     title="Aryama AI — Agent & Tool Governance API",
     description="Production-grade AI agent with tool orchestration, multi-layer memory, and security guardrails.",
     version="1.0.0",
     lifespan=lifespan
 )
+app.add_middleware(ChatBodyLimitMiddleware)
 
 @app.exception_handler(RequestValidationError)
 async def validation_error(request, error):

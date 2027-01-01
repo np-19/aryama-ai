@@ -9,3 +9,4 @@ evals
 media
 private_uploads
 .git
+.mypy_cache

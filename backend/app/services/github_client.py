@@ -247,14 +247,18 @@ class GitHubClient:
             cached = self._branch_sha_cache.get(cache_key)
             if cached and cached[1] > time.time():
                 return cached[0]
-        data = await self._api_request(
-            f"/repos/{quote(owner, safe='')}/{quote(repo, safe='')}/branches/{quote(branch, safe='')}",
-            token=token,
-        )
-        sha = (data.get("commit") or {}).get("sha")
-        if not sha:
-            raise GitHubApiError(404, f"Branch '{branch}' not found in {owner}/{repo}.")
-        sha_str = str(sha)
+        base = f"/repos/{quote(owner, safe='')}/{quote(repo, safe='')}"
+        try:
+            data = await self._api_request(f"{base}/branches/{quote(branch, safe='')}", token=token)
+            sha = (data.get("commit") or {}).get("sha")
+        except GitHubApiError as exc:
+            if exc.status not in (404, 422):
+                raise
+            data = await self._api_request(f"{base}/commits/{quote(branch, safe='')}", token=token)
+            sha = data.get("sha")
+        if not isinstance(sha, str) or not sha.strip() or any(c in sha for c in " \t\r\n/?#"):
+            raise GitHubApiError(404, f"Ref '{branch}' not found in {owner}/{repo}.")
+        sha_str = sha.strip()
         if self._transport is None:
             if len(self._branch_sha_cache) >= _MAX_CACHE_ENTRIES:
                 self._branch_sha_cache.clear()

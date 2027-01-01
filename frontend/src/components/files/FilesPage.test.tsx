@@ -91,6 +91,37 @@ describe('FilesPage', () => {
     });
   });
 
+  it('confirms and submits only files selected in the current results', async () => {
+    const user = userEvent.setup();
+    vi.mocked(apiRequest).mockImplementation(async (url: string) => {
+      if (url === '/api/files/bulk-delete') return { deleted_ids: ['bravo'], freed_bytes: 1024 };
+      if (!url.startsWith('/api/files?')) return [];
+      const search = new URL(url, 'http://test').searchParams.get('q');
+      const id = search ? 'bravo' : 'alpha';
+      return {
+        items: [{
+          id, filename: `${id}.pdf`, origin: 'chat_document', size_bytes: 1024,
+          is_image: false, created_at: '2026-01-01T00:00:00Z',
+        }],
+      };
+    });
+
+    renderFiles();
+    await user.click(await screen.findByRole('checkbox', { name: 'Select alpha.pdf' }));
+    await user.type(screen.getByRole('textbox', { name: 'Search files' }), 'bravo');
+    expect(await screen.findByRole('checkbox', { name: 'Select bravo.pdf' })).not.toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Select all files' })).not.toBeChecked();
+    expect(screen.queryByRole('button', { name: 'Delete selected' })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('checkbox', { name: 'Select all files' }));
+    await user.click(screen.getByRole('button', { name: 'Delete selected' }));
+    expect(screen.getByRole('dialog')).toHaveTextContent('bravo.pdf');
+    await user.click(screen.getByRole('button', { name: 'Delete files' }));
+    expect(apiRequest).toHaveBeenCalledWith('/api/files/bulk-delete', {
+      method: 'POST', body: { ids: ['bravo'] },
+    });
+  });
+
   it('uses custom Select for sorting and SearchField for filtering', async () => {
     const user = userEvent.setup();
     vi.mocked(apiRequest).mockImplementation((async (url: string) => {

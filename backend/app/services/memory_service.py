@@ -20,7 +20,6 @@ from app.orchestrator.arbiter import arbitrate_fact_relations_batch
 
 from app.services.memory_matching import fact_hash, is_tombstoned, _find_similar_memories
 from app.services.memory_evidence import record_session_evidence, sync_active_flag
-from app.services.memory_profiles import mark_profile_dirty, refresh_space_profile
 
 
 def _to_uuid(val: Optional[Union[str, uuid.UUID]]) -> Optional[uuid.UUID]:
@@ -59,7 +58,6 @@ async def _bump_duplicate(
         dup_mem.expires_at = expires_at
     if not sid or await record_session_evidence(db, dup_mem.id, sid, message_ids):
         dup_mem.evidence_count += 1
-    await mark_profile_dirty(db, uid, sp_id)
     return {
         "status": "DUPLICATE_BUMPED",
         "memory_id": str(dup_mem.id),
@@ -67,6 +65,17 @@ async def _bump_duplicate(
         "category": dup_mem.category,
         "evidence_count": dup_mem.evidence_count,
     }
+
+
+async def _request_arbitration(neighbors, space_id, fact, category):
+    return await arbitrate_fact_relations_batch(
+        neighbors, fact, new_category=category, new_scope="space" if space_id else "global",
+    )
+
+
+def _neighbor_inputs(memories):
+    return [{"fact": m.fact_content, "category": m.category, "scope": "space" if m.space_id else "global"}
+            for m in memories]
 
 
 async def _arbitrate_neighbors(
@@ -78,16 +87,12 @@ async def _arbitrate_neighbors(
     clean_fact: str,
     category: str,
     is_locked: bool,
+    decisions=None,
 ):
     if not similar_mems:
         return None, [], []
-    scope_str = "space" if sp_id else "global"
-    decisions = await arbitrate_fact_relations_batch(
-        [{"fact": m.fact_content, "category": m.category, "scope": "space" if m.space_id else "global"} for m in similar_mems],
-        clean_fact,
-        new_category=category,
-        new_scope=scope_str,
-    )
+    if decisions is None:
+        decisions = await _request_arbitration(_neighbor_inputs(similar_mems), sp_id, clean_fact, category)
     dup_mem, to_supersede, conflicts = None, [], []
     for old_mem, decision in zip(similar_mems, decisions):
         if decision == "DUPLICATE":
@@ -160,11 +165,9 @@ async def save_fact_fast(
 
 
 async def reconcile_saved_memory(
-    db: AsyncSession,
-    user_id: Union[str, uuid.UUID],
-    memory_id: Union[str, uuid.UUID],
-    session_id: Optional[Union[str, uuid.UUID]] = None,
-    source_type: str = "inferred",
+    db: AsyncSession, user_id: Union[str, uuid.UUID], memory_id: Union[str, uuid.UUID],
+    session_id: Optional[Union[str, uuid.UUID]] = None, source_type: str = "inferred",
+    *, release_remote: bool = False, _embedding=None, _decision=None,
 ) -> Dict[str, Any]:
     """Background worker reconciliation: embed, tombstone check, and single-call arbitration."""
     uid, mid, sid = _to_uuid(user_id), _to_uuid(memory_id), _to_uuid(session_id)
@@ -204,11 +207,16 @@ async def reconcile_saved_memory(
         return {"status": "EXPIRED"}
     clean_fact, sp_id = (mem.fact_content or "").strip(), mem.space_id
     if mem.embedding is None:
-        mem.embedding = await get_embedding(clean_fact)
+        if release_remote and _embedding is None:
+            await db.rollback()
+            vector = await get_embedding(clean_fact)
+            return await reconcile_saved_memory(db, uid, mid, release_remote=True, _embedding=(clean_fact, vector))
+        if release_remote and _embedding[0] != clean_fact:
+            return {"status": "PAUSED"}
+        mem.embedding = _embedding[1] if release_remote else await get_embedding(clean_fact)
 
     if source_type != "explicit" and await is_tombstoned(db, uid, mem.embedding, space_id=sp_id, fact_text=clean_fact):
         await db.delete(mem)
-        await mark_profile_dirty(db, uid, sp_id)
         return {"status": "SKIPPED_TOMBSTONE", "memory_id": str(mid)}
 
     if mem.embedding is None and source_type != "explicit" and await db.scalar(
@@ -219,14 +227,27 @@ async def reconcile_saved_memory(
     ):
         return {"status": "PAUSED"}
     similar = await _find_similar_memories(db, uid, sp_id, clean_fact, mem.category, mem.embedding, now, exclude_id=mid)
+    decisions = None
+    if release_remote and (similar or _decision is not None):
+        inputs = _neighbor_inputs(similar)
+        signature = (clean_fact, mem.category, sp_id, sid, source_type, mem.is_locked,
+                     [(m.id, m.is_locked) for m in similar], inputs)
+        if _decision is None:
+            await db.rollback()
+            decisions = await _request_arbitration(inputs, sp_id, clean_fact, signature[1])
+            return await reconcile_saved_memory(
+                db, uid, mid, release_remote=True, _embedding=_embedding, _decision=(signature, decisions),
+            )
+        if _decision[0] != signature:
+            return {"status": "PAUSED"}
+        decisions = _decision[1]
     dup_mem, to_supersede, conflicts = await _arbitrate_neighbors(
-        db, similar, uid, sp_id, sid, clean_fact, mem.category, mem.is_locked
+        db, similar, uid, sp_id, sid, clean_fact, mem.category, mem.is_locked, decisions
     )
     if conflicts:
         mem.status = "superseded"
         sync_active_flag(mem)
         await db.flush()
-        await mark_profile_dirty(db, uid, sp_id)
         return {"status": "CONFLICT_PENDING", "conflict_id": str(conflicts[0].id)}
     if dup_mem:
         await db.delete(mem)
@@ -240,7 +261,6 @@ async def reconcile_saved_memory(
         superseded_ids.append(str(old_mem.id))
     mem.status = "active"
     sync_active_flag(mem)
-    await mark_profile_dirty(db, uid, sp_id)
     return {"status": "RECONCILED", "memory_id": str(mid), "superseded_memories": superseded_ids}
 
 
@@ -303,7 +323,6 @@ async def save_fact_with_arbitration(
 
     if created_conflicts:
         await db.flush()
-        await mark_profile_dirty(db, uid, sp_id)
         return {
             "status": "CONFLICT_PENDING",
             "conflict_id": str(created_conflicts[0].id),
@@ -345,9 +364,6 @@ async def save_fact_with_arbitration(
         sync_active_flag(old_mem)          # keeps is_active = False
         old_mem.superseded_by_id = new_mem.id
         superseded_ids.append(str(old_mem.id))
-
-
-    await mark_profile_dirty(db, uid, sp_id)
 
     return {
         "status": "SAVED",
@@ -424,7 +440,6 @@ async def delete_memory_with_tombstone(
         for copy in copies:
             if copy.id != mid:
                 await db.delete(copy)
-                await mark_profile_dirty(db, uid, copy.space_id)
         await db.execute(delete(MemoryConflict).where(
             MemoryConflict.user_id == uid,
             True if forget_everywhere else MemoryConflict.proposed_space_id == mem.space_id,
@@ -456,7 +471,6 @@ async def delete_memory_with_tombstone(
     ))
     await db.delete(mem)
     await db.flush()
-    await mark_profile_dirty(db, uid, space_id)
     return True
 
 async def cleanup_session_memories(
@@ -473,7 +487,6 @@ async def cleanup_session_memories(
     - Corroborated or locked facts survive.
     - NEVER resurrects outdated parent facts (no zombie revival).
     - Cleans up episode summaries and session summary.
-    - Refreshes any affected Space's compiled_space_profile immediately.
 
     Fix #2: Rewrites the N+1 per-memory query loop into two bulk SQL queries:
       1. A single GROUP BY to count remaining evidence per memory candidate.
@@ -484,8 +497,6 @@ async def cleanup_session_memories(
     sp_id = _to_uuid(space_id)
     if not sid or not uid:
         return {"deleted_memories": 0, "preserved_memories": 0, "deleted_summaries": 0}
-
-    affected_spaces: set[uuid.UUID] = {sp_id} if sp_id else set()
 
     # 1. Collect all candidate memory IDs linked to this session (evidence table + source_session_id)
     ev_stmt = select(MemorySessionEvidence.memory_id).where(MemorySessionEvidence.session_id == sid)
@@ -503,9 +514,6 @@ async def cleanup_session_memories(
         # Nothing to clean up — just wipe summaries
         await db.execute(delete(EpisodeSummary).where(EpisodeSummary.session_id == sid))
         sum_del = await db.execute(delete(SessionSummary).where(SessionSummary.session_id == sid))
-        await mark_profile_dirty(db, uid)
-        for affected_sp in affected_spaces:
-            await refresh_space_profile(db, uid, affected_sp)
         return {"deleted_memories": 0, "preserved_memories": 0, "deleted_summaries": sum_del.rowcount or 0}
 
     # 2. Remove this session's evidence links first
@@ -539,8 +547,6 @@ async def cleanup_session_memories(
     preserved_count = 0
 
     for mem in all_mems:
-        if mem.space_id:
-            affected_spaces.add(mem.space_id)
         if mem.is_locked:
             preserved_count += 1
             continue
@@ -562,10 +568,6 @@ async def cleanup_session_memories(
     await db.execute(delete(EpisodeSummary).where(EpisodeSummary.session_id == sid))
     sum_del = await db.execute(delete(SessionSummary).where(SessionSummary.session_id == sid))
     deleted_summaries = sum_del.rowcount or 0
-
-    await mark_profile_dirty(db, uid)
-    for affected_sp in affected_spaces:
-        await refresh_space_profile(db, uid, affected_sp)
     return {
         "deleted_memories": deleted_count,
         "preserved_memories": preserved_count,

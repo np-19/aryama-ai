@@ -18,12 +18,11 @@ from app.db.models import (
     EpisodeSummary, SessionSummary, MemorySessionEvidence, Document, MemoryTombstone,
 )
 from app.core.embeddings import close_embeddings_client, get_embedding
-from app.core.jobs import MEMORY_JOBS, close_job_queues, enqueue_memory_task, import_legacy_jobs, run_job_worker
+from app.core.jobs import MEMORY_JOBS, close_job_queues, enqueue_memory_task, migrate_legacy_queue, run_job_worker
 from app.core.queue import close_redis
 from app.db.guest_sessions import expire_guest_sessions
 from app.orchestrator.memory_prompts import PROGRESS_CRITERIA, SUMMARY_EVIDENCE
 from app.services.memory_service import reconcile_saved_memory, save_fact_fast, cleanup_session_memories
-from app.services.memory_profiles import mark_profile_dirty
 from app.services.space_progress import VALID_PROGRESS_LEVELS, list_space_progress, upsert_space_progress
 
 configure_console_logging(sql_logging=settings.SQL_LOGGING)
@@ -53,14 +52,7 @@ async def summarize_episode_block(
     force_idle: bool = False,
     db: Optional[AsyncSession] = None
 ) -> Optional[str]:
-    """
-    Overlapping Episode Windowing:
-    - Stride = 8 turns, Overlap = 2 turns
-    - Triggers every 8 turns or when idle for >= 5 min
-    - Saves EpisodeSummary and updates SessionSummary rollup
-
-    The initial exchange is immediately indexed. Later windows update the digest incrementally.
-    """
+    """Summarize completed turns in overlapping windows and update the session digest."""
     should_close_db = False
     if db is None:
         db = AsyncSessionLocal()
@@ -126,6 +118,12 @@ async def summarize_episode_block(
                 f"Turns through {cursor} are prior context. Extract progress and global_facts "
                 "only from later turns. Use the overlap to resolve references and corrections.\n"
             )
+        snapshot = {m.id: (m.turn_seq, m.role, m.content, m.memory_access) for m in slice_msgs}
+        first_id, last_id = slice_msgs[0].id, slice_msgs[-1].id
+        space_id, title = session_obj.space_id, session_obj.title
+        previous_text = await db.scalar(select(SessionSummary.summary_content).where(SessionSummary.session_id == sid))
+        if should_close_db:
+            await db.rollback()
         raw_summary = await generate_with_gemini_fallback(
             contents=dialogue,
             system_instruction=episode_prompt,
@@ -140,37 +138,39 @@ async def summarize_episode_block(
         if not isinstance(summary_text, str) or not summary_text.strip():
             return None
         summary_text = summary_text.strip()[:2400]
-        previous = await db.scalar(select(SessionSummary).where(SessionSummary.session_id == sid))
         session_digest = summary_text
-        if previous:
+        if previous_text is not None:
             digest = await generate_with_gemini_fallback(
-                contents=f"Previous: {previous.summary_content[:2400]}\nNew: {summary_text}",
+                contents=f"Previous: {previous_text[:2400]}\nNew: {summary_text}",
                 system_instruction=SESSION_ROLLUP_PROMPT, temperature=0.1,
             )
-            session_digest = (digest or (previous.summary_content + " " + summary_text))[-2400:]
+            session_digest = (digest or (previous_text + " " + summary_text))[-2400:]
         # Embed both views in parallel while the conversation is unlocked.
-        embed_input = f"{session_obj.title}\n{session_digest}"
+        embed_input = f"{title}\n{session_digest}"
         ep_emb, summary_emb = await asyncio.gather(get_embedding(summary_text), get_embedding(embed_input))
 
         # Generation was outside the lock. Recheck the branch, policy and cursor before saving.
-        snapshot = {m.id: (m.turn_seq, m.role, m.content) for m in slice_msgs}
         if not await db.scalar(select(DbSession.id).where(DbSession.id == sid).with_for_update()):
             return None
         await db.refresh(session_obj)
         await db.refresh(user)
-        if space:
-            await db.refresh(space)
+        space = await db.get(Space, space_id, populate_existing=True) if space_id else None
+        previous = await db.scalar(select(SessionSummary).where(SessionSummary.session_id == sid))
+        if (previous.summary_content if previous else None) != previous_text:
+            await db.rollback()
+            return None
         if (not user.memory_enabled or not user.memory_learning or session_obj.memory_excluded
-                or session_obj.space_id != (space.id if space else None)
-                or (space and space.memory_mode == "off") or session_obj.last_summarized_turn_seq != cursor):
+                or session_obj.user_id != uid or session_obj.space_id != space_id
+                or (space_id and (not space or space.user_id != uid or space.memory_mode == "off"))
+                or session_obj.last_summarized_turn_seq != cursor):
             await db.rollback()
             return None
 
-        current_messages = (await db.execute(select(Message.id, Message.turn_seq, Message.role, Message.content).where(
+        current_messages = (await db.execute(select(Message.id, Message.turn_seq, Message.role, Message.content, Message.memory_access).where(
             Message.session_id == sid, Message.id.in_(snapshot), Message.is_active.is_(True),
             Message.memory_access.in_(("local", "share")),
         ))).all()
-        if {row.id: (row.turn_seq, row.role, row.content) for row in current_messages} != snapshot:
+        if {row.id: (row.turn_seq, row.role, row.content, row.memory_access) for row in current_messages} != snapshot:
             await db.rollback()
             return None
 
@@ -233,8 +233,8 @@ async def summarize_episode_block(
                     pending.append(result["memory_id"])
 
         db.add(EpisodeSummary(session_id=sid, user_id=uid, start_turn_seq=start_turn,
-                              end_turn_seq=end_turn, start_message_id=slice_msgs[0].id,
-                              end_message_id=slice_msgs[-1].id, summary_content=summary_text, embedding=ep_emb))
+                              end_turn_seq=end_turn, start_message_id=first_id,
+                              end_message_id=last_id, summary_content=summary_text, embedding=ep_emb))
         if not previous:
             previous = SessionSummary(session_id=sid, user_id=uid)
             db.add(previous)
@@ -282,107 +282,6 @@ async def rollback_session_memories(session_id: str, user_id: str, db: Optional[
         if should_close_db:
             await db.close()
 
-async def consolidate_user_profiles(db: AsyncSession) -> None:
-    """
-    'Dreaming' consolidation pass:
-    Compiles concise markdown profile blocks for users and spaces flagged as profile_dirty.
-
-    Fix #3: Profile cap increased from 25 → 50 (global) and 15 → 30 (space).
-            Character truncation now snaps to a newline boundary instead of hard-cutting mid-sentence.
-    Fix #7: Batch size increased from 5 → 20 dirty users / spaces per cycle.
-    """
-    now = datetime.now(timezone.utc)
-
-    # Fix #7: Process 20 dirty users per cycle (was 5) to reduce profile-compilation backlog
-    dirty_users_stmt = (
-        select(User)
-        .where((User.profile_dirty == True) & (User.memory_enabled == True))
-        .limit(20)
-    )
-    dirty_users = (await db.execute(dirty_users_stmt)).scalars().all()
-
-    for u in dirty_users:
-        mems_stmt = (
-            select(UserMemory)
-            .where(
-                (UserMemory.user_id == u.id) &
-                (UserMemory.space_id.is_(None)) &
-                (UserMemory.status == "active") &
-                (UserMemory.is_active == True) &
-                ((UserMemory.expires_at.is_(None)) | (UserMemory.expires_at > now))
-            )
-            # Fix #3: Increase limit from 25 → 50 so more facts are compiled into the profile
-            .order_by(desc(UserMemory.is_locked), desc(UserMemory.evidence_count), desc(UserMemory.last_confirmed_at))
-            .limit(50)
-        )
-        active_mems = (await db.execute(mems_stmt)).scalars().all()
-
-        lines = []
-        for m in active_mems:
-            lock_badge = "[Pinned] " if m.is_locked else ""
-            lines.append(f"- {lock_badge}{m.fact_content}")
-
-        # Fix #3: Snap truncation to a newline boundary rather than hard-cutting mid-line
-        full_profile = "\n".join(lines)
-        compiled_profile = _truncate_at_newline(full_profile, max_chars=3200)
-        u.compiled_memory_profile = compiled_profile
-        u.profile_dirty = False
-        u.profile_compiled_at = now
-        logger.debug("Compiled account memory profile (%s facts)", len(active_mems))
-
-    # Fix #7: Process 20 dirty spaces per cycle (was 5)
-    dirty_spaces_stmt = (
-        select(Space)
-        .join(User, User.id == Space.user_id)
-        .where((Space.profile_dirty == True) & (User.memory_enabled == True))
-        .limit(20)
-    )
-    dirty_spaces = (await db.execute(dirty_spaces_stmt)).scalars().all()
-
-    for sp in dirty_spaces:
-        mems_stmt = (
-            select(UserMemory)
-            .where(
-                (UserMemory.user_id == sp.user_id) &
-                (UserMemory.space_id == sp.id) &
-                (UserMemory.status == "active") &
-                (UserMemory.is_active == True) &
-                ((UserMemory.expires_at.is_(None)) | (UserMemory.expires_at > now))
-            )
-            # Fix #3: Increase space limit from 15 → 30
-            .order_by(desc(UserMemory.is_locked), desc(UserMemory.evidence_count), desc(UserMemory.last_confirmed_at))
-            .limit(30)
-        )
-        active_mems = (await db.execute(mems_stmt)).scalars().all()
-
-        lines = []
-        for m in active_mems:
-            lock_badge = "[Pinned] " if m.is_locked else ""
-            lines.append(f"- {lock_badge}{m.fact_content}")
-
-        full_profile = "\n".join(lines)
-        sp.compiled_space_profile = _truncate_at_newline(full_profile, max_chars=2000)
-        sp.profile_dirty = False
-        logger.debug("Compiled Space memory profile (%s facts)", len(active_mems))
-
-    await db.commit()
-
-
-def _truncate_at_newline(text: str, max_chars: int) -> str:
-    """
-    Fix #3: Truncate text at a newline boundary rather than slicing mid-character.
-    Returns the longest prefix that fits within max_chars without cutting a line in half.
-    """
-    if len(text) <= max_chars:
-        return text
-    # Find the last newline within the max_chars window
-    cutoff = text.rfind("\n", 0, max_chars)
-    if cutoff <= 0:
-        # No newline found — fall back to hard cut to avoid returning empty string
-        return text[:max_chars]
-    return text[:cutoff]
-
-
 async def recover_pending_facts():
     """Postgres is authoritative, including during Redis outages and restarts."""
     async with AsyncSessionLocal() as db:
@@ -393,7 +292,7 @@ async def recover_pending_facts():
     for uid, mid in jobs:
         async with AsyncSessionLocal() as db:
             try:
-                result = await reconcile_saved_memory(db, uid, mid)
+                result = await reconcile_saved_memory(db, uid, mid, release_remote=True)
                 if result["status"] == "PAUSED":
                     await db.execute(update(UserMemory).where(UserMemory.id == mid).values(updated_at=func.now()))
                 await db.commit()
@@ -457,8 +356,6 @@ async def run_periodic_maintenance() -> None:
             expired_rows = (await db.execute(exp_stmt)).all()
             if expired_rows:
                 logger.info(f"Expired {len(expired_rows)} TTL memory facts.")
-                for uid, sp_id in set(expired_rows):
-                    await mark_profile_dirty(db, uid, sp_id)
 
             from app.db.models import GuestSessionDeletion
             await db.execute(delete(GuestSessionDeletion).where(GuestSessionDeletion.expires_at <= now))
@@ -499,10 +396,9 @@ async def run_periodic_maintenance() -> None:
                 .limit(8)
             )
             idle_sessions = (await db.execute(idle_stmt)).all()
-            for s_id, u_id in idle_sessions:
-                await summarize_episode_block(str(s_id), str(u_id), force_idle=True, db=db)
-
             await db.commit()
+            for s_id, u_id in idle_sessions:
+                await summarize_episode_block(str(s_id), str(u_id), force_idle=True)
 
         except Exception as e:
             logger.error("Memory maintenance failed (%s)", type(e).__name__)
@@ -517,21 +413,23 @@ async def process_memory_task(task_type: str, payload: dict) -> None:
                 memory_id=payload.get("memory_id"),
                 session_id=payload.get("session_id"),
                 source_type=payload.get("source_type", "inferred"),
+                release_remote=True,
             )
             await db.commit()
     elif task_type in ["maybe_summarize_episode", "summarize_session"]:
-        await summarize_episode_block(session_id=payload.get("session_id"), user_id=payload.get("user_id"), force_idle=payload.get("force_idle", False))
+        await summarize_episode_block(session_id=payload["session_id"], user_id=payload["user_id"], force_idle=payload.get("force_idle", False))
     elif task_type == "rollback_session_memories":
-        await rollback_session_memories(session_id=payload.get("session_id"), user_id=payload.get("user_id"))
+        await rollback_session_memories(session_id=payload["session_id"], user_id=payload["user_id"])
     elif task_type == "consolidate_profiles":
-        async with AsyncSessionLocal() as db:
-            await consolidate_user_profiles(db)
+        logger.debug("Ignoring retired consolidate_profiles task")
     else:
         logger.warning(f"Unknown task type: {task_type}")
 
 
 async def run_worker():
     """Run BullMQ consumers alongside periodic PostgreSQL maintenance."""
+    from app.db.schema import require_schema
+    await require_schema()
     stopped = asyncio.Event()
     force_stopped = asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -575,9 +473,8 @@ async def run_worker():
     from app.workers.embedding_worker import run_embeddings
 
     try:
-        count = await import_legacy_jobs()
-        logger.info("BullMQ worker started; imported %s legacy jobs", count)
         async with asyncio.TaskGroup() as tasks:
+            tasks.create_task(migrate_legacy_queue(stopped))
             tasks.create_task(run_job_worker(MEMORY_JOBS, process, stopped, force_stopped=force_stopped))
             tasks.create_task(run_source_worker_loop(stopped, force_stopped=force_stopped))
             tasks.create_task(run_file_index_worker(stopped, force_stopped=force_stopped))

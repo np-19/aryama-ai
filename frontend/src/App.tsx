@@ -1,12 +1,10 @@
 import { useAccountPreferences } from './hooks/useAccountPreferences';
-import { lazy, Suspense, useEffect, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import { Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { Toaster, toast } from 'sonner';
 import { AppShell } from './components/layout/AppShell';
 import { BootScreen } from './components/layout/BootScreen';
-import { QuickChatHistory } from './components/chat/QuickChatHistory';
-import { ChatView } from './components/chat/ChatView';
 import { GuestSpaces, SpacesHome } from './components/spaces/SpacesHome';
 import { UnsavedChatModal } from './components/chat/UnsavedChatModal';
 import { Brand } from './components/ui/Brand';
@@ -16,9 +14,16 @@ import { TooltipLayer } from './components/ui/TooltipLayer';
 import { useAuthBootstrap } from './hooks/useAuth';
 import { useTheme } from './hooks/useTheme';
 import { usePalette } from './hooks/usePalette';
+import { useUIStore, type UIState } from './store/useUIStore';
 import { useAuthStore } from './store/useAuthStore';
 import { QUICK_CHAT_PATH, safeReturnPath } from './lib/constants';
 
+const ChatView = lazy(() =>
+  import('./components/chat/ChatView').then((module) => ({ default: module.ChatView }))
+);
+const QuickChatHistory = lazy(() =>
+  import('./components/chat/QuickChatHistory').then((module) => ({ default: module.QuickChatHistory }))
+);
 const SpaceView = lazy(() =>
   import('./components/spaces/SpaceView').then((module) => ({ default: module.SpaceView }))
 );
@@ -53,6 +58,16 @@ const ShortcutsOverlay = lazy(() =>
 const Lightbox = lazy(() =>
   import('./components/overlays/Lightbox').then((module) => ({ default: module.Lightbox }))
 );
+
+function DeferredOverlay({ selectOpen, children }: {
+  selectOpen: (state: UIState) => boolean;
+  children: ReactNode;
+}) {
+  const open = useUIStore(selectOpen);
+  const [opened, setOpened] = useState(open);
+  if (open && !opened) setOpened(true);
+  return opened ? <Suspense fallback={null}>{children}</Suspense> : null;
+}
 
 const AUTH_BOOT_TIMEOUT = 8000;
 
@@ -190,12 +205,10 @@ export function App() {
         </Suspense>
 
         <UnsavedChatModal />
-        <Suspense fallback={null}>
-          <CommandPalette />
-          <SettingsModal />
-          <ShortcutsOverlay />
-          <Lightbox />
-        </Suspense>
+        <DeferredOverlay selectOpen={(state) => state.commandOpen}><CommandPalette /></DeferredOverlay>
+        <DeferredOverlay selectOpen={(state) => state.settingsOpen}><SettingsModal /></DeferredOverlay>
+        <DeferredOverlay selectOpen={(state) => state.shortcutsOpen}><ShortcutsOverlay /></DeferredOverlay>
+        <DeferredOverlay selectOpen={(state) => Boolean(state.lightboxUrl)}><Lightbox /></DeferredOverlay>
       </ErrorBoundary>
 
       <TooltipLayer />

@@ -59,7 +59,7 @@ export const FilesPage = () => {
   const [sort, setSort] = useState<'newest' | 'oldest' | 'largest' | 'smallest' | 'name'>('largest');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [deleteTarget, setDeleteTarget] = useState<UserFileItem | null>(null);
-  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
+  const [bulkDeleteTargets, setBulkDeleteTargets] = useState<UserFileItem[]>([]);
   const [saveTarget, setSaveTarget] = useState<UserFileItem | null>(null);
 
   const { data, isPending, isError, refetch } = useUserFiles({
@@ -77,13 +77,22 @@ export const FilesPage = () => {
   const quota = summary?.quota_bytes || 1;
   const pct = Math.min(100, Math.round((used / quota) * 100));
   const selectedSet = new Set(selectedIds);
+  const selectedFiles = items.filter((item) => selectedSet.has(item.id));
+  const allSelected = items.length > 0 && selectedFiles.length === items.length;
+  const visibleIds = new Set(items.map((item) => item.id));
+  const canConfirmBulkDelete = bulkDeleteTargets.length > 0 &&
+    bulkDeleteTargets.every((item) => visibleIds.has(item.id) && selectedSet.has(item.id));
+  const clearSelection = () => {
+    setSelectedIds([]);
+    setBulkDeleteTargets([]);
+  };
 
   const toggleSelect = (id: string) => {
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
   };
 
   const toggleAll = () => {
-    if (selectedIds.length === items.length) setSelectedIds([]);
+    if (allSelected) clearSelection();
     else setSelectedIds(items.map((item) => item.id));
   };
 
@@ -100,12 +109,11 @@ export const FilesPage = () => {
   };
 
   const handleBulkDelete = () => {
-    if (selectedIds.length === 0) return;
-    bulkDelete.mutate(selectedIds, {
+    if (!canConfirmBulkDelete || bulkDelete.isPending) return;
+    bulkDelete.mutate(bulkDeleteTargets.map((item) => item.id), {
       onSuccess: ({ deleted_ids, freed_bytes }) => {
         toast.success(`Deleted ${deleted_ids.length} files (${formatBytes(freed_bytes)} freed).`);
-        setSelectedIds([]);
-        setConfirmBulkDelete(false);
+        clearSelection();
       },
       onError: (err) => toast.error(err.message || 'Could not delete selected files.'),
     });
@@ -159,7 +167,7 @@ export const FilesPage = () => {
               variant={origin === tab.id ? 'primary' : 'outline'}
               onClick={() => {
                 setOrigin(tab.id);
-                setSelectedIds([]);
+                clearSelection();
               }}
             >
               {tab.label}
@@ -171,7 +179,10 @@ export const FilesPage = () => {
           <div className="w-48 sm:w-56">
             <SearchField
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                clearSelection();
+              }}
               placeholder="Search files…"
               aria-label="Search files"
             />
@@ -181,21 +192,24 @@ export const FilesPage = () => {
               aria-label="Sort files"
               size="md"
               value={sort}
-              onChange={(val) => setSort(String(val) as typeof sort)}
+              onChange={(val) => {
+                setSort(String(val) as typeof sort);
+                clearSelection();
+              }}
               options={SORT_OPTIONS}
             />
           </div>
         </div>
       </div>
 
-      {selectedIds.length > 0 && (
+      {selectedFiles.length > 0 && (
         <div className="flex items-center justify-between rounded-bench border border-line-strong bg-panel px-3 py-2">
           <span className="text-small font-medium text-ink">
-            {selectedIds.length} selected
+            {selectedFiles.length} selected
           </span>
           <div className="flex items-center gap-2">
-            <Button size="sm" variant="ghost" onClick={() => setSelectedIds([])}>Clear</Button>
-            <Button size="sm" variant="danger" onClick={() => setConfirmBulkDelete(true)}>
+            <Button size="sm" variant="ghost" onClick={clearSelection}>Clear</Button>
+            <Button size="sm" variant="danger" onClick={() => setBulkDeleteTargets(selectedFiles)}>
               <Trash2 className="size-3.5" aria-hidden="true" />
               Delete selected
             </Button>
@@ -225,7 +239,7 @@ export const FilesPage = () => {
               <input
                 type="checkbox"
                 aria-label="Select all files"
-                checked={items.length > 0 && selectedIds.length === items.length}
+                checked={allSelected}
                 onChange={toggleAll}
               />
               <span className="flex-1">File</span>
@@ -320,12 +334,12 @@ export const FilesPage = () => {
       />
 
       <ConfirmDialog
-        open={confirmBulkDelete}
-        onClose={() => setConfirmBulkDelete(false)}
+        open={canConfirmBulkDelete}
+        onClose={() => setBulkDeleteTargets([])}
         onConfirm={handleBulkDelete}
         busy={bulkDelete.isPending}
-        title={`Delete ${selectedIds.length} selected files?`}
-        description="Space files will be removed from their Spaces; chat attachments will be removed while keeping chat messages."
+        title={`Delete ${bulkDeleteTargets.length} selected files?`}
+        description={`${bulkDeleteTargets.slice(0, 3).map((item) => item.filename).join(', ')}${bulkDeleteTargets.length > 3 ? ` and ${bulkDeleteTargets.length - 3} more` : ''}. Space files are removed from their Spaces. Chat messages are kept.`}
         confirmLabel="Delete files"
       />
     </div>

@@ -14,7 +14,6 @@ from app.services.memory_service import (
     save_fact_with_arbitration,
     delete_memory_with_tombstone,
 )
-from app.services.memory_profiles import mark_profile_dirty
 from app.services.memory_evidence import sync_active_flag
 from app.services.space_progress import (
     clear_space_progress,
@@ -184,7 +183,7 @@ async def space_settings(space_id: str, current_user: User = Depends(get_current
         Session.user_id == current_user.id, Session.space_id == sid,
         Session.memory_excluded.is_(False), Session.learning_progress != []
     ).order_by(Session.updated_at.desc()).limit(20))
-    topics = {}
+    topics: dict[str, dict] = {}
     for entries in progress:
         for entry in entries:
             topics.setdefault(entry["topic"].casefold(), entry)
@@ -236,7 +235,6 @@ async def update_memory(
     if not mem:
         raise HTTPException(status_code=404, detail="Memory not found")
 
-    old_space_id = mem.space_id
     target_space_id = None
     if not req.promote_to_global and req.space_id is not None:
         target_space_id = await _owned_space_uuid(req.space_id, current_user.id, db)
@@ -264,9 +262,6 @@ async def update_memory(
     mem.updated_at = datetime.now(timezone.utc)
     # Fix #11: ensure is_active always reflects status (guards against prior drift)
     sync_active_flag(mem)
-    await mark_profile_dirty(db, current_user.id, old_space_id)
-    if mem.space_id:
-        await mark_profile_dirty(db, current_user.id, mem.space_id)
 
     await db.commit()
     return {
@@ -349,7 +344,7 @@ async def resolve_memory_conflict(
         raise HTTPException(status_code=400, detail="Invalid conflict ID")
 
     stmt = select(MemoryConflict).where((MemoryConflict.id == cid) & (MemoryConflict.user_id == current_user.id))
-    conflict = (await db.execute(stmt)).scalar_one_or_none()
+    conflict = (await db.execute(stmt.with_for_update().execution_options(populate_existing=True))).scalar_one_or_none()
     if not conflict:
         raise HTTPException(status_code=404, detail="Conflict not found")
     if conflict.status != "pending":
@@ -358,18 +353,36 @@ async def resolve_memory_conflict(
         raise HTTPException(status_code=400, detail="Action must be 'accept' or 'dismiss'")
 
     if req.action == "accept":
-        # Supersede existing locked fact with the proposed fact
-        res = await save_fact_with_arbitration(
-            db=db,
-            user_id=current_user.id,
-            fact=conflict.proposed_fact,
-            category=conflict.proposed_category,
-            space_id=conflict.proposed_space_id,
-            source_type="explicit",
-            is_locked=req.lock_adopted
+        space_id = conflict.proposed_space_id
+        if space_id:
+            await _owned_space_uuid(str(space_id), current_user.id, db)
+        now = datetime.now(timezone.utc)
+        existing = await db.scalar(select(UserMemory).where(
+            UserMemory.id == conflict.existing_memory_id,
+            UserMemory.user_id == current_user.id, UserMemory.space_id == space_id,
+            UserMemory.status == "active", UserMemory.is_active.is_(True),
+            UserMemory.superseded_by_id.is_(None),
+            UserMemory.expires_at.is_(None) | (UserMemory.expires_at > now),
+        ).with_for_update().execution_options(populate_existing=True))
+        if not existing:
+            raise HTTPException(status_code=409, detail="Original memory is no longer active")
+        # The explicit decision is final. The embedding worker fills the vector
+        # after commit, so no provider is awaited while holding either row lock.
+        adopted = UserMemory(
+            user_id=current_user.id, space_id=space_id, fact_content=conflict.proposed_fact,
+            category=conflict.proposed_category, source_type="explicit", is_locked=req.lock_adopted,
         )
-        if res.get("status") == "INVALID_SCOPE":
-            raise HTTPException(status_code=404, detail=res.get("error", "Space not found"))
+        db.add(adopted)
+        await db.flush()
+        existing.status = "superseded"
+        sync_active_flag(existing)
+        existing.superseded_by_id = adopted.id
+        res = {
+            "status": "SAVED", "decision": "REPLACE", "memory_id": str(adopted.id),
+            "fact": adopted.fact_content, "category": adopted.category,
+            "space_id": str(space_id) if space_id else None, "source_session_id": None,
+            "superseded_memories": [str(existing.id)],
+        }
         conflict.status = "accepted"
         await db.commit()
         return {"status": "RESOLVED", "action": "accepted", "result": res}

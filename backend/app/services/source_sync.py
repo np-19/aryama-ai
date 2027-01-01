@@ -19,50 +19,12 @@ from app.services.document_ingest import (
 from app.services.github_client import GitHubApiError, GitHubClient, get_shared_github_client
 from app.services.github_config import GitHubConfig, read_github_config
 from app.services.github_connections import resolve_github_access_token, resolve_optional_user_token
+from app.services.github_url import MAX_REPO_FILE_BYTES, should_index_repo_path
 from app.services.repo_inspector import build_repo_map
+from sqlalchemy.orm.attributes import flag_modified
 from app.services.url_fetch import crawl_url_source
 
 logger = logging.getLogger(__name__)
-
-MAX_REPO_FILE_BYTES = 1024 * 1024
-
-IGNORED_DIRS = frozenset({
-    "node_modules", ".git", "dist", "build", ".next", ".nuxt", "vendor",
-    "__pycache__", ".venv", "venv", "coverage", ".turbo", ".cache", "target",
-})
-
-IGNORED_FILENAMES = frozenset({
-    "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "bun.lockb",
-    "cargo.lock", "poetry.lock", "go.sum", "composer.lock", "gemfile.lock",
-})
-
-BINARY_EXTS = frozenset({
-    "png", "jpg", "jpeg", "gif", "webp", "ico", "bmp", "tiff", "svg",
-    "pdf", "zip", "tar", "gz", "bz2", "xz", "7z", "rar",
-    "woff", "woff2", "ttf", "otf", "eot",
-    "mp3", "mp4", "wav", "ogg", "webm", "mov", "avi",
-    "exe", "dll", "so", "dylib", "bin", "wasm", "pyc", "class", "o", "a",
-    "sqlite", "db", "DS_Store",
-})
-
-
-def should_index_repo_path(file_path: str, size: int = 0, path_prefix: str = "") -> bool:
-    if not file_path or size > MAX_REPO_FILE_BYTES:
-        return False
-    clean_prefix = path_prefix.strip("/")
-    if clean_prefix and file_path != clean_prefix and not file_path.startswith(f"{clean_prefix}/"):
-        return False
-    parts = file_path.split("/")
-    for part in parts[:-1]:
-        if part in IGNORED_DIRS:
-            return False
-    filename = parts[-1]
-    if filename.lower() in IGNORED_FILENAMES:
-        return False
-    ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
-    if ext and ext in BINARY_EXTS:
-        return False
-    return True
 
 
 def _sha256(text: str) -> str:
@@ -135,9 +97,17 @@ async def _sync_url_source(
     existing_by_url = {row.external_path or "": row for row in existing_rows}
     fetched_urls = {p["url"] for p in pages}
 
+    missing = getattr(pages, "missing", set())
+    failed = getattr(pages, "failed", set())
+    truncated = getattr(pages, "truncated", False)
+    retained = 0
     for row in existing_rows:
-        if (row.external_path or "") not in fetched_urls:
+        if row.external_path in fetched_urls:
+            continue
+        if crawl_mode == "page" or row.external_path in missing:
             await db.execute(delete(Document).where(Document.id == row.id))
+        else:
+            retained += 1
 
     pending_chunks: List[DocumentChunk] = []
     for page in pages:
@@ -182,8 +152,14 @@ async def _sync_url_source(
         source.title = pages[0]["title"][:250]
     source.status = "ready"
     source.sync_cursor = _sha256(":".join(p["content_hash"] for p in pages))
-    source.item_count = len(pages)
+    source.item_count = len(fetched_urls) + retained
     source.error_message = None
+    if failed or truncated:
+        source.status = "partial"
+        source.error_message = (
+            f"Partial crawl: {len(failed)} failed, {retained} previous pages retained."
+            + (" Crawl limit reached." if truncated else "")
+        )
     source.last_synced_at = datetime.now(timezone.utc)
 
 
@@ -365,6 +341,7 @@ async def sync_space_source(
     github_client: Optional[GitHubClient] = None,
     crawl_fn=crawl_url_source,
     retry_pending: bool = False,
+    recover_syncing: bool = False,
     expected_revision: Optional[str] = None,
 ) -> None:
     try:
@@ -383,12 +360,14 @@ async def sync_space_source(
         return
 
     if expected_revision is not None and (
-        source.status not in ("queued", "syncing") or source.updated_at.isoformat() != expected_revision
+        source.updated_at.isoformat() != expected_revision
+        or not (source.status == "queued" or (recover_syncing and source.status == "syncing"))
     ):
         return
 
-    # Each attempt claims a distinct revision, including overlapping worker retries.
-    source.updated_at = datetime.now(timezone.utc)
+    # Keep the committed request timestamp stable through claim and retry.
+    # Explicitly write it to suppress the model's automatic onupdate value.
+    flag_modified(source, "updated_at")
     source.status = "syncing"
     source.error_message = None
     await db.commit()
@@ -423,6 +402,7 @@ async def sync_space_source(
         permanent = isinstance(exc, GitHubApiError) and not exc.retryable
         fresh = await db.get(SpaceSource, sid)
         if fresh:
+            flag_modified(fresh, "updated_at")
             fresh.status = "queued" if retry_pending and not permanent else "error"
             fresh.error_message = str(exc)[:500]
             await db.commit()
@@ -435,31 +415,31 @@ class SourceSyncScheduler:
     def __init__(self, *, prefer_inline: bool = False):
         self.prefer_inline = prefer_inline
         self._in_flight: set[str] = set()
-        self._pending: set[str] = set()
+        self._pending: dict[str, str] = {}
         self._tasks: set[asyncio.Task] = set()
 
     async def _run_in_process(self, source_id: str, user_id: str) -> None:
         try:
             while True:
-                self._pending.discard(source_id)
+                revision = self._pending.pop(source_id)
                 try:
                     async with AsyncSessionLocal() as db:
-                        await sync_space_source(db, source_id=source_id, user_id=user_id)
+                        await sync_space_source(db, source_id=source_id, user_id=user_id, expected_revision=revision)
                 except Exception as exc:
                     logger.warning("[source-sync] background fallback sync failed (%s): %s", source_id, exc)
                 if source_id not in self._pending:
                     return
         finally:
             self._in_flight.discard(source_id)
-            self._pending.discard(source_id)
+            self._pending.pop(source_id, None)
 
-    async def schedule(self, source_id: str, user_id: str) -> Dict[str, str]:
+    async def schedule(self, source_id: str, user_id: str, revision: str) -> Dict[str, str]:
         if not self.prefer_inline:
-            queued = await enqueue_source_sync_task({"source_id": str(source_id), "user_id": str(user_id)})
+            queued = await enqueue_source_sync_task({"source_id": str(source_id), "user_id": str(user_id), "revision": revision})
             if queued:
                 return {"mode": "queued"}
+        self._pending[source_id] = revision
         if source_id in self._in_flight:
-            self._pending.add(source_id)
             return {"mode": "in_process"}
         self._in_flight.add(source_id)
         task = asyncio.create_task(self._run_in_process(str(source_id), str(user_id)))

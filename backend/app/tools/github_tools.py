@@ -30,6 +30,7 @@ class RepoContext:
     commit_sha: str
     path_prefix: str
     token: Optional[str] = field(repr=False)
+    default_branch: str = ""
 
 
 async def _fetch_meta_and_sha(
@@ -112,15 +113,38 @@ async def _resolve_repo_context(
 
     try:
         meta, sha, effective_token = await _fetch_meta_and_sha(gh_client, owner, repo, branch, token, allow_unauth_fallback=allow_unauth)
+    except GitHubApiError as exc:
+        if not (is_adhoc and branch and exc.status in (404, 422)):
+            return {"ok": False, "error": {"error": str(exc)}}
+        raw_path = str(cfg.get("path") or "").strip("/")
+        parts = raw_path.split("/") if "/" in raw_path else []
+        resolved_slash = None
+        for split_idx in range(1, min(3, len(parts))):
+            cand_branch = f"{branch}/{'/'.join(parts[:split_idx])}"
+            try:
+                resolved_slash = (await _fetch_meta_and_sha(gh_client, owner, repo, cand_branch, token, allow_unauth_fallback=allow_unauth), cand_branch, "/".join(parts[split_idx:]))
+                break
+            except GitHubApiError as sub_exc:
+                if sub_exc.status not in (404, 422):
+                    return {"ok": False, "error": {"error": str(sub_exc)}}
+        if resolved_slash is None:
+            return {"ok": False, "error": {"error": str(exc)}}
+        (meta, sha, effective_token), branch, rest_path = resolved_slash
+        if cfg.get("kind") == "tree":
+            path_prefix = rest_path
     except Exception as exc:
         return {"ok": False, "error": {"error": str(exc)}}
+
+    if not isinstance(sha, str) or not sha.strip():
+        return {"ok": False, "error": {"error": f"Could not resolve commit revision for '{owner}/{repo}'."}}
 
     if is_adhoc and meta.get("private"):
         return {"ok": False, "error": {"error": f"Repository '{owner}/{repo}' is private. Attach it to a Space via Connected GitHub to inspect it."}}
 
+    default_branch = str(meta.get("default_branch") or "")
     return {"ok": True, "data": RepoContext(
-        client=gh_client, owner=owner, repo=repo, branch=branch or meta["default_branch"],
-        commit_sha=sha, path_prefix=path_prefix, token=effective_token,
+        client=gh_client, owner=owner, repo=repo, branch=branch or default_branch,
+        commit_sha=sha.strip(), path_prefix=path_prefix, token=effective_token, default_branch=default_branch,
     )}
 
 
@@ -159,9 +183,9 @@ async def repo_list_files(
         if err:
             return err
         if snap.mode == "local" and snap.root is not None:
-            return list_local_files(snap.root, repo=f"{ctx.owner}/{ctx.repo}", branch=ctx.branch, commit_sha=ctx.commit_sha,
+            return list_local_files(snap.root, repo=f"{ctx.owner}/{ctx.repo}", branch=ctx.branch, commit_sha=snap.commit_sha,
                                     path_prefix=ctx.path_prefix, path=path or "", depth=depth, glob=glob, max_entries=max_entries)
-        return await list_api_files(ctx.client, owner=ctx.owner, repo=ctx.repo, branch=ctx.branch, commit_sha=ctx.commit_sha,
+        return await list_api_files(ctx.client, owner=ctx.owner, repo=ctx.repo, branch=ctx.branch, commit_sha=snap.commit_sha,
                                     path_prefix=ctx.path_prefix, token=ctx.token, path=path or "", depth=depth, glob=glob, max_entries=max_entries)
     except Exception as exc:
         return {"error": str(exc)}
@@ -196,11 +220,13 @@ async def repo_grep(
         if err:
             return err
         if snap.mode == "local" and snap.root is not None:
-            return await grep_local_files(snap.root, owner=ctx.owner, repo=ctx.repo, branch=ctx.branch, commit_sha=ctx.commit_sha,
+            return await grep_local_files(snap.root, owner=ctx.owner, repo=ctx.repo, branch=ctx.branch, commit_sha=snap.commit_sha,
                                           path_prefix=ctx.path_prefix, query=query, path=path or "", glob=glob, is_regex=is_regex,
                                           case_sensitive=case_sensitive, context_lines=context_lines, limit=limit)
-        return await grep_api_files(ctx.client, owner=ctx.owner, repo=ctx.repo, branch=ctx.branch, commit_sha=ctx.commit_sha,
-                                    path_prefix=ctx.path_prefix, token=ctx.token, query=query, path=path or "", limit=limit, reason=snap.reason)
+        return await grep_api_files(ctx.client, owner=ctx.owner, repo=ctx.repo, branch=ctx.branch, commit_sha=snap.commit_sha,
+                                    path_prefix=ctx.path_prefix, token=ctx.token, query=query, path=path or "", glob=glob,
+                                    is_regex=is_regex, case_sensitive=case_sensitive, context_lines=context_lines,
+                                    limit=limit, reason=snap.reason, default_branch=ctx.default_branch)
     except Exception as exc:
         return {"error": str(exc)}
 
@@ -227,11 +253,11 @@ async def repo_read_file(
         if err:
             return err
         if snap.mode == "local" and snap.root is not None:
-            res = read_local_file(snap.root, owner=ctx.owner, repo=ctx.repo, branch=ctx.branch, commit_sha=ctx.commit_sha,
+            res = read_local_file(snap.root, owner=ctx.owner, repo=ctx.repo, branch=ctx.branch, commit_sha=snap.commit_sha,
                                   path_prefix=ctx.path_prefix, path=path, start_line=start_line, end_line=end_line)
             if "error" not in res or "not found" not in res["error"].lower():
                 return res
-        return await read_api_file(ctx.client, owner=ctx.owner, repo=ctx.repo, branch=ctx.branch, commit_sha=ctx.commit_sha,
+        return await read_api_file(ctx.client, owner=ctx.owner, repo=ctx.repo, branch=ctx.branch, commit_sha=snap.commit_sha,
                                    path_prefix=ctx.path_prefix, token=ctx.token, path=path, start_line=start_line, end_line=end_line)
     except Exception as exc:
         return {"error": str(exc)}

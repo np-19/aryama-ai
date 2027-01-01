@@ -155,7 +155,7 @@ async def test_account_preparation_cleans_only_new_files(fail_at, tmp_path, monk
     image = {"filename": "test.png", "bytes": b"content", "mime_type": "image/png"}
     images = [image, image] if fail_at == "second_upload" else [image]
     monkeypatch.setattr(preparation, "_read_uploads", AsyncMock(return_value=("hi", "hi", images, [], None)))
-    spec = SimpleNamespace(supports_vision=True, supports_thinking=False, id="test")
+    spec = SimpleNamespace(supports_vision=True, supports_thinking=False, id="test", context_window=131072)
     monkeypatch.setattr(preparation, "resolve_model", AsyncMock(return_value=(ToolThenAnswer(), spec)))
     save = preparation.save_attachment
     created = []
@@ -227,7 +227,7 @@ async def test_sse_close_finalizes_before_releasing_lease(close_at, monkeypatch)
     prepared = SimpleNamespace(
         resolved_session_id=str(uuid4()), saved_user_msg_id=str(uuid4()), lease_id=uuid4(),
         resolved_space_id=None, model=None, thinking=None, provider=Broken(), model_spec=None,
-        restore_prompt_id=None, regenerate_message_id=None, prompt="hi", history=[],
+        restore_prompt_id=None, regenerate_message_id=None, prompt="hi", history=[], history_summary=None,
         image_items=[], supports_vision=False, all_user_att_metas=[], is_new_session=False, remembered_preferences={},
     )
     monkeypatch.setattr(chat, "prepare_chat", AsyncMock(return_value=prepared))

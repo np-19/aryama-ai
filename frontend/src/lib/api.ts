@@ -56,7 +56,10 @@ export const assetUrl = (path = ''): string => apiUrl(path);
 export const getToken = (): string | null =>
   storage.get(TOKEN_KEY) || storage.get(LEGACY_TOKEN_KEY) || null;
 
-export const setToken = (token: string | null | undefined): void => {
+let authGeneration = 0;
+let pendingRefresh: { controller: AbortController; promise: Promise<string> } | null = null;
+
+const writeToken = (token: string | null | undefined): void => {
   if (token) {
     storage.set(TOKEN_KEY, token);
     storage.remove(LEGACY_TOKEN_KEY);
@@ -64,6 +67,16 @@ export const setToken = (token: string | null | undefined): void => {
     storage.remove(TOKEN_KEY);
     storage.remove(LEGACY_TOKEN_KEY);
   }
+};
+
+export const setToken = (token: string | null | undefined): void => {
+  if (!token || token !== getToken()) {
+    authGeneration += 1;
+    const previousRefresh = pendingRefresh;
+    pendingRefresh = null;
+    previousRefresh?.controller.abort();
+  }
+  writeToken(token);
 };
 
 export const clearToken = (): void => setToken(null);
@@ -155,8 +168,6 @@ const parseBody = async (response: Response): Promise<unknown> => {
   }
 };
 
-let refreshPromise: Promise<string> | null = null;
-
 interface RefreshBody {
   access_token?: string;
   accessToken?: string;
@@ -164,43 +175,61 @@ interface RefreshBody {
 }
 
 export const refreshAccessToken = async (): Promise<string> => {
-  if (refreshPromise) {
-    return refreshPromise;
+  if (pendingRefresh) {
+    return pendingRefresh.promise;
   }
 
-  refreshPromise = (async () => {
-    try {
-      const response = await fetch(apiUrl('/api/auth/refresh'), {
-        method: 'POST',
-        headers: { Accept: 'application/json' },
-        credentials: 'include'
-      });
+  const generation = authGeneration;
+  const controller = new AbortController();
+  const promise = (async () => {
+    const response = await fetch(apiUrl('/api/auth/refresh'), {
+      method: 'POST',
+      headers: { Accept: 'application/json' },
+      credentials: 'include',
+      signal: controller.signal
+    });
 
-      if (!response.ok) {
-        throw new Error('Refresh failed');
-      }
+    if (!response.ok) throw new Error('Refresh failed');
 
-      const data = (await parseBody(response)) as RefreshBody | null;
-      const newToken = data?.access_token || data?.accessToken;
-      if (newToken) {
-        setToken(newToken);
-        if (data?.user) {
-          setStoredUser(data.user);
-        }
-        window.dispatchEvent(
-          new CustomEvent('bench:token_refreshed', {
-            detail: { token: newToken, user: data?.user }
-          })
-        );
-        return newToken;
-      }
-      throw new Error('No access token in refresh response');
-    } finally {
-      refreshPromise = null;
+    const data = (await parseBody(response)) as RefreshBody | null;
+    if (generation !== authGeneration) throw new Error('Session changed during refresh');
+    const newToken = data?.access_token || data?.accessToken;
+    if (!newToken) throw new Error('No access token in refresh response');
+    writeToken(newToken);
+    if (data?.user) {
+      setStoredUser(data.user);
     }
-  })();
+    window.dispatchEvent(
+      new CustomEvent('bench:token_refreshed', {
+        detail: { token: newToken, user: data?.user }
+      })
+    );
+    return newToken;
+  })().finally(() => {
+    if (pendingRefresh?.controller === controller) pendingRefresh = null;
+  });
 
-  return refreshPromise;
+  pendingRefresh = { controller, promise };
+  return promise;
+};
+
+export const captureRequestAuth = () => ({ token: getToken(), generation: authGeneration });
+type RequestAuth = ReturnType<typeof captureRequestAuth>;
+
+export const refreshRequestAuth = async ({ token, generation }: RequestAuth): Promise<boolean> => {
+  if (generation !== authGeneration) return false;
+  const currentToken = getToken();
+  if (currentToken && currentToken !== token) return true;
+  return Boolean(await refreshAccessToken().catch(() => null));
+};
+
+export const isCurrentRequestAuth = ({ generation }: RequestAuth): boolean => generation === authGeneration;
+
+export const expireRequestAuth = ({ token, generation }: RequestAuth): void => {
+  if (token && token === getToken() && generation === authGeneration) {
+    clearToken();
+    window.dispatchEvent(new CustomEvent('bench:unauthorized'));
+  }
 };
 
 export interface ApiRequestOptions {
@@ -214,7 +243,6 @@ export interface ApiRequestOptions {
   _isRetry?: boolean;
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 export const apiRequest = async <T = any>(path: string, options: ApiRequestOptions = {}): Promise<T> => {
   const {
     method = 'GET',
@@ -227,7 +255,8 @@ export const apiRequest = async <T = any>(path: string, options: ApiRequestOptio
     _isRetry = false
   } = options;
 
-  const token = getToken();
+  const auth = captureRequestAuth();
+  const { token } = auth;
   const finalHeaders: Record<string, string> = { Accept: 'application/json', ...headers };
   if (token) finalHeaders.Authorization = `Bearer ${token}`;
 
@@ -271,23 +300,15 @@ export const apiRequest = async <T = any>(path: string, options: ApiRequestOptio
       path.startsWith('/api/auth/refresh');
 
     if (!_isRetry && handleUnauthorized && !isAuthRoute) {
-      try {
-        const refreshedToken = await refreshAccessToken();
-        if (refreshedToken) {
-          return await apiRequest<T>(path, {
-            ...options,
-            _isRetry: true
-          });
-        }
-      } catch {
-        /* Refresh failed, proceed to unauthorized handling */
+      signal?.throwIfAborted();
+      const refreshed = await refreshRequestAuth(auth);
+      signal?.throwIfAborted();
+      if (refreshed && isCurrentRequestAuth(auth)) {
+        return apiRequest<T>(path, { ...options, _isRetry: true });
       }
     }
 
-    if (token && handleUnauthorized) {
-      clearToken();
-      window.dispatchEvent(new CustomEvent('bench:unauthorized'));
-    }
+    if (handleUnauthorized) expireRequestAuth(auth);
   }
 
   if (!response.ok) {
@@ -322,14 +343,14 @@ export interface UploadOptions {
   _isRetry?: boolean;
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 export const uploadWithProgress = async <T = any>(
   path: string,
   formData: FormData,
   options: UploadOptions = {}
 ): Promise<T> => {
   const { onProgress, handleUnauthorized = true, _isRetry = false } = options;
-  const token = getToken();
+  const auth = captureRequestAuth();
+  const { token } = auth;
 
   const attemptUpload = (): Promise<{ status: number; payload: unknown; requestId: string | null }> =>
     new Promise((resolve, reject) => {
@@ -376,15 +397,14 @@ export const uploadWithProgress = async <T = any>(
 
   const { status, payload, requestId } = await attemptUpload();
 
-  if (status === 401 && !_isRetry && handleUnauthorized) {
-    const refreshedToken = await refreshAccessToken().catch(() => null);
-    if (refreshedToken) {
-      return uploadWithProgress<T>(path, formData, { ...options, _isRetry: true });
+  if (status === 401 && handleUnauthorized) {
+    if (!_isRetry) {
+      const refreshed = await refreshRequestAuth(auth);
+      if (refreshed && isCurrentRequestAuth(auth)) {
+        return uploadWithProgress<T>(path, formData, { ...options, _isRetry: true });
+      }
     }
-    if (token) {
-      clearToken();
-      window.dispatchEvent(new CustomEvent('bench:unauthorized'));
-    }
+    expireRequestAuth(auth);
   }
 
   if (status < 200 || status >= 300) {

@@ -307,14 +307,10 @@ async def test_xlsx_preview_truncation_notice_only_when_truncated(monkeypatch):
     from types import SimpleNamespace
     from app.services import chat_uploads
 
-    class FakeUpload:
-        def __init__(self, filename: str, data: bytes):
-            self.filename = filename
-            self.content_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-            self._data = data
+    from fastapi import UploadFile
 
-        async def read(self):
-            return self._data
+    def FakeUpload(filename, data):
+        return UploadFile(BytesIO(data), filename=filename, size=len(data))
 
     monkeypatch.setattr(chat_uploads, "create_gemini_ocr", lambda **kwargs: None)
     monkeypatch.setattr(chat_uploads, "parse_document_bytes", AsyncMock(return_value={

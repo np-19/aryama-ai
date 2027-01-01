@@ -39,11 +39,15 @@ async def run_source_worker_loop(
             user_id = uuid.UUID(str(job.data.get("user_id") or ""))
         except ValueError:
             return
+        # Revisionless legacy deliveries cannot identify their edit. The database
+        # scan republishes outstanding queued/syncing rows after the queue drains.
+        if not job.data.get("revision"):
+            return
         async with AsyncSessionLocal() as db:
             await sync_space_source(
                 db, source_id=str(source_id), user_id=str(user_id),
-                # Each attempt updates the revision, so only guard the initial claim.
-                expected_revision=job.data.get("revision") if not job.attemptsMade else None,
+                expected_revision=job.data["revision"],
+                recover_syncing=bool(job.data.get("recovery")),
                 retry_pending=job.attemptsMade + 1 < job.opts.get("attempts", 1),
             )
 

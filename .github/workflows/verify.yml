@@ -1,0 +1,56 @@
+name: Verify
+on: [push, pull_request]
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ['3.12', '3.14']
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_PASSWORD: fixture
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U postgres" --health-interval 3s --health-timeout 3s --health-retries 20
+      redis:
+        image: redis:7
+        ports: ['6379:6379']
+        options: --health-cmd "redis-cli ping" --health-interval 3s --health-timeout 3s --health-retries 20
+    env:
+      DATABASE_URL: postgresql+asyncpg://postgres:fixture@127.0.0.1:5432/postgres
+      REDIS_URL: redis://127.0.0.1:6379
+      GEMINI_API_KEY: fixture-only
+      JWT_SECRET: fixture-only-not-a-deployment-secret
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install uv==0.13.4
+      - run: uv venv --python "$(which python)" .venv && uv pip sync --require-hashes requirements-dev.txt
+      - run: .venv/bin/python -m compileall -q app sandbox
+      - run: .venv/bin/python -m mypy
+      - run: .venv/bin/python -m app.db.migrate
+      - run: .venv/bin/python -m pytest -q evals
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm --prefix frontend ci
+      - run: npm run check:sizes
+      - run: npm run lint
+      - run: npm run typecheck:frontend
+      - run: npm run test:frontend
+      - run: npm run build:frontend
+      - run: npm --prefix frontend audit --audit-level=high

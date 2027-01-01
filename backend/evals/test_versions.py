@@ -83,7 +83,7 @@ async def open_chat():
         auth = {"Authorization": f"Bearer {reg.json()['access_token']}"}
         try:
             with patch("app.orchestrator.agent.LLMProviderRegistry.get_provider", return_value=provider), \
-                 patch("app.core.queue.enqueue_memory_task", new=AsyncMock(return_value=True)):
+                 patch("app.core.jobs.enqueue_memory_task", new=AsyncMock(return_value=True)):
                 yield Chat(client, auth, provider)
         finally:
             async with AsyncSessionLocal() as db:

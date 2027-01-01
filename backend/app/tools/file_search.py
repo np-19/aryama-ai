@@ -4,7 +4,7 @@ import re
 import uuid
 from typing import List, Dict, Any, Literal, Optional
 from pydantic import BaseModel, Field
-from sqlalchemy import select, or_, func, text, case
+from sqlalchemy import true, select, or_, func, text, case
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.orchestrator.registry import tool_registry
@@ -359,49 +359,42 @@ async def sample_overview_chunks(
         session_id=session_id,
         space_id=space_id,
     )
-    doc_ids = list((await db.scalars(
-        select(Document.id)
+    documents = (
+        select(Document.id, Document.created_at)
         .outerjoin(SpaceSource, Document.source_id == SpaceSource.id)
         .where(base_filter)
-        .order_by(Document.created_at.asc())
+        .order_by(Document.created_at.asc(), Document.id.asc())
         .limit(max_chunks)
-    )).all())
-    if not doc_ids:
-        return []
-
+        .subquery()
+    )
+    opening = (
+        select(DocumentChunk.id, DocumentChunk.chunk_text, DocumentChunk.page_number,
+               DocumentChunk.created_at, DocumentChunk.meta.label("chunk_meta"))
+        .where(DocumentChunk.document_id == documents.c.id)
+        .order_by(DocumentChunk.page_number, DocumentChunk.created_at, DocumentChunk.id)
+        .limit(per_doc_chunks)
+        .lateral()
+    )
+    stmt = (
+        select(opening.c.id, opening.c.chunk_text, opening.c.page_number, opening.c.chunk_meta,
+               Document.filename, Document.source_kind, Document.external_path,
+               Document.canonical_url, Document.meta.label("doc_meta"), SpaceSource.title.label("source_title"))
+        .select_from(documents)
+        .join(Document, Document.id == documents.c.id)
+        .join(opening, true())
+        .outerjoin(SpaceSource, Document.source_id == SpaceSource.id)
+        .order_by(documents.c.created_at, documents.c.id, opening.c.page_number, opening.c.created_at, opening.c.id)
+        .limit(max_chunks)
+    )
     out: List[Dict[str, Any]] = []
     used_chars = 0
-    for doc_id in doc_ids:
-        if len(out) >= max_chunks:
+    for row in (await db.execute(stmt)).all():
+        hit = _format_hit_out(_row_to_hit(row, 1.0))
+        c_len = len(hit["content"])
+        if out and used_chars + c_len > max_total_chars:
             break
-        stmt = (
-            select(
-                DocumentChunk.id,
-                DocumentChunk.chunk_text,
-                DocumentChunk.page_number,
-                DocumentChunk.meta.label("chunk_meta"),
-                Document.filename,
-                Document.source_kind,
-                Document.external_path,
-                Document.canonical_url,
-                Document.meta.label("doc_meta"),
-                SpaceSource.title.label("source_title"),
-            )
-            .join(Document, DocumentChunk.document_id == Document.id)
-            .outerjoin(SpaceSource, Document.source_id == SpaceSource.id)
-            .where(Document.id == doc_id)
-            .order_by(DocumentChunk.page_number.asc(), DocumentChunk.created_at.asc(), DocumentChunk.id.asc())
-            .limit(per_doc_chunks)
-        )
-        for row in (await db.execute(stmt)).fetchall():
-            if len(out) >= max_chunks:
-                break
-            hit = _format_hit_out(_row_to_hit(row, 1.0))
-            c_len = len(hit["content"])
-            if out and used_chars + c_len > max_total_chars:
-                return out
-            used_chars += c_len
-            out.append(hit)
+        used_chars += c_len
+        out.append(hit)
     return out
 
 

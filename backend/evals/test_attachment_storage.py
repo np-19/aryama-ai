@@ -156,7 +156,7 @@ async def test_signed_attachments_are_linked_private_and_deleted(monkeypatch, tm
 
         from app.services.attachment_cleanup import clean_queued_attachments
         fail_delete = False
-        await clean_queued_attachments()
+        await clean_queued_attachments({f"s3:{key}" for key in objects})
         assert not objects
 
 

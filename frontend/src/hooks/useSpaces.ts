@@ -40,19 +40,34 @@ export const useSpaceDetail = (
 ) => {
   const authenticated = useAuthStore(isAuthenticated);
 
-  return useQuery<SpaceDetailResponse, ApiError>({
+  const detail = useQuery<SpaceDetailResponse, ApiError>({
     queryKey: ['space', spaceId],
     queryFn: () => apiRequest<SpaceDetailResponse>(`/api/spaces/${spaceId}`),
     enabled: authenticated && enabled && Boolean(spaceId),
     staleTime: 20 * 1000,
-    refetchInterval: (query) => {
-      const sources = query.state.data?.sources;
-      return Array.isArray(sources) && sources.some((s) => s.status === 'queued' || s.status === 'syncing')
-        ? 2500
-        : false;
-    },
     retry: (count, error) => error?.status !== 401 && error?.status !== 404 && count < 1
   });
+  const sources = detail.data?.sources;
+  const indexing = sources?.some((source) => source.status === 'queued' || source.status === 'syncing');
+  useQuery({
+    queryKey: ['space-source-status', spaceId],
+    enabled: authenticated && enabled && Boolean(spaceId && indexing),
+    refetchInterval: 2500,
+    queryFn: async () => {
+      const status = await apiRequest<Pick<SpaceSource, 'id' | 'status' | 'updated_at'>[]>(
+        `/api/spaces/${spaceId}/source-status`
+      );
+      const previous = new Map(sources?.map((source) => [source.id, source]));
+      if (status.length !== previous.size || status.some((source) => {
+        const prior = previous.get(source.id);
+        return source.status !== prior?.status || source.updated_at !== prior?.updated_at;
+      })) {
+        await detail.refetch();
+      }
+      return status;
+    }
+  });
+  return detail;
 };
 
 export interface CreateSpaceInput {

@@ -556,3 +556,21 @@ async def test_duplicate_tool_call_returns_hint_without_burning_round():
     assert sum(e["type"] == "tool_end" for e in events) == 1
     assert "Already called with the same arguments" in provider.calls[2][-1].content
     assert events[-1]["type"] == "done"
+
+
+async def test_closing_orchestrator_closes_provider_before_saving_stopped_reply():
+    provider = Looping()
+    orch = AgentOrchestrator(db=None, session_id="agent-close-test", user_id=None, provider=provider)
+
+    async def save_reply(**kwargs):
+        assert provider.closed
+        return "stopped-reply"
+
+    with patch.object(orch.turn_persistence, "save_reply", AsyncMock(side_effect=save_reply)) as save:
+        stream = orch.run_stream("generate a reply")
+        while (await anext(stream))["type"] != "token":
+            pass
+        assert not provider.closed
+        await stream.aclose()
+        assert provider.closed
+        save.assert_awaited_once()

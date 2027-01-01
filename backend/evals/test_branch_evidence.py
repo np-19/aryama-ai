@@ -18,4 +18,4 @@ async def test_reconcile_counts_links_and_batches_shared_profiles():
     await refresh_branch_evidence(db, uuid4())
     assert facts[0].evidence_count == 2 and facts[0].is_active
     assert all(f.evidence_count == 0 and not f.is_active for f in facts[1:])
-    assert db.execute.await_count == 2
+    assert db.execute.await_count == 0

@@ -4,7 +4,7 @@ import { useLocation } from 'react-router';
 import { useUIStore } from '../../store/useUIStore';
 import { useChatStore } from '../../store/useChatStore';
 import { useInspectorTimeline } from '../../hooks/useInspectorTimeline';
-import type { InspectorTurn, TimelineMessageLike } from '../../lib/inspector';
+import type { TimelineMessageLike } from '../../lib/inspector';
 import type { ChatMessage } from '../../types/api';
 import { useIsMobile } from '../../hooks/useIsMobile';
 import { INSPECTOR_OVERLAY_QUERY } from '../../lib/constants';

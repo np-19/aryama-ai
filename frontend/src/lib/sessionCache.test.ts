@@ -1,4 +1,4 @@
-import type { QueryClient } from '@tanstack/react-query';
+import { QueryClient } from '@tanstack/react-query';
 import { describe, expect, it } from 'vitest';
 import { writeTurnToCache, type TurnCacheMessageInput } from './sessionCache';
 
@@ -30,6 +30,44 @@ const turn = (overrides: Partial<TurnCacheMessageInput> = {}): TurnCacheMessageI
 });
 
 describe('writeTurnToCache', () => {
+  it('preserves the persisted prompt when a detail fetch wins the race with stream completion', () => {
+    const client = new QueryClient();
+    const key = ['session', 's1'];
+    const persisted = {
+      id: 'user-1', role: 'user', content: 'Question',
+      created_at: '2026-01-01T00:00:00.000Z',
+      metadata: { attachments: [{ id: 'from-server' }] },
+    };
+    client.setQueryData(key, { session: { id: 's1', title: 'Chat' }, messages: [persisted] });
+    const completion = {
+      queryClient: client, sessionId: 's1', newMsg: turn(), text: 'Question', userMsgId: 'user-1',
+    };
+    writeTurnToCache(completion);
+    writeTurnToCache(completion);
+    const result = client.getQueryData<CachedSessionState>(key)!;
+    expect(result.messages.map((message) => message.id)).toEqual(['user-1', 'model-1']);
+    expect(result.messages[0]).toEqual(persisted);
+  });
+
+  it('updates a regenerated reply in place while preserving the active prompt', () => {
+    const client = new QueryClient();
+    const key = ['session', 's1'];
+    client.setQueryData(key, { messages: [
+      { id: 'user-1', role: 'user', content: 'Question' },
+      { id: 'model-1', role: 'model', content: 'Previous answer' },
+    ] });
+    const completion = {
+      queryClient: client, sessionId: 's1', newMsg: turn({ content: 'Regenerated' }),
+      text: 'Question', userMsgId: 'user-1', truncateFromMessageId: 'model-1', skipSaveUserMessage: true,
+    };
+    writeTurnToCache(completion);
+    writeTurnToCache(completion);
+    const result = client.getQueryData<CachedSessionState>(key)!;
+    expect(result.messages.map((message) => [message.id, message.content])).toEqual([
+      ['user-1', 'Question'], ['model-1', 'Regenerated'],
+    ]);
+  });
+
   it('appends the user and model messages to an empty cache', () => {
     const { client, store } = makeQueryClient();
 

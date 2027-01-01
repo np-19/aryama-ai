@@ -28,9 +28,7 @@ import { ListRow } from '../ui/ListRow';
 import { ModelSelector } from './ModelSelector';
 import { ContextUsage } from './ContextUsage';
 import { useContextUsage } from '../../hooks/useContextUsage';
-import {
-  ALL_UPLOAD_ACCEPT, MAX_CHAT_FILE_BYTES, MAX_CHAT_IMAGE_BYTES, MAX_UPLOAD_FILES,
-} from '../../lib/constants';
+import { ALL_UPLOAD_ACCEPT, chatInputLimitError, MAX_CHAT_FILE_BYTES, MAX_CHAT_IMAGE_BYTES, MAX_UPLOAD_FILES } from '../../lib/constants';
 import { compressChatImage } from '../../lib/imageCompression';
 import { formatBytes } from '../../lib/format';
 import { cn } from '../../lib/cn';
@@ -260,6 +258,11 @@ export const ChatComposer = ({
       );
       return;
     }
+    const limitError = chatInputLimitError(text, attachments, authenticated);
+    if (limitError) {
+      toast.error(limitError);
+      return;
+    }
 
     const defaultPrompt =
       attachments.length > 1
@@ -454,7 +457,7 @@ export const ChatComposer = ({
               aria-label="Attach files"
               aria-haspopup="menu"
               aria-expanded={attachMenuOpen}
-              title={`Attach up to ${MAX_UPLOAD_FILES} images (20 MB) or documents (50 MB)`}
+              title={`Attach up to ${MAX_UPLOAD_FILES} files and 64 MiB total (20 MiB per image, 50 MiB per document)`}
               onClick={() => setAttachMenuOpen((open) => !open)}
               disabled={isStreaming}
               className="composer-attach"

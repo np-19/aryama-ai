@@ -1,7 +1,10 @@
 """Stream provider rounds, yielding observations until the turn is terminal."""
 from collections.abc import AsyncIterator
+from contextlib import aclosing
 import json
 import uuid
+
+import anyio
 from typing import Any, Dict, List, Optional
 
 from app.core.config import settings
@@ -84,61 +87,65 @@ async def generate(provider: BaseLLMProvider, executor: ToolExecutor, lifecycle:
             tools=round_tools,
             temperature=0.2
         )
-        async for chunk in llm_stream:
-            if chunk.type == LLMChunkType.TOKEN and chunk.text:
-                observed_output_chars += len(chunk.text)
-                text = history_filter.feed(chunk.text)
-                if not text:
-                    continue
-                text_accumulator.append(text)
-                turn.reasoning.end()
-                full_text.append(text)
-                yield {'type': 'token', 'text': text}
-                chars_since_loop_check += len(text)
-                if chars_since_loop_check >= 400:
-                    chars_since_loop_check = 0
-                    loop_cut = find_loop("".join(text_accumulator))
-                    if loop_cut is not None:
-                        break
-            elif chunk.type == LLMChunkType.REASONING and chunk.text:
-                turn.reasoning.append(chunk.text)
-                observed_output_chars += len(chunk.text)
-                yield {'type': 'reasoning', 'text': chunk.text}
-            elif chunk.type == LLMChunkType.TOOL_START and chunk.tool_call:
-                turn.reasoning.end()
-                t_id = chunk.tool_call.get("id")
-                t_name = chunk.tool_call.get("name", "")
-                if t_id and t_name and t_id not in pre_announced_ids:
-                    pre_announced_ids.add(t_id)
-                    yield {'type': 'tool_start', 'tool': t_name, 'args': {}}
-            elif chunk.type == LLMChunkType.TOOL_DELTA and chunk.tool_call:
-                t_id = chunk.tool_call.get("id") or "svg-stream"
-                svg_frame = extract_streamable_svg(chunk.tool_call.get("partial_args", ""))
-                if svg_frame and last_svg_frames.get(t_id) != svg_frame["code"]:
-                    last_svg_frames[t_id] = svg_frame["code"]
-                    yield {'type': 'ui_stream', 'id': t_id, 'tier': 'svg', 'title': svg_frame['title'], 'code': svg_frame['code']}
-            elif chunk.type == LLMChunkType.TOOL_CALL and chunk.tool_call:
-                turn.reasoning.end()
-                call = chunk.tool_call
-                function_calls.append({
-                    "id": call.get("id") or str(uuid.uuid4()),
-                    "name": call.get("name", ""),
-                    "args": call.get("args", {}),
-                    **{key: call[key] for key in ("gemini_thought_signature", "gemini_call_id") if call.get(key)},
-                })
-            elif chunk.type == LLMChunkType.USAGE and chunk.usage:
-                reported_usage = chunk.usage
-            elif chunk.type == LLMChunkType.DONE:
-                finish_reason = chunk.finish_reason
-            elif chunk.type == LLMChunkType.ERROR:
-                failure = {
-                    "type": "error",
-                    "message": chunk.error if chunk.error_code else f"LLM Generation Error: {chunk.error}",
-                    "code": chunk.error_code or "stream_error",
-                    "retryable": True if chunk.retryable is None else chunk.retryable,
-                    "request_id": lifecycle.request_id,
-                }
-                break
+        try:
+            async for chunk in llm_stream:
+                if chunk.type == LLMChunkType.TOKEN and chunk.text:
+                    observed_output_chars += len(chunk.text)
+                    text = history_filter.feed(chunk.text)
+                    if not text:
+                        continue
+                    text_accumulator.append(text)
+                    turn.reasoning.end()
+                    full_text.append(text)
+                    yield {'type': 'token', 'text': text}
+                    chars_since_loop_check += len(text)
+                    if chars_since_loop_check >= 400:
+                        chars_since_loop_check = 0
+                        loop_cut = find_loop("".join(text_accumulator))
+                        if loop_cut is not None:
+                            break
+                elif chunk.type == LLMChunkType.REASONING and chunk.text:
+                    turn.reasoning.append(chunk.text)
+                    observed_output_chars += len(chunk.text)
+                    yield {'type': 'reasoning', 'text': chunk.text}
+                elif chunk.type == LLMChunkType.TOOL_START and chunk.tool_call:
+                    turn.reasoning.end()
+                    t_id = chunk.tool_call.get("id")
+                    t_name = chunk.tool_call.get("name", "")
+                    if t_id and t_name and t_id not in pre_announced_ids:
+                        pre_announced_ids.add(t_id)
+                        yield {'type': 'tool_start', 'tool': t_name, 'args': {}}
+                elif chunk.type == LLMChunkType.TOOL_DELTA and chunk.tool_call:
+                    t_id = chunk.tool_call.get("id") or "svg-stream"
+                    svg_frame = extract_streamable_svg(chunk.tool_call.get("partial_args", ""))
+                    if svg_frame and last_svg_frames.get(t_id) != svg_frame["code"]:
+                        last_svg_frames[t_id] = svg_frame["code"]
+                        yield {'type': 'ui_stream', 'id': t_id, 'tier': 'svg', 'title': svg_frame['title'], 'code': svg_frame['code']}
+                elif chunk.type == LLMChunkType.TOOL_CALL and chunk.tool_call:
+                    turn.reasoning.end()
+                    call = chunk.tool_call
+                    function_calls.append({
+                        "id": call.get("id") or str(uuid.uuid4()),
+                        "name": call.get("name", ""),
+                        "args": call.get("args", {}),
+                        **{key: call[key] for key in ("gemini_thought_signature", "gemini_call_id") if call.get(key)},
+                    })
+                elif chunk.type == LLMChunkType.USAGE and chunk.usage:
+                    reported_usage = chunk.usage
+                elif chunk.type == LLMChunkType.DONE:
+                    finish_reason = chunk.finish_reason
+                elif chunk.type == LLMChunkType.ERROR:
+                    failure = {
+                        "type": "error",
+                        "message": chunk.error if chunk.error_code else f"LLM Generation Error: {chunk.error}",
+                        "code": chunk.error_code or "stream_error",
+                        "retryable": True if chunk.retryable is None else chunk.retryable,
+                        "request_id": lifecycle.request_id,
+                    }
+                    break
+        finally:
+            with anyio.CancelScope(shield=True):
+                await llm_stream.aclose()
 
         if failure is None and loop_cut is None:
             tail = history_filter.finish()
@@ -183,12 +190,10 @@ async def generate(provider: BaseLLMProvider, executor: ToolExecutor, lifecycle:
 
         if failure is not None:
             await lifecycle.fail()
-            await llm_stream.aclose()
             yield failure
             return
 
         if graceful_wrap_up:
-            await llm_stream.aclose()
             assistant_text = "".join(text_accumulator)
             if not wrap_up_sent:
                 if assistant_text:
@@ -205,7 +210,6 @@ async def generate(provider: BaseLLMProvider, executor: ToolExecutor, lifecycle:
         if loop_cut is not None:
             # The model is repeating itself: stop it, keep the text up to where
             # the loop starts, and save the reply marked as cut off.
-            await llm_stream.aclose()
             final_round_text = "".join(text_accumulator)[:loop_cut]
             prefix = "".join(full_text[:round_text_start])
             final_text = prefix + final_round_text
@@ -228,8 +232,9 @@ async def generate(provider: BaseLLMProvider, executor: ToolExecutor, lifecycle:
             break
 
         before_exec = len(messages)
-        async for event in executor.execute(batch.calls, pre_announced_ids):
-            yield event
+        async with aclosing(executor.execute(batch.calls, pre_announced_ids)) as events:
+            async for event in events:
+                yield event
         if last_context_tokens is not None and len(messages) > before_exec:
             last_context_tokens += sum(
                 estimate_tokens({"content": msg.content, "meta": {"attachments": msg.attachments}})

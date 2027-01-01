@@ -2,10 +2,11 @@ import type { ChatSseEvent } from '../types/api';
 import {
   ApiError,
   apiUrl,
-  clearToken,
-  getToken,
-  setGuestSessionId,
-  refreshAccessToken
+  captureRequestAuth,
+  expireRequestAuth,
+  isCurrentRequestAuth,
+  refreshRequestAuth,
+  setGuestSessionId
 } from './api';
 import { isAbortError } from './errors';
 
@@ -66,7 +67,8 @@ export const streamChatResponse = async ({
   onEvent,
   _isRetry = false
 }: StreamChatResponseOptions): Promise<StreamChatResult> => {
-  const token = getToken();
+  const auth = captureRequestAuth();
+  const { token } = auth;
   const userTimezone =
     typeof Intl !== 'undefined' && Intl.DateTimeFormat
       ? Intl.DateTimeFormat().resolvedOptions().timeZone
@@ -133,31 +135,28 @@ export const streamChatResponse = async ({
 
   if (response.status === 401 && token) {
     if (!_isRetry) {
-      try {
-        const refreshedToken = await refreshAccessToken();
-        if (refreshedToken) {
-          return await streamChatResponse({
-            prompt,
-            sessionId,
-            spaceId,
-            temporaryMemory,
-            model,
-            thinking,
-            attachments,
-            truncateFromMessageId,
-            skipSaveUserMessage,
-            isRetry,
-            signal,
-            onEvent,
-            _isRetry: true
-          });
-        }
-      } catch {
-        /* Refresh failed, proceed to unauthorized */
+      signal?.throwIfAborted();
+      const refreshed = await refreshRequestAuth(auth);
+      signal?.throwIfAborted();
+      if (refreshed && isCurrentRequestAuth(auth)) {
+        return streamChatResponse({
+          prompt,
+          sessionId,
+          spaceId,
+          temporaryMemory,
+          model,
+          thinking,
+          attachments,
+          truncateFromMessageId,
+          skipSaveUserMessage,
+          isRetry,
+          signal,
+          onEvent,
+          _isRetry: true
+        });
       }
     }
-    clearToken();
-    window.dispatchEvent(new CustomEvent('bench:unauthorized'));
+    expireRequestAuth(auth);
   }
 
   if (!response.ok) {

@@ -33,6 +33,20 @@ async def list_space_sources(
     return [_serialize_source(r) for r in rows]
 
 
+@router.get("/{space_id}/source-status")
+async def get_source_status(
+    space_id: str,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    space = await _get_owned_space(space_id, current_user.id, db)
+    rows = await db.execute(
+        select(SpaceSource.id, SpaceSource.status, SpaceSource.updated_at)
+        .where(SpaceSource.space_id == space.id, SpaceSource.user_id == current_user.id)
+    )
+    return [{"id": str(row.id), "status": row.status, "updated_at": row.updated_at.isoformat()} for row in rows]
+
+
 @router.post("/{space_id}/sources")
 async def create_space_source(
     space_id: str,

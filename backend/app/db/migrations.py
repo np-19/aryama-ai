@@ -123,16 +123,10 @@ async def ensure_memory_v2_schema(conn) -> None:
             await conn.execute(text(f"ALTER TABLE {tbl} ALTER COLUMN embedding TYPE halfvec(1024) USING embedding::halfvec(1024);"))
         
         # Ensure STORAGE EXTERNAL
-        try:
-            await conn.execute(text(f"ALTER TABLE {tbl} ALTER COLUMN embedding SET STORAGE EXTERNAL;"))
-        except Exception:
-            pass
+        await conn.execute(text(f"ALTER TABLE {tbl} ALTER COLUMN embedding SET STORAGE EXTERNAL;"))
 
     for tbl in ["memory_tombstones", "episode_summaries"]:
-        try:
-            await conn.execute(text(f"ALTER TABLE {tbl} ALTER COLUMN embedding SET STORAGE EXTERNAL;"))
-        except Exception:
-            pass
+        await conn.execute(text(f"ALTER TABLE {tbl} ALTER COLUMN embedding SET STORAGE EXTERNAL;"))
 
     # 9. Backfills
     # Backfill messages.user_id
@@ -224,10 +218,7 @@ async def ensure_memory_v2_schema(conn) -> None:
         "CREATE INDEX IF NOT EXISTS idx_conflicts_user ON memory_conflicts (user_id);"
     ]
     for idx_sql in indexes:
-        try:
-            await conn.execute(text(idx_sql))
-        except Exception as e:
-            logger.warning(f"Index creation note ({idx_sql[:50]}...): {e}")
+        await conn.execute(text(idx_sql))
 
     await ensure_multi_source_schema(conn)
     await ensure_space_progress_schema(conn)
@@ -299,10 +290,7 @@ async def ensure_multi_source_schema(conn) -> None:
         "CREATE INDEX IF NOT EXISTS ix_documents_source_path ON documents (source_id, external_path) WHERE source_id IS NOT NULL;",
     ]
     for idx_sql in v5_indexes:
-        try:
-            await conn.execute(text(idx_sql))
-        except Exception as e:
-            logger.warning(f"v5 index note ({idx_sql[:50]}...): {e}")
+        await conn.execute(text(idx_sql))
 
     # Backfill legacy Space documents into space_sources
     import json
@@ -314,8 +302,8 @@ async def ensure_multi_source_schema(conn) -> None:
     for doc in legacy_rows:
         inserted = (await conn.execute(
             text("""
-                INSERT INTO space_sources (user_id, space_id, kind, title, config, status, item_count, last_synced_at, created_at, updated_at)
-                VALUES (:user_id, :space_id, 'file', :title, CAST(:config AS jsonb), 'ready', 1, :created_at, :created_at, :created_at)
+                INSERT INTO space_sources (id, user_id, space_id, kind, title, config, status, item_count, last_synced_at, created_at, updated_at)
+                VALUES (gen_random_uuid(), :user_id, :space_id, 'file', :title, CAST(:config AS jsonb), 'ready', 1, :created_at, :created_at, :created_at)
                 RETURNING id
             """),
             {
@@ -343,10 +331,7 @@ async def ensure_multi_source_schema(conn) -> None:
         "ALTER TABLE provider_connections ALTER COLUMN id SET DEFAULT gen_random_uuid(), ALTER COLUMN models SET DEFAULT '[]'::jsonb",
     ]
     for stmt in default_statements:
-        try:
-            await conn.execute(text(stmt))
-        except Exception:
-            pass
+        await conn.execute(text(stmt))
 
 
 async def ensure_space_progress_schema(conn) -> None:

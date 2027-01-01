@@ -3,8 +3,48 @@ import asyncio
 from dataclasses import dataclass
 import re
 from typing import Any, Dict, List, Literal, Optional
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 import httpx
+
+MAX_REPO_FILE_BYTES = 1024 * 1024
+
+IGNORED_DIRS = frozenset({
+    "node_modules", ".git", "dist", "build", ".next", ".nuxt", "vendor",
+    "__pycache__", ".venv", "venv", "coverage", ".turbo", ".cache", "target",
+})
+
+IGNORED_FILENAMES = frozenset({
+    "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "bun.lockb",
+    "cargo.lock", "poetry.lock", "go.sum", "composer.lock", "gemfile.lock",
+})
+
+BINARY_EXTS = frozenset({
+    "png", "jpg", "jpeg", "gif", "webp", "ico", "bmp", "tiff", "svg",
+    "pdf", "zip", "tar", "gz", "bz2", "xz", "7z", "rar",
+    "woff", "woff2", "ttf", "otf", "eot",
+    "mp3", "mp4", "wav", "ogg", "webm", "mov", "avi",
+    "exe", "dll", "so", "dylib", "bin", "wasm", "pyc", "class", "o", "a",
+    "sqlite", "db", "DS_Store",
+})
+
+
+def should_index_repo_path(file_path: str, size: int = 0, path_prefix: str = "") -> bool:
+    if not file_path or size > MAX_REPO_FILE_BYTES:
+        return False
+    clean_prefix = path_prefix.strip("/")
+    if clean_prefix and file_path != clean_prefix and not file_path.startswith(f"{clean_prefix}/"):
+        return False
+    parts = file_path.split("/")
+    for part in parts[:-1]:
+        if part in IGNORED_DIRS:
+            return False
+    filename = parts[-1]
+    if filename.lower() in IGNORED_FILENAMES:
+        return False
+    ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+    if ext and ext in BINARY_EXTS:
+        return False
+    return True
 
 _OWNER_REPO_SEG_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 _LINE_FRAG_RE = re.compile(r"^L(\d+)(?:-L?(\d+))?$", re.IGNORECASE)
@@ -55,8 +95,8 @@ def parse_github_url(raw: str) -> Optional[ParsedGitHubUrl]:
     host = (parsed.hostname or "").lower()
     if parsed.scheme not in ("http", "https") or host not in ("github.com", "www.github.com", "raw.githubusercontent.com"):
         return None
-    segs = [s for s in parsed.path.split("/") if s]
-    if len(segs) < 2:
+    segs = [unquote(s) for s in parsed.path.split("/") if s]
+    if len(segs) < 2 or any(s in (".", "..") or "/" in s or "\\" in s or "\x00" in s for s in segs):
         return None
     owner, repo = segs[0], re.sub(r"\.git$", "", segs[1], flags=re.IGNORECASE)
     if not _valid_owner_repo(owner, repo):
@@ -174,8 +214,9 @@ async def fetch_github_url_async(
         if parsed.kind in ("blob", "raw"):
             cands = [(parsed.ref, parsed.path)]
             if parsed.kind == "blob" and "/" in parsed.path:
-                h, t = parsed.path.split("/", 1)
-                cands.append((f"{parsed.ref}/{h}", t))
+                parts = parsed.path.split("/")
+                for split_idx in range(1, min(3, len(parts))):
+                    cands.append((f"{parsed.ref}/{'/'.join(parts[:split_idx])}", "/".join(parts[split_idx:])))
             status = 404
             for ref, fpath in cands:
                 ep = "/".join(quote(s, safe="") for s in fpath.split("/"))

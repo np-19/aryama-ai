@@ -257,22 +257,10 @@ export interface BuildInspectorTimelineInput {
   activeContextWindow?: number;
 }
 
-export const buildInspectorTimeline = ({
-  messages = [],
-  isStreaming = false,
-  activePrompt = '',
-  streamingContent = '',
-  currentTools = [],
-  currentImages = [],
-  currentMemoriesUsed = [],
-  currentUsage = null,
-  activeAttachments = [],
-  attachments = [],
-  activeAttachment = null,
-  imageAttachment = null,
-  selectedModel = null,
-  activeContextWindow = 1048576
-}: BuildInspectorTimelineInput): InspectorTimeline => {
+export function buildInspectorHistory(
+  messages: NonNullable<BuildInspectorTimelineInput['messages']>,
+  activeContextWindow: number,
+) {
   const turns: InspectorTurn[] = [];
   let turnCount = 0;
   let runningChars = 0;
@@ -331,6 +319,29 @@ export const buildInspectorTimeline = ({
       if (modelMsg) i += 1;
     }
   }
+
+  return { turns, runningChars };
+}
+
+export const buildInspectorTimeline = ({
+  messages = [],
+  isStreaming = false,
+  activePrompt = '',
+  streamingContent = '',
+  currentTools = [],
+  currentImages = [],
+  currentMemoriesUsed = [],
+  currentUsage = null,
+  activeAttachments = [],
+  attachments = [],
+  activeAttachment = null,
+  imageAttachment = null,
+  selectedModel = null,
+  activeContextWindow = 1048576
+}: BuildInspectorTimelineInput, history = buildInspectorHistory(messages, activeContextWindow)): InspectorTimeline => {
+  const turns = [...history.turns];
+  const { runningChars } = history;
+
 
   const hasLiveTurn =
     isStreaming ||

@@ -15,6 +15,7 @@ from sqlalchemy.orm.attributes import flag_modified
 from app.api.auth import get_current_user
 from app.api.space_access import _get_owned_space
 from app.core.jobs import enqueue_file_index
+from app.db.chat_history import accessible_file
 from app.db.database import get_db
 from app.db.models import Document, Message, Session as DbSession, Space, SpaceSource, StoredFile, User
 from app.services.attachment_cleanup import clean_queued_attachments, queue_attachment_cleanup
@@ -173,7 +174,7 @@ async def list_files(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    filters = [StoredFile.user_id == current_user.id]
+    filters = [accessible_file(current_user.id)]
     if origin != "all":
         filters.append(StoredFile.origin == origin)
     if space_id is not None:
@@ -217,16 +218,19 @@ async def download_user_file(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    sf = await db.scalar(
-        select(StoredFile).where(StoredFile.id == file_id, StoredFile.user_id == current_user.id)
-    )
-    if not sf:
+    row = (await db.execute(
+        select(StoredFile, DbSession.temporary_until)
+        .outerjoin(DbSession, DbSession.id == StoredFile.session_id)
+        .where(StoredFile.id == file_id, accessible_file(current_user.id))
+    )).one_or_none()
+    if not row:
         raise HTTPException(status_code=404, detail="File not found")
+    sf, expires_at = row
 
     try:
         backend, key = split_storage_key(sf.storage_key)
         if backend == "s3":
-            return JSONResponse({"url": await download_url(key)}, headers={"Cache-Control": "private, no-store"})
+            return JSONResponse({"url": await download_url(key, expires_at)}, headers={"Cache-Control": "private, no-store"})
         path = local_attachment_path(key)
         if not await asyncio.to_thread(path.is_file):
             raise FileNotFoundError
@@ -276,7 +280,7 @@ async def save_file_to_space(
     db: AsyncSession = Depends(get_db),
 ):
     sf = await db.scalar(
-        select(StoredFile).where(StoredFile.id == file_id, StoredFile.user_id == current_user.id)
+        select(StoredFile).where(StoredFile.id == file_id, accessible_file(current_user.id))
     )
     if not sf:
         raise HTTPException(status_code=404, detail="File not found")

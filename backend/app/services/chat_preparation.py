@@ -9,7 +9,7 @@ from typing import List
 import anyio
 from fastapi import HTTPException, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import desc, select, update
+from sqlalchemy import case, desc, func, select, update
 
 from app.db.database import AsyncSessionLocal
 from app.db.models import Session as DbSession, Message, StoredFile, User, Space, UserPreference, ChatTurnLease
@@ -35,7 +35,10 @@ from app.providers.base import BaseLLMProvider
 from app.providers.catalog import ModelSpec
 
 from app.services.chat_uploads import (
-    _apply_non_vision_image_ocr, _read_uploads, resolve_existing_attachments,
+    PendingChatDocument, _apply_non_vision_image_ocr, _read_uploads, resolve_existing_attachments,
+)
+from app.services.chat_input_limits import (
+    MAX_CHAT_ATTACHMENT_BYTES, MAX_CHAT_IMAGE_BYTES, prepend_attachment_context, validate_chat_input,
 )
 
 
@@ -64,7 +67,7 @@ async def _pending_uploads():
 
 async def _store_chat_uploads(db, user_id, session_id, images, documents, *, stored: list[dict], linked_docs: list[dict] = ()):
     new_images = [img for img in images if not img.get("existing_file")]
-    add_bytes = sum(img.get("size", len(img["bytes"])) for img in new_images) + sum(len(entry[1]) for entry in documents)
+    add_bytes = sum(len(img["bytes"]) for img in new_images) + sum(doc.size for doc in documents)
     add_files = len(new_images) + len(documents)
     if add_files > 0:
         await assert_storage_quota(db, user_id, add_bytes=add_bytes, add_files=add_files)
@@ -109,14 +112,12 @@ async def _store_chat_uploads(db, user_id, session_id, images, documents, *, sto
         stored.append(meta)
     for item in linked_docs:
         stored.append(item)
-    for doc_entry in documents:
-        if len(doc_entry) == 3:
-            filename, data, parsed_doc = doc_entry
-        else:
-            filename, data = doc_entry
-            parsed_doc = None
+    for pending in documents:
+        data = await pending.upload.read(pending.size + 1)
+        if len(data) != pending.size:
+            raise HTTPException(400, "The attachment changed while preparing the message.")
         doc = await ingest_scoped_document(
-            db, user_id, filename, data, session_id=session_id, parsed=parsed_doc
+            db, user_id, pending.filename, data, session_id=session_id, parsed=pending.parsed
         )
         meta = {"id": str(doc.id), "filename": doc.filename, "size": len(data),
                 "is_image": False, "storage_key": doc.storage_key}
@@ -140,14 +141,41 @@ async def _store_chat_uploads(db, user_id, session_id, images, documents, *, sto
         )
         created_file_ids.append(doc.id)
         stored.append(meta)
+        del data
     return stored, created_file_ids
 
 
 def _reuse_edited_prompt(old_content, old_meta, new_prompt):
     display = (old_meta or {}).get("display_content")
     if isinstance(display, str) and old_content.endswith(f"\n\n{display}"):
-        return old_content.removesuffix(f"\n\n{display}") + f"\n\n{new_prompt}"
+        return prepend_attachment_context([old_content.removesuffix(f"\n\n{display}")], new_prompt)
     return new_prompt
+
+
+async def load_model_history(db, session_id, before, summary_until=None):
+    messages = select(Message.role, Message.content, Message.meta, Message.created_at).where(
+        Message.session_id == session_id, Message.is_active.is_(True),
+        Message.created_at < before, Message.role.in_(("user", "model", "assistant")),
+    )
+    if summary_until is None:
+        statement = messages.order_by(Message.created_at.asc())
+    else:
+        # Preserve the recent context used by retrieval and attachment hints. Older
+        # compacted replies still reserve their ordinal and retain saved tool data.
+        ranked = messages.add_columns(
+            func.row_number().over(order_by=(Message.created_at.desc(), Message.id.desc())).label("recency"),
+        ).subquery()
+        full = (ranked.c.created_at > summary_until) | (ranked.c.recency <= 12)
+        statement = select(
+            ranked.c.role, case((full, ranked.c.content), else_="").label("content"),
+            case((full, ranked.c.meta), (ranked.c.role != "user",
+                 func.jsonb_build_object("tools", ranked.c.meta["tools"]))).label("meta"),
+            ranked.c.created_at,
+        ).order_by(ranked.c.recency.desc())
+    return [
+        {"role": row.role, "content": row.content, "meta": row.meta or {}, "created_at": row.created_at}
+        for row in (await db.execute(statement)).all()
+    ]
 
 
 @dataclass
@@ -160,7 +188,7 @@ class PreparedChat:
     model_spec: ModelSpec | None
     supports_vision: bool
     image_items: list[dict]
-    pending_docs: list[tuple]
+    pending_docs: list[PendingChatDocument]
     ocr_fn: Callable | None
     ocr_image_texts: list[tuple[str, str]]
     has_uploads: bool
@@ -176,21 +204,26 @@ class PreparedChat:
     saved_user_msg_id: str | None = None
     remembered_preferences: dict = field(default_factory=dict)
     history: list[dict] = field(default_factory=list)
+    history_summary: tuple[str, datetime | None] | None = None
     lease_id: uuid.UUID = field(default_factory=uuid.uuid4)
     all_user_att_metas: list[dict] = field(default_factory=list)
     memory_excluded: bool = False
 
 
-async def _restore_attachments(chat: PreparedChat, metadata: dict | None, *, edited_content: str | None = None):
+async def _restore_attachments(db, user_id, chat: PreparedChat, metadata: dict | None, *, edited_content: str | None = None):
     """Reuse the original upload and OCR context on edits and regenerations."""
     chat.all_user_att_metas = attachments_from(metadata)
     if edited_content is None and chat.image_items:
+        validate_chat_input(chat.prompt, len(chat.image_items) if chat.supports_vision else 0, chat.model_spec)
         return
-    chat.image_items = await load_attached_images(metadata)
+    chat.image_items = await load_attached_images(
+        metadata, user_id=user_id, db=db, max_file_bytes=MAX_CHAT_IMAGE_BYTES, max_total_bytes=MAX_CHAT_ATTACHMENT_BYTES,
+    )
     if edited_content is not None:
         chat.prompt = _reuse_edited_prompt(edited_content, metadata, chat.prompt)
     if not chat.supports_vision and chat.image_items and "[Attached image OCR:" not in chat.prompt:
         chat.prompt, _ = await _apply_non_vision_image_ocr(chat.prompt, chat.image_items, chat.ocr_fn)
+    validate_chat_input(chat.prompt, len(chat.image_items) if chat.supports_vision else 0, chat.model_spec)
 
 
 async def prepare_chat(
@@ -208,9 +241,12 @@ async def prepare_chat(
     if current_user and existing_ids:
         prompt, linked_doc_metas = await resolve_existing_attachments(
             db, current_user.id, existing_ids, prompt, image_items, ocr_fn,
+            remaining_bytes=MAX_CHAT_ATTACHMENT_BYTES - sum(len(img["bytes"]) for img in image_items)
+            - sum(doc.size for doc in pending_docs),
         )
         if not (raw_display_prompt or "").strip() and not skip_save_user_message:
             raw_display_prompt = "Describe this image." if image_items and not linked_doc_metas else "Analyze this attached document."
+            prompt += raw_display_prompt
     # Apply a Space default before the remembered account choice when the composer
     # did not explicitly pick a model. Verify saved choices still exist.
     explicit_model = model is not None
@@ -245,6 +281,9 @@ async def prepare_chat(
     ocr_image_texts: List[tuple[str, str]] = []
     if not supports_vision and image_items:
         prompt, ocr_image_texts = await _apply_non_vision_image_ocr(prompt, image_items, ocr_fn)
+    if prompt != raw_display_prompt and prompt.endswith(f"\n\n{raw_display_prompt}"):
+        prompt = prepend_attachment_context([prompt.removesuffix(f"\n\n{raw_display_prompt}")], raw_display_prompt)
+    validate_chat_input(prompt, len(image_items) if supports_vision else 0, model_spec)
 
     chat = PreparedChat(
         prompt=prompt, raw_display_prompt=raw_display_prompt, model=model, thinking=thinking,
@@ -260,6 +299,7 @@ async def prepare_chat(
         else:
             await _prepare_guest(db, chat, session_id, truncate_from_message_id, skip_save_user_message)
         await db.commit()
+    chat.pending_docs.clear()
     return chat
 
 
@@ -364,14 +404,19 @@ async def _prepare_account(
         if truncate_from_message_id and truncate_from_message_id != chat.regenerate_message_id:
             raise HTTPException(status_code=409, detail="The latest reply changed. Refresh the chat and try again.")
         chat.saved_user_msg_id = str(existing_turn_msg.id)
-        chat.prompt = existing_turn_msg.content
-        await _restore_attachments(chat, existing_turn_msg.meta)
+        display = (existing_turn_msg.meta or {}).get("display_content")
+        chat.prompt = (
+            _reuse_edited_prompt(existing_turn_msg.content, existing_turn_msg.meta, display)
+            if isinstance(display, str) and existing_turn_msg.content.endswith(f"\n\n{display}")
+            else existing_turn_msg.content
+        )
+        await _restore_attachments(db, current_user.id, chat, existing_turn_msg.meta)
     else:
         # Persist the prompt and its file references together before streaming.
         reused_attachments = bool(edited_msg and not chat.has_uploads)
         created_file_ids: list[uuid.UUID] = []
         if reused_attachments:
-            await _restore_attachments(chat, edited_msg.meta, edited_content=edited_msg.content)
+            await _restore_attachments(db, current_user.id, chat, edited_msg.meta, edited_content=edited_msg.content)
         else:
             chat.all_user_att_metas, created_file_ids = await _store_chat_uploads(
                 db, current_user.id, session.id, chat.image_items, chat.pending_docs,
@@ -430,21 +475,11 @@ async def _prepare_account(
             )
         chat.saved_user_msg_id = str(new_user_msg.id)
 
-    # Fetch prior message history from Postgres (excluding current turn message)
-    msg_stmt = (
-        select(Message)
-        .where(
-            (Message.session_id == session.id) & (Message.is_active.is_(True)) &
-            (Message.created_at < (existing_turn_msg or new_user_msg).created_at)
-        )
-        .order_by(Message.created_at.asc())
+    summary_until = session.context_summary_until if session.context_summary else None
+    chat.history_summary = (session.context_summary, summary_until) if summary_until else ("", None)
+    chat.history = await load_model_history(
+        db, session.id, (existing_turn_msg or new_user_msg).created_at, summary_until,
     )
-    msg_res = await db.execute(msg_stmt)
-    chat.history = [
-        {"role": m.role, "content": m.content, "meta": m.meta or {}, "created_at": m.created_at}
-        for m in msg_res.scalars().all()
-        if m.role in ["user", "model", "assistant"]
-    ]
     db.add(ChatTurnLease(
         session_id=session.id, prompt_id=uuid.UUID(chat.saved_user_msg_id), lease_id=chat.lease_id,
         owns_prompt=existing_turn_msg is None,

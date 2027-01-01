@@ -52,7 +52,15 @@ async def _handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWri
             if not header_line or header_line in (b"\r\n", b"\n"):
                 break
 
-        if path in {"/health", "/"}:
+        if path == "/ready" and method in {"GET", "HEAD"}:
+            from app.core.queue import get_redis_client
+            try:
+                await asyncio.wait_for(get_redis_client().ping(), timeout=1)
+                payload = _format_response("200 OK", b'{"queue":"reachable"}', head_only=method == "HEAD")
+            except Exception:
+                payload = _format_response("503 Service Unavailable", b'{"queue":"unavailable"}',
+                                           head_only=method == "HEAD")
+        elif path in {"/health", "/"}:
             if method == "GET":
                 payload = _format_response("200 OK", _HEALTH_BODY)
             elif method == "HEAD":
@@ -81,7 +89,7 @@ async def _handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWri
 async def start_worker_health_server(
     host: str = "0.0.0.0",
     port: int = 8000,
-) -> asyncio.AbstractServer:
+) -> asyncio.Server:
     """Start the worker health HTTP server on the given host and port."""
     return await asyncio.start_server(_handle_client, host, port)
 

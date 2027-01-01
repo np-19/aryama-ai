@@ -1,6 +1,6 @@
 """Gemini requires the original function-part signature in a follow-up request."""
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 from google.genai import types
 
@@ -25,7 +25,11 @@ async def test_signed_parallel_calls_and_matching_responses():
     provider = object.__new__(GeminiProvider)
     provider.model_name = "gemini-test"
     provider.supports_thinking = False
-    provider.client = SimpleNamespace(aio=SimpleNamespace(models=SimpleNamespace(generate_content_stream=response)))
+    client = MagicMock()
+    client.__enter__.return_value.aio.__aenter__.return_value = SimpleNamespace(
+        models=SimpleNamespace(generate_content_stream=response),
+    )
+    provider._create_client = lambda: client
     calls = [chunk.tool_call async for chunk in provider.stream_chat([], "Test")
              if chunk.type == LLMChunkType.TOOL_CALL]
     for i, call in enumerate(calls):
@@ -70,8 +74,40 @@ async def test_gemini_retries_startup_without_replaying_a_partial_stream(monkeyp
     provider.model_name = "gemini-test"
     provider.api_key = None
     provider.supports_thinking = False
-    provider.client = SimpleNamespace(aio=SimpleNamespace(models=SimpleNamespace(generate_content_stream=response)))
+    client = MagicMock()
+    client.__enter__.return_value.aio.__aenter__.return_value = SimpleNamespace(
+        models=SimpleNamespace(generate_content_stream=response),
+    )
+    provider._create_client = lambda: client
     chunks = [chunk async for chunk in provider.stream_chat([], "Test")]
     assert [chunk.type for chunk in chunks] == [LLMChunkType.TOKEN, LLMChunkType.ERROR]
     assert calls == 3
     assert [call.args[0] for call in sleep.await_args_list] == [0.375, 0.75]
+
+
+async def test_gemini_closes_stream_and_client_when_consumer_stops():
+    closed = []
+
+    async def response(**kwargs):
+        async def stream():
+            try:
+                yield SimpleNamespace(candidates=[SimpleNamespace(
+                    content=types.Content(role="model", parts=[types.Part.from_text(text="partial")]),
+                )])
+            finally:
+                closed.append("stream")
+        return stream()
+
+    provider = object.__new__(GeminiProvider)
+    provider.model_name = "gemini-test"
+    provider.supports_thinking = False
+    client = MagicMock()
+    aio = client.__enter__.return_value.aio
+    aio.__aenter__.return_value = SimpleNamespace(models=SimpleNamespace(generate_content_stream=response))
+    aio.__aexit__.side_effect = lambda *_: closed.append("client")
+    provider._create_client = lambda: client
+    stream = provider.stream_chat([], "Test")
+    assert (await anext(stream)).text == "partial"
+    await stream.aclose()
+    assert closed == ["stream", "client"]
+    client.__exit__.assert_called_once()

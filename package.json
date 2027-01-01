@@ -9,7 +9,7 @@
     "build:backend": "cd backend && .venv/bin/python -m compileall -q app sandbox",
     "build:frontend": "cd frontend && npm run build",
     "build": "npm run build:backend && npm run build:frontend",
-    "typecheck:backend": "npm run build:backend",
+    "typecheck:backend": "cd backend && .venv/bin/python -m mypy",
     "typecheck:frontend": "npm --prefix frontend run typecheck",
     "typecheck": "npm run typecheck:backend && npm run typecheck:frontend",
     "test:backend": "cd backend && .venv/bin/python -m pytest evals/",

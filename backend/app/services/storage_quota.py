@@ -1,9 +1,8 @@
 """Per-user storage quota enforcement and unified StoredFile ledger operations."""
 
 import uuid
-from datetime import datetime, timezone
 
-from sqlalchemy import delete, func, select, text
+from sqlalchemy import delete, func, literal, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -57,35 +56,28 @@ async def get_user_storage_summary(db: AsyncSession, user_id: uuid.UUID) -> dict
     used_bytes = 0
     file_count = 0
 
-    rows = (await db.execute(
-        select(
-            StoredFile.origin,
-            func.coalesce(func.sum(StoredFile.size_bytes), 0),
-            func.count(StoredFile.id),
-        )
-        .where(StoredFile.user_id == user_id)
-        .group_by(StoredFile.origin)
-    )).all()
-    for origin, total_bytes, cnt in rows:
-        b = int(total_bytes or 0)
-        c = int(cnt or 0)
+    # A completion swaps a pending reservation for a stored file atomically.
+    # Read both sides in the same statement snapshot, even at READ COMMITTED.
+    stored = select(
+        StoredFile.origin, func.sum(StoredFile.size_bytes), func.count(StoredFile.id),
+    ).where(StoredFile.user_id == user_id).group_by(StoredFile.origin)
+    pending = select(
+        literal(None), func.sum(SpaceFileUpload.size), func.count(SpaceFileUpload.id),
+    ).where(
+        SpaceFileUpload.user_id == user_id,
+        SpaceFileUpload.completed.is_(False),
+        SpaceFileUpload.expires_at > func.statement_timestamp(),
+    )
+    pending_bytes = pending_count = 0
+    for origin, total_bytes, cnt in (await db.execute(stored.union_all(pending))).all():
+        b, c = int(total_bytes or 0), int(cnt)
+        if origin is None:
+            pending_bytes, pending_count = b, c
+            continue
         used_bytes += b
         file_count += c
         if origin in by_origin:
             by_origin[origin] = {"bytes": b, "count": c}
-
-    pending_row = (await db.execute(
-        select(
-            func.coalesce(func.sum(SpaceFileUpload.size), 0),
-            func.count(SpaceFileUpload.id),
-        ).where(
-            SpaceFileUpload.user_id == user_id,
-            SpaceFileUpload.completed.is_(False),
-            SpaceFileUpload.expires_at > datetime.now(timezone.utc),
-        )
-    )).one()
-    pending_bytes = int(pending_row[0] or 0)
-    pending_count = int(pending_row[1] or 0)
 
     return {
         "used_bytes": used_bytes,

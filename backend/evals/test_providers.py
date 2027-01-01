@@ -3,6 +3,7 @@ import json
 
 import pytest
 from unittest.mock import patch
+from app.providers.models import LLMChunkType
 from app.providers import (
     LLMProviderRegistry,
     GeminiProvider,
@@ -212,7 +213,7 @@ async def test_openai_provider_pairs_assistant_tool_calls_and_tool_results():
         LLMMessage(role=Role.TOOL, content="42", name="calculator", tool_call_id="c1"),
     ]
     with patch("app.providers.openai_provider.httpx.AsyncClient",
-               _make_mock_stream_client(["data: [DONE]"], requests)):
+               _make_mock_stream_client(["data:[DONE]"], requests)):
         async for _ in provider.stream_chat(messages, "System prompt"):
             pass
 
@@ -227,7 +228,6 @@ async def test_openai_provider_pairs_assistant_tool_calls_and_tool_results():
 
 @pytest.mark.asyncio
 async def test_openai_provider_reports_in_stream_errors(caplog):
-    from app.providers.models import LLMChunkType
 
     provider = OpenAICompatibleProvider(
         "openai-gpt-test", "gpt-test", api_key="test-secret",
@@ -246,7 +246,6 @@ async def test_openai_provider_reports_in_stream_errors(caplog):
 
 @pytest.mark.asyncio
 async def test_openai_provider_times_out_on_keepalives_without_progress(caplog):
-    from app.providers.models import LLMChunkType
 
     async def keepalives():
         while True:
@@ -268,7 +267,6 @@ async def test_openai_provider_times_out_on_keepalives_without_progress(caplog):
 
 @pytest.mark.asyncio
 async def test_openai_provider_handles_explicit_null_sse_fields():
-    from app.providers.models import LLMChunkType
 
     sse_lines = [
         'data: {"id":"1","choices":[{"index":0,"delta":{"role":"assistant","content":"","reasoning_content":null,"tool_calls":null},"finish_reason":null}],"usage":null}',
@@ -299,7 +297,6 @@ async def test_openai_provider_handles_explicit_null_sse_fields():
 
 @pytest.mark.asyncio
 async def test_openai_provider_handles_omitted_optional_sse_fields():
-    from app.providers.models import LLMChunkType
 
     sse_lines = [
         'data: {"id":"1","choices":[{"index":0,"delta":{"content":"Hello","role":"assistant"},"finish_reason":null}]}',
@@ -325,7 +322,6 @@ async def test_openai_provider_handles_omitted_optional_sse_fields():
 
 @pytest.mark.asyncio
 async def test_openai_provider_handles_tool_calls_with_partial_null_fields():
-    from app.providers.models import LLMChunkType
 
     sse_lines = [
         'data: {"id":"1","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_abc","function":{"name":"calc","arguments":"{\\"x\\":"}}]}}]}',
@@ -359,7 +355,6 @@ async def test_openai_provider_handles_tool_calls_with_partial_null_fields():
     ["search_", "web", "search_web"],
 ])
 async def test_openai_provider_keeps_one_name_for_each_streamed_tool_call(name_chunks):
-    from app.providers.models import LLMChunkType
 
     declared = LLMToolDeclaration(name="search_web", description="Search", parameters={"type": "object"})
     parts = ['{"query":', '"cricket score"}']
@@ -387,7 +382,6 @@ async def test_provider_http_errors_log_safe_status_and_model(adapter, caplog):
     import httpx
 
     from app.providers.anthropic_provider import AnthropicProvider
-    from app.providers.models import LLMChunkType
 
     class Rejected:
         status_code = 429
@@ -412,7 +406,10 @@ async def test_provider_http_errors_log_safe_status_and_model(adapter, caplog):
             code = 429
 
         models = SimpleNamespace(generate_content_stream=AsyncMock(side_effect=RateLimit("secret-token")))
-        provider.client = SimpleNamespace(aio=SimpleNamespace(models=models))
+        from unittest.mock import MagicMock
+        client = MagicMock()
+        client.__enter__.return_value.aio.__aenter__.return_value = SimpleNamespace(models=models)
+        provider._create_client = lambda: client
         chunks = [chunk async for chunk in provider.stream_chat([], "")]
     else:
         class Client(Rejected):
@@ -429,3 +426,35 @@ async def test_provider_http_errors_log_safe_status_and_model(adapter, caplog):
     assert chunks[0].error == "The model provider rate limit or quota was reached. Try again shortly."
     assert f"provider={adapter} operation=chat reason=rate_limited model=model-test http_status=429" in caplog.text
     assert "secret-token" not in caplog.text
+
+
+@pytest.mark.parametrize("with_tool", [False, True])
+async def test_openai_eof_without_terminal_signal_is_retryable(with_tool):
+    delta = {"content": "Partial reply"}
+    if with_tool:
+        delta["tool_calls"] = [{
+            "index": 0, "id": "call_1",
+            "function": {"name": "calculate", "arguments": "{}"},
+        }]
+    lines = ["data: " + json.dumps({"choices": [{"delta": delta}]})]
+    provider = OpenAICompatibleProvider("aicredits-fixture", "fixture")
+    with patch("app.providers.openai_provider.httpx.AsyncClient", _make_mock_stream_client(lines)):
+        chunks = [chunk async for chunk in provider.stream_chat([], "fixture")]
+    assert chunks[-1].type == LLMChunkType.ERROR
+    assert chunks[-1].error_code == "incomplete_stream"
+    assert chunks[-1].retryable is True
+    assert not any(chunk.type in {LLMChunkType.TOOL_CALL, LLMChunkType.DONE} for chunk in chunks)
+
+
+@pytest.mark.parametrize("terminal", ["stop", "length"])
+async def test_openai_finish_reason_accepts_eof_with_usage_trailer(terminal):
+    lines = [
+        "data: " + json.dumps({"choices": [{"delta": {"content": "Reply"}, "finish_reason": terminal}]}),
+        'data: {"choices":[],"usage":{"prompt_tokens":12,"completion_tokens":3}}',
+    ]
+    provider = OpenAICompatibleProvider("aicredits-fixture", "fixture")
+    with patch("app.providers.openai_provider.httpx.AsyncClient", _make_mock_stream_client(lines)):
+        chunks = [chunk async for chunk in provider.stream_chat([], "fixture")]
+    assert chunks[-1].type == LLMChunkType.DONE
+    assert chunks[-2].usage["input_tokens"] == 12
+    assert chunks[-1].finish_reason == ("length" if terminal == "length" else None)

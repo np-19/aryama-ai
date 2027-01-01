@@ -30,6 +30,9 @@ class MemoryContext:
 
     async def load(self, prompt: str = "") -> Dict[str, Any]:
         """Read live, ranked facts and eligible history under the account and Space policy."""
+        return await self._load(prompt, may_embed=True)
+
+    async def _load(self, prompt: str, *, may_embed: bool) -> Dict[str, Any]:
         ctx = {
             "memory_enabled": False,
             "core_profile": "",
@@ -74,7 +77,7 @@ class MemoryContext:
                 direct = None
                 if topic is not None and vector is None and sp_uuid is None and paraphrase_fact is None:
                     direct = await direct_fact_id(session, uid, now, subject)
-                if topic is not None and vector is None and direct is None and paraphrase_fact is None:
+                if may_embed and topic is not None and vector is None and direct is None and paraphrase_fact is None:
                     scope = UserMemory.space_id == sp_uuid
                     if not local:
                         scope = scope | UserMemory.space_id.is_(None)
@@ -85,8 +88,11 @@ class MemoryContext:
                         UserMemory.expires_at.is_(None) | (UserMemory.expires_at > now)
                     ).limit(1))
                     if has_vectors:
+                        await session.close()
                         with anyio.move_on_after(0.65):
-                            vector = cache_query_vector(uid, query_text, await get_embedding(query_text))
+                            cache_query_vector(uid, query_text, await get_embedding(query_text))
+                        # Reload policy and eligible facts after the provider wait.
+                        return await self._load(prompt, may_embed=False)
                 if not local:
                     rows = [paraphrase_fact] if paraphrase_fact is not None else (await session.execute(
                         ranked_facts(uid, None, now, topic, vector, broad=resume, preferred_id=direct)

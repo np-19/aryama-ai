@@ -1,8 +1,11 @@
 """Web URL fetching and docs-prefix crawling for Space Sources."""
+import asyncio
+from collections import deque
+from contextlib import nullcontext
 import hashlib
 import html as html_lib
 import re
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, Iterator, List, Optional
 from urllib.parse import urljoin, urlsplit, urlunsplit
 import httpx
 
@@ -15,6 +18,23 @@ _SKIP_CRAWL_EXT_RE = re.compile(
 )
 MAX_CRAWL_PAGES = 15
 REQUEST_TIMEOUT_S = 10.0
+MAX_BODY_BYTES = 2 * 1024 * 1024
+MAX_REQUESTS = 30
+CRAWL_SECONDS = 45
+
+
+class MissingPage(RuntimeError):
+    pass
+
+
+class CrawlResult(list):
+    """Retain the list interface used by page consumers."""
+    def __init__(self):
+        super().__init__()
+        self.missing = set()
+        self.failed = set()
+        self.truncated = False
+
 
 
 def _extract_title_from_html(raw_html: str) -> str:
@@ -38,9 +58,8 @@ def _extract_html_text(raw_html: str) -> str:
     return re.sub(r"\s+", " ", html_lib.unescape(stripped)).strip()
 
 
-def _extract_links_from_html(raw_html: str, base_url: str) -> List[str]:
-    links: List[str] = []
-    seen = set()
+def _iter_links_from_html(raw_html: str, base_url: str) -> Iterator[str]:
+    # The caller filters scope and deduplicates before spending frontier slots.
     for m in re.finditer(r"<a\b[^>]*\bhref\s*=\s*(?:\"([^\"]*)\"|'([^']*)')", raw_html, re.IGNORECASE):
         raw = (m.group(1) or m.group(2) or "").strip()
         if not raw or raw.startswith(("#", "mailto:", "javascript:")):
@@ -50,13 +69,9 @@ def _extract_links_from_html(raw_html: str, base_url: str) -> List[str]:
             parsed = urlsplit(resolved)
             if parsed.scheme not in ("http", "https"):
                 continue
-            clean = urlunsplit((parsed.scheme, parsed.netloc, parsed.path, parsed.query, ""))
-            if clean not in seen:
-                seen.add(clean)
-                links.append(clean)
-        except Exception:
+            yield urlunsplit((parsed.scheme, parsed.netloc, parsed.path, parsed.query, ""))
+        except ValueError:
             continue
-    return links
 
 
 def _normalized_prefix_dir(raw_url: str) -> tuple[str, str]:
@@ -95,32 +110,36 @@ async def fetch_web_document(
             }
     owns_client = client is None
     http_client = client or httpx.AsyncClient(timeout=REQUEST_TIMEOUT_S, follow_redirects=False, trust_env=False)
-    res: Optional[httpx.Response] = None
+
     try:
         for _ in range(4):
             validate_url(current_url)
-            res = await http_client.get(
-                current_url,
-                headers={
-                    "User-Agent": "Aryama-AI-SourceIndexer/1.0",
-                    "Accept": "text/html,text/plain,text/markdown;q=0.9,*/*;q=0.5",
-                },
-            )
-            if res.status_code in (301, 302, 303, 307, 308):
-                loc = res.headers.get("location")
-                if loc:
-                    current_url = urljoin(current_url, loc)
+            async with http_client.stream("GET", current_url, follow_redirects=False, headers={
+                "User-Agent": "Aryama-AI-SourceIndexer/1.0",
+                "Accept": "text/html,text/plain,text/markdown;q=0.9,*/*;q=0.5",
+                "Accept-Encoding": "identity",
+            }) as res:
+                if res.is_redirect and res.headers.get("location"):
+                    current_url = urljoin(current_url, res.headers["location"])
                     continue
-            break
+                if res.status_code in (404, 410) and current_url == raw_url:
+                    raise MissingPage(f"Page missing ({res.status_code})")
+                if res.status_code != 200:
+                    raise RuntimeError(f"Failed to fetch URL ({res.status_code}).")
+                data = bytearray()
+                async for chunk in res.aiter_bytes(65536):
+                    if len(data) + len(chunk) > MAX_BODY_BYTES:
+                        raise ValueError("Page exceeds decoded size limit")
+                    data.extend(chunk)
+                body = data.decode(res.encoding or "utf-8", errors="replace")
+                content_type = res.headers.get("content-type", "").lower()
+                break
+        else:
+            raise RuntimeError("Too many redirects")
     finally:
         if owns_client:
             await http_client.aclose()
 
-    if res is None or res.status_code >= 400:
-        raise RuntimeError(f"Failed to fetch URL ({res.status_code if res else 'unknown'}).")
-
-    content_type = (res.headers.get("content-type") or "").lower()
-    body = res.text
     parsed = urlsplit(current_url)
     if "text/plain" in content_type or "text/markdown" in content_type:
         seg = [s for s in parsed.path.split("/") if s]
@@ -129,7 +148,7 @@ async def fetch_web_document(
 
     title = _extract_title_from_html(body) or parsed.hostname or current_url
     text = _extract_html_text(body)
-    links = _extract_links_from_html(body, current_url)
+    links = _iter_links_from_html(body, current_url)
     return {"url": current_url, "title": title, "text": text, "links": links}
 
 
@@ -146,45 +165,56 @@ async def crawl_url_source(
     validated_start = validate_url(start_url)
     origin, prefix = _normalized_prefix_dir(validated_start)
 
-    visited: set[str] = set()
-    queue: List[str] = [validated_start]
-    pages: List[Dict[str, str]] = []
+    visited = {_canonical_crawl_key(validated_start)}
+    queue = deque([validated_start])
+    pages = CrawlResult()
+    manager = nullcontext(client) if client is not None else httpx.AsyncClient(
+        timeout=REQUEST_TIMEOUT_S, follow_redirects=False, trust_env=False,
+    )
+    async with manager as shared:
+        deadline = asyncio.get_running_loop().time() + CRAWL_SECONDS
+        while queue and len(pages) < limit:
+            remaining = deadline - asyncio.get_running_loop().time()
+            if remaining <= 0:
+                break
+            url = queue.popleft()
+            try:
+                async with asyncio.timeout(remaining):
+                    doc = await fetch_web_document(url, validate_url=validate_url, client=shared)
+                text = str(doc.get("text") or "").strip()
+                if not text:
+                    raise ValueError("No readable text")
+            except MissingPage:
+                if url == validated_start:
+                    raise
+                pages.missing.add(url)
+                continue
+            except Exception:
+                if url == validated_start:
+                    raise
+                pages.failed.add(url)
+                continue
 
-    while queue and len(pages) < limit:
-        next_url = queue.pop(0)
-        key = _canonical_crawl_key(next_url)
-        if key in visited:
-            continue
-        visited.add(key)
-
-        try:
-            doc = await fetch_web_document(next_url, validate_url=validate_url, client=client)
-            text = str(doc.get("text") or "").strip()
-            if text:
-                pages.append({
-                    "url": str(doc["url"]),
-                    "title": str(doc["title"]),
-                    "text": text,
-                    "content_hash": hashlib.sha256(text.encode("utf-8")).hexdigest(),
-                })
+            pages.append({
+                "url": str(doc["url"]), "title": str(doc["title"]), "text": text,
+                "content_hash": hashlib.sha256(text.encode()).hexdigest(),
+            })
             if crawl_mode == "docs_prefix":
-                for link in doc.get("links", []):  # type: ignore[attr-defined]
-                    try:
-                        u = urlsplit(str(link))
-                        link_origin = f"{u.scheme}://{u.netloc}"
-                        if link_origin != origin:
-                            continue
-                        if not u.path.startswith(prefix):
-                            continue
-                        if _SKIP_CRAWL_EXT_RE.search(u.path):
-                            continue
-                        link_key = _canonical_crawl_key(str(link))
-                        if link_key not in visited:
-                            queue.append(str(link))
-                    except Exception:
+                for link in doc.get("links", []):
+                    if asyncio.get_running_loop().time() >= deadline:
+                        pages.truncated = True
+                        break
+                    u = urlsplit(link)
+                    if (f"{u.scheme}://{u.netloc}" != origin or not u.path.startswith(prefix)
+                            or _SKIP_CRAWL_EXT_RE.search(u.path)):
                         continue
-        except Exception:
-            if not pages and crawl_mode == "page":
-                raise
-
+                    key = _canonical_crawl_key(link)
+                    if key in visited:
+                        continue
+                    if len(visited) >= MAX_REQUESTS:
+                        pages.truncated = True
+                        break
+                    visited.add(key)
+                    queue.append(link)
+    pages.truncated |= bool(queue)
     return pages

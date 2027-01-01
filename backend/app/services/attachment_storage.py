@@ -8,6 +8,7 @@ import shutil
 import tempfile
 import uuid
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
 from typing import BinaryIO
@@ -148,10 +149,15 @@ def local_attachment_path(key: str) -> Path:
     return settings.PRIVATE_UPLOADS_DIR / key
 
 
-async def download_url(key: str) -> str:
+async def download_url(key: str, expires_at: datetime | None = None) -> str:
+    ttl = DOWNLOAD_TTL_SECONDS
+    if expires_at is not None:
+        ttl = min(ttl, int((expires_at - datetime.now(timezone.utc)).total_seconds()))
+        if ttl < 1:
+            raise FileNotFoundError("Temporary chat expired")
     return await asyncio.to_thread(
         _call_s3, "generate_presigned_url", ClientMethod="get_object",
-        Params={"Bucket": settings.S3_BUCKET, "Key": key}, ExpiresIn=DOWNLOAD_TTL_SECONDS,
+        Params={"Bucket": settings.S3_BUCKET, "Key": key}, ExpiresIn=ttl,
     )
 
 
@@ -182,30 +188,63 @@ async def space_upload_size(user_id, upload_id: uuid.UUID) -> int:
     return metadata["ContentLength"]
 
 
-async def read_attachment(attachment: dict) -> bytes:
+class AttachmentSizeExceeded(ValueError):
+    pass
+
+
+async def read_attachment(attachment: dict, *, max_bytes: int | None = None) -> bytes:
+    def read_bytes(body):
+        data = body.read() if max_bytes is None else body.read(max_bytes + 1)
+        if max_bytes is not None and len(data) > max_bytes:
+            raise AttachmentSizeExceeded("Attachment exceeds the read limit")
+        return data
+
     if key := attachment.get("storage_key"):
         backend, object_key = split_storage_key(key)
         if backend == "local":
-            return await asyncio.to_thread(local_attachment_path(object_key).read_bytes)
+            def read_local():
+                with local_attachment_path(object_key).open("rb") as body:
+                    return read_bytes(body)
+
+            return await asyncio.to_thread(read_local)
 
         def read():
             obj = _call_s3("get_object", Bucket=settings.S3_BUCKET, Key=object_key)
             with obj["Body"] as body:
-                return body.read()
+                return read_bytes(body)
 
         return await asyncio.to_thread(read)
     raise FileNotFoundError("Attachment is unavailable")
 
 
-async def load_attached_images(meta: dict) -> list[dict]:
+async def load_attached_images(meta: dict, *, max_file_bytes: int, max_total_bytes: int,
+                               user_id=None, db=None) -> list[dict]:
     images = []
-    for attachment in attachments_from(meta):
+    items = attachments_from(meta)
+    linked = {item.get("storage_key") for item in items if item.get("linked_file") and item.get("is_image")}
+    if linked:
+        from sqlalchemy import select
+        from app.db.chat_history import accessible_file
+        from app.db.database import AsyncSessionLocal
+        from app.db.models import StoredFile
+
+        query = select(StoredFile.storage_key).where(accessible_file(user_id), StoredFile.storage_key.in_(linked))
+        if db is None:
+            async with AsyncSessionLocal() as reader:
+                allowed = set(await reader.scalars(query))
+        else:
+            allowed = set(await db.scalars(query))
+        items = [item for item in items if not item.get("linked_file") or item.get("storage_key") in allowed]
+    for attachment in items:
         if not attachment.get("is_image") or attachment.get("deleted"):
             continue
+        if max_total_bytes <= 0:
+            break
         try:
-            data = await read_attachment(attachment)
-        except (OSError, AttachmentStorageError):
+            data = await read_attachment(attachment, max_bytes=min(max_file_bytes, max_total_bytes))
+        except (OSError, AttachmentStorageError, AttachmentSizeExceeded):
             continue
+        max_total_bytes -= len(data)
         images.append({
             "bytes": data, "mime_type": attachment.get("mime_type") or "image/png",
             "filename": attachment.get("filename") or "image.png", "size": len(data),

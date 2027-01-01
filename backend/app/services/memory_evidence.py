@@ -7,7 +7,6 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import UserMemory, Message, MemorySessionEvidence
-from app.services.memory_profiles import invalidate_profiles
 
 
 async def record_session_evidence(
@@ -66,4 +65,3 @@ async def refresh_branch_evidence(db, session_id):
         fact.evidence_count = counts[fact.id]
         fact.status = "active" if fact.evidence_count else "inactive_branch"
         sync_active_flag(fact)
-    await invalidate_profiles(db, {f.user_id for f in facts}, {f.space_id for f in facts if f.space_id})

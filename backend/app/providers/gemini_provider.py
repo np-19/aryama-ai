@@ -1,5 +1,6 @@
 import asyncio
 import json
+from contextlib import aclosing
 from typing import AsyncGenerator, List, Optional
 from google import genai
 from google.genai import types
@@ -72,16 +73,11 @@ GEMINI_THINKING_LEVELS = {"fast": ["MINIMAL", "LOW"], "deep": ["HIGH"]}
 
 
 class GeminiProvider(BaseLLMProvider):
-    def __init__(
-        self,
-        model_id: str,
-        model_name: str,
-        api_key: Optional[str] = None,
-        base_url: Optional[str] = None
-    ):
-        super().__init__(model_id=model_id, model_name=model_name, api_key=api_key, base_url=base_url)
-        resolved_key = self.api_key or settings.GEMINI_API_KEY
-        self.client = genai.Client(api_key=resolved_key, http_options={"api_version": "v1beta"})
+    def _create_client(self):
+        return genai.Client(
+            api_key=self.api_key or settings.GEMINI_API_KEY,
+            http_options={"api_version": "v1beta"},
+        )
 
     async def stream_chat(
         self,
@@ -90,6 +86,13 @@ class GeminiProvider(BaseLLMProvider):
         tools: Optional[List[LLMToolDeclaration]] = None,
         temperature: float = 0.2
     ) -> AsyncGenerator[LLMChunk, None]:
+        with self._create_client() as client:
+            async with client.aio as async_client:
+                async with aclosing(self._stream_chat(async_client, messages, system_instruction, tools, temperature)) as chunks:
+                    async for chunk in chunks:
+                        yield chunk
+
+    async def _stream_chat(self, client, messages, system_instruction, tools, temperature):
         contents = build_gemini_contents(messages)
 
         gemini_tools = None
@@ -120,63 +123,72 @@ class GeminiProvider(BaseLLMProvider):
             for index, thinking_config in enumerate(thinking_attempts):
                 config = build_config(thinking_config)
                 for attempt in range(3):
+                    stream = None
                     try:
-                        stream = await self.client.aio.models.generate_content_stream(
-                            model=self.model_name, contents=contents, config=config,
-                        )
-                        first = await stream.__anext__()
-                    except StopAsyncIteration:
+                        try:
+                            stream = await client.models.generate_content_stream(
+                                model=self.model_name, contents=contents, config=config,
+                            )
+                            first = await anext(stream)
+                        except StopAsyncIteration:
+                            return
+                        except Exception as ex:
+                            if is_transient_gemini_error(ex) and attempt < 2:
+                                if stream is not None:
+                                    await stream.aclose()
+                                    stream = None
+                                await asyncio.sleep(retry_delay(attempt, 0.5, 5.0))
+                                continue
+                            if index + 1 < len(thinking_attempts) and "thinking" in str(ex).lower():
+                                break
+                            raise
+                        yield first
+                        async for chunk in stream:
+                            yield chunk
                         return
-                    except Exception as ex:
-                        if is_transient_gemini_error(ex) and attempt < 2:
-                            await asyncio.sleep(retry_delay(attempt, 0.5, 5.0))
-                            continue
-                        if index + 1 < len(thinking_attempts) and "thinking" in str(ex).lower():
-                            break
-                        raise
-                    yield first
-                    async for chunk in stream:
-                        yield chunk
-                    return
+                    finally:
+                        if stream is not None:
+                            await stream.aclose()
 
         try:
             last_usage = None
             finish_reason = None
-            async for chunk in open_stream():
-                usage_meta = getattr(chunk, "usage_metadata", None)
-                if usage_meta:
-                    prompt_tokens = int(getattr(usage_meta, "prompt_token_count", 0) or 0)
-                    candidates_tokens = int(getattr(usage_meta, "candidates_token_count", 0) or 0)
-                    thoughts_tokens = int(getattr(usage_meta, "thoughts_token_count", 0) or 0)
-                    cached_tokens = int(getattr(usage_meta, "cached_content_token_count", 0) or 0)
-                    output_tokens = candidates_tokens + thoughts_tokens
-                    total_tokens = int(getattr(usage_meta, "total_token_count", 0) or (prompt_tokens + output_tokens))
-                    last_usage = {
-                        "input_tokens": prompt_tokens,
-                        "output_tokens": output_tokens,
-                        "cached_tokens": cached_tokens,
-                        "total_tokens": total_tokens,
-                        "estimated": False,
-                    }
-                if chunk.candidates and "MAX_TOKENS" in str(getattr(chunk.candidates[0], "finish_reason", "") or ""):
-                    finish_reason = "length"
-                if not chunk.candidates or not chunk.candidates[0].content:
-                    continue
-                for part in chunk.candidates[0].content.parts or []:
-                    if part.text and part.thought:
-                        yield LLMChunk(type=LLMChunkType.REASONING, text=part.text)
-                    elif part.text:
-                        yield LLMChunk(type=LLMChunkType.TOKEN, text=part.text)
-                    if part.function_call:
-                        yield LLMChunk(
-                            type=LLMChunkType.TOOL_CALL,
-                            tool_call={
-                                "name": part.function_call.name,
-                                "args": dict(part.function_call.args) if part.function_call.args else {},
-                                "gemini_thought_signature": part.thought_signature,
-                                "gemini_call_id": part.function_call.id,
-                            }
-                        )
+            async with aclosing(open_stream()) as stream:
+                async for chunk in stream:
+                    usage_meta = getattr(chunk, "usage_metadata", None)
+                    if usage_meta:
+                        prompt_tokens = int(getattr(usage_meta, "prompt_token_count", 0) or 0)
+                        candidates_tokens = int(getattr(usage_meta, "candidates_token_count", 0) or 0)
+                        thoughts_tokens = int(getattr(usage_meta, "thoughts_token_count", 0) or 0)
+                        cached_tokens = int(getattr(usage_meta, "cached_content_token_count", 0) or 0)
+                        output_tokens = candidates_tokens + thoughts_tokens
+                        total_tokens = int(getattr(usage_meta, "total_token_count", 0) or (prompt_tokens + output_tokens))
+                        last_usage = {
+                            "input_tokens": prompt_tokens,
+                            "output_tokens": output_tokens,
+                            "cached_tokens": cached_tokens,
+                            "total_tokens": total_tokens,
+                            "estimated": False,
+                        }
+                    if chunk.candidates and "MAX_TOKENS" in str(getattr(chunk.candidates[0], "finish_reason", "") or ""):
+                        finish_reason = "length"
+                    if not chunk.candidates or not chunk.candidates[0].content:
+                        continue
+                    for part in chunk.candidates[0].content.parts or []:
+                        if part.text and part.thought:
+                            yield LLMChunk(type=LLMChunkType.REASONING, text=part.text)
+                        elif part.text:
+                            yield LLMChunk(type=LLMChunkType.TOKEN, text=part.text)
+                        if part.function_call:
+                            yield LLMChunk(
+                                type=LLMChunkType.TOOL_CALL,
+                                tool_call={
+                                    "name": part.function_call.name,
+                                    "args": dict(part.function_call.args) if part.function_call.args else {},
+                                    "gemini_thought_signature": part.thought_signature,
+                                    "gemini_call_id": part.function_call.id,
+                                }
+                            )
             if last_usage:
                 yield LLMChunk(type=LLMChunkType.USAGE, usage=last_usage)
             yield LLMChunk(type=LLMChunkType.DONE, finish_reason=finish_reason)

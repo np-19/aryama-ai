@@ -90,6 +90,10 @@ async def _enqueue(queue: str, name: str, data: dict, job_id: str | None = None)
     options = _options(queue)
     if job_id:
         options["jobId"] = job_id
+    if queue == SOURCE_JOBS:
+        # The database owns terminal state. A retained BullMQ ID must not
+        # block republication after a stalled attempt or an interrupted commit.
+        options.update(removeOnComplete=True, removeOnFail=True)
     try:
         await asyncio.wait_for(_queue(queue).add(name, data, options), timeout=5)
         notify_worker_wake()
@@ -117,7 +121,7 @@ async def enqueue_memory_task(task_type: str, payload: dict) -> bool:
 
 
 async def enqueue_source_sync_task(payload: dict) -> bool:
-    return await _enqueue(SOURCE_JOBS, "sync_space_source", payload)
+    return await recover_source_job(**payload, recovery=False)
 
 
 async def source_queue_has_work() -> bool:
@@ -127,11 +131,11 @@ async def source_queue_has_work() -> bool:
     return any(counts.values())
 
 
-async def recover_source_job(source_id: str, user_id: str, revision: str) -> bool:
+async def recover_source_job(source_id: str, user_id: str, revision: str, *, recovery: bool = True) -> bool:
     # Simultaneous worker startups must enqueue the same revision only once.
-    job_id = f"recover-{source_id}-{revision.replace(':', '')}"
+    job_id = f"sync-{source_id}-{revision.replace(':', '')}"
     return await _enqueue(SOURCE_JOBS, "sync_space_source", {
-        "source_id": source_id, "user_id": user_id, "revision": revision,
+        "source_id": source_id, "user_id": user_id, "revision": revision, "recovery": recovery,
     }, job_id)
 
 
@@ -228,7 +232,7 @@ async def run_job_worker(
         await _close_worker_bounded(worker, force_stopped=force_stopped, grace_seconds=close_timeout)
 
 
-async def import_legacy_jobs() -> int:
+async def import_legacy_jobs(*, prefix: str = "") -> int:
     redis = get_redis_client()
     imported = 0
     for name, ready, processing in (
@@ -236,6 +240,7 @@ async def import_legacy_jobs() -> int:
         (SOURCE_JOBS, "source_sync_queue", "source_sync_processing"),
     ):
         for key, delayed in ((processing, False), (ready, False), (f"{ready}_delayed", True)):
+            key = prefix + key
             while True:
                 if delayed:
                     tasks = await redis.zrange(key, 0, 63, withscores=True)
@@ -245,11 +250,28 @@ async def import_legacy_jobs() -> int:
                 if not tasks:
                     break
                 for raw, score in tasks:
-                    job = json.loads(raw)
+                    try:
+                        job = json.loads(raw)
+                        if (not isinstance(job, dict) or not isinstance(job.get("payload"), dict)
+                                or not all(isinstance(job.get(k), str) and job[k].strip()
+                                           for k in ("task_id", "task_type"))
+                                or ":" in job["task_id"]):
+                            raise ValueError("Malformed legacy envelope")
+                        attempts = max(1, _RETRIES[name] + 1 - int(job.get("attempts", 0)))
+                    except (ValueError, TypeError, OverflowError):
+                        logger.warning("Quarantining invalid legacy job from %s", key)
+                        async with redis.pipeline(transaction=True) as pipe:
+                            pipe.sadd(f"{key}:invalid", raw)
+                            if delayed:
+                                pipe.zrem(key, raw)
+                            else:
+                                pipe.lrem(key, 1, raw)
+                            await pipe.execute()
+                        continue
                     await _queue(name).add(job["task_type"], job["payload"], {
                         **_options(name),
                         "jobId": f"legacy-{job['task_id']}",
-                        "attempts": max(1, _RETRIES[name] + 1 - int(job.get("attempts", 0))),
+                        "attempts": attempts,
                         "delay": max(0, round(score - time.time() * 1000)),
                     })
                     if delayed:
@@ -259,3 +281,19 @@ async def import_legacy_jobs() -> int:
                     imported += 1
 
     return imported
+
+
+async def migrate_legacy_queue(stopped: asyncio.Event) -> None:
+    """Drain once per startup. Bound each attempt and back off during outages."""
+    delay = 1
+    while not stopped.is_set():
+        try:
+            count = await asyncio.wait_for(import_legacy_jobs(), timeout=15)
+            logger.info("Imported %s legacy jobs", count)
+            return
+        except Exception as exc:
+            logger.warning("Legacy queue import unavailable (%s), retry in %ss", type(exc).__name__, delay)
+            try:
+                await asyncio.wait_for(stopped.wait(), timeout=delay)
+            except TimeoutError:
+                delay = min(60, delay * 2)

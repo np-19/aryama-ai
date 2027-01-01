@@ -25,7 +25,7 @@ from app.services.memory_service import (
 )
 from app.services.hybrid_search import rrf_merge, is_symbol_heavy_query
 from app.tools.memory_tool import remember_fact, forget_fact, search_memories, search_past_conversations
-from app.workers.memory_worker import summarize_episode_block, consolidate_user_profiles
+from app.workers.memory_worker import summarize_episode_block
 from app.orchestrator.agent import AgentOrchestrator
 
 @pytest.mark.asyncio

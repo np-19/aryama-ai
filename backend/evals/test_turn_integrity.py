@@ -13,7 +13,7 @@ async def test_edit_during_inline_sync_gets_another_pass(monkeypatch):
     started, finish = asyncio.Event(), asyncio.Event()
     calls = []
 
-    async def work(db, *, source_id, user_id):
+    async def work(db, *, source_id, user_id, expected_revision):
         calls.append(source_id)
         started.set()
         await finish.wait()
@@ -21,9 +21,9 @@ async def test_edit_during_inline_sync_gets_another_pass(monkeypatch):
     monkeypatch.setattr(sync, "AsyncSessionLocal", MagicMock())
     monkeypatch.setattr(sync, "sync_space_source", work)
     queue = sync.SourceSyncScheduler(prefer_inline=True)
-    await queue.schedule("source", "user")
+    await queue.schedule("source", "user", "a")
     await asyncio.wait_for(started.wait(), 2)
-    await queue.schedule("source", "user")
+    await queue.schedule("source", "user", "b")
     await asyncio.sleep(0)
     finish.set()
     await asyncio.gather(*queue._tasks)

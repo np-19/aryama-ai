@@ -19,11 +19,20 @@ x-local-backend: &local-backend
     - seccomp=./backend/seccomp.local.json
   volumes:
     - aryama_media:/app/media
+    - aryama_private_uploads:/app/private_uploads
     - ${HOME}/.config/aryama-ai:${HOME}/.config/aryama-ai:ro
 
 services:
+  migrate:
+    <<: *local-backend
+    command: ["python", "-m", "app.db.migrate"]
+    restart: "no"
+
   api:
     <<: *local-backend
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
     environment:
       CODE_EXEC_BACKEND: ${ARYAMA_SANDBOX_BACKEND:-bwrap}
       WORKER_WAKE_URL: ""
@@ -68,3 +77,4 @@ services:
 
 volumes:
   aryama_media:
+  aryama_private_uploads:

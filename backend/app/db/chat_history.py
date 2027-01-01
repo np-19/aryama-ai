@@ -1,7 +1,21 @@
 """Eligibility shared by Chat history, search, and Space activity queries."""
-from sqlalchemy import and_, exists, or_
+from sqlalchemy import and_, exists, func, or_, select
 
-from app.db.models import Document, Message, Session
+from app.db.models import Document, Message, Session, StoredFile
+
+
+def active_session(user_id):
+    """Direct owner access includes temporary sessions only until their deadline."""
+    return and_(Session.user_id == user_id, or_(
+        Session.temporary_until.is_(None), Session.temporary_until > func.clock_timestamp(),
+    ))
+
+
+def accessible_file(user_id):
+    sessions = select(Session.id).where(active_session(user_id)).correlate(None)
+    return and_(StoredFile.user_id == user_id, or_(
+        StoredFile.session_id.is_(None), StoredFile.session_id.in_(sessions),
+    ))
 
 
 def session_scope(user_id, *, space_id=None, quick_only=False):

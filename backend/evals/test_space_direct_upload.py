@@ -135,3 +135,30 @@ async def test_expiration_cleans_up_only_unconfirmed_objects(direct_upload, monk
         assert await db.get(SpaceFileUpload, pending_id) is None
         assert await db.get(SpaceFileUpload, finished_id) is None
         assert await db.get(Document, finished_id) is not None
+
+
+@pytest.mark.parametrize("limit", ["bytes", "count"])
+async def test_quota_conversion_between_statements(direct_upload, monkeypatch, limit):
+    from app.services import storage_quota as quota
+    client, path, _, _, _, uid = direct_upload
+    upload = (await client.post(path, json={"filename": "quota.txt", "size": 3})).json()
+    if limit == "bytes":
+        async with AsyncSessionLocal.begin() as editor:
+            (await editor.get(User, uid)).storage_quota_bytes = 3
+    else:
+        monkeypatch.setattr(quota.settings, "DEFAULT_USER_MAX_FILES", 1)
+    async with AsyncSessionLocal() as db:
+        execute = db.execute
+        converted = False
+        async def convert_after_ledger_read(stmt, *args, **kwargs):
+            nonlocal converted
+            result = await execute(stmt, *args, **kwargs)
+            if "stored_files" in str(stmt) and not converted:
+                converted = True
+                response = await client.post(f"{path}/{upload['id']}/complete")
+                assert response.status_code == 202
+            return result
+        monkeypatch.setattr(db, "execute", convert_after_ledger_read)
+        with pytest.raises(StorageQuotaError) as failure:
+            await quota.assert_storage_quota(db, uid, add_bytes=1)
+        assert converted and failure.value.reason == limit

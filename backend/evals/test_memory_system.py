@@ -3,26 +3,12 @@ import pytest
 from sqlalchemy import select
 from app.db.database import AsyncSessionLocal
 from app.db.models import User, Session as DbSession, Message, UserMemory, SessionSummary
-from app.core.queue import enqueue_memory_task, pop_memory_task, ack_memory_task
 from app.orchestrator.arbiter import arbitrate_fact_relation
 from app.workers.memory_worker import rollback_session_memories, summarize_session
 from app.tools.memory_tool import search_past_conversations
 
 @pytest.mark.asyncio
-async def test_redis_queue_enqueue_and_pop():
-    """Verifies Redis list queue pushes and pops JSON payloads."""
-    test_queue = f"test_memory_tasks_{uuid.uuid4().hex}"
-    test_payload = {"user_id": "test-user-123", "action": "test_ping"}
-    enqueued = await enqueue_memory_task("test_task", test_payload, queue_name=test_queue)
-    assert enqueued is True
-
-    popped = await pop_memory_task(timeout=2, queue_name=test_queue)
-    assert popped is not None
-    assert popped.get("task_type") == "test_task"
-    assert popped.get("payload") == test_payload
-    await ack_memory_task(popped)
-
-@pytest.mark.asyncio
+@pytest.mark.live
 async def test_arbiter_decisions():
     """Verifies LLM Arbiter correctly distinguishes DUPLICATE, REPLACE, and APPEND."""
     # 1. Duplicate check (Hindi code-switching transliteration)

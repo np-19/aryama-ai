@@ -11,8 +11,10 @@ from typing import Any, Dict, List, Optional
 from urllib.parse import quote
 
 from app.services.github_client import GitHubApiError, GitHubClient
+from app.services.github_url import should_index_repo_path
 
 MAX_READ_LINES, MAX_READ_CHARS, MAX_GREP_BYTES, MAX_GREP_PER_FILE, MAX_GREP_LINE_CHARS = 400, 24_000, 512 * 1024, 8, 400
+MAX_API_VERIFY_FILES = 10
 _KEY_ROOT_FILES = frozenset({
     "readme.md", "readme.rst", "readme.txt", "readme", "package.json", "pyproject.toml",
     "requirements.txt", "cargo.toml", "go.mod", "dockerfile", "docker-compose.yml",
@@ -82,6 +84,11 @@ def _list_entries_from_paths(
     limit = min(250, max(1, int(max_entries or 150)))
     max_depth = min(6, max(1, int(depth or 2)))
     glob_pat = (glob or "").strip() or None
+    if not glob_pat and filter_prefix and len(rel_sizes) == 1 and rel_sizes[0][0] == filter_prefix:
+        p, size = rel_sizes[0]
+        return {"repo": repo, "branch": branch, "commit_sha": commit_sha, "path": filter_prefix, "total_matching": 1,
+                "truncated": extra_truncated, "method": method,
+                "entries": [{"path": p, "type": "blob", **({"size": size} if size >= 0 else {})}]}
     if glob_pat:
         matched = []
         for p, size in sorted(rel_sizes):
@@ -140,12 +147,17 @@ async def list_api_files(
     path_prefix: str = "", token: Optional[str] = None, path: str = "",
     depth: int = 2, glob: Optional[str] = None, max_entries: int = 150,
 ) -> Dict[str, Any]:
-    from app.services.source_sync import should_index_repo_path
     sub = (path or "").strip().strip("/")
     if sub and not in_scope(sub, path_prefix):
         return {"error": "Invalid repository file path."}
     fp = sub or path_prefix.strip("/")
     tree_res = await client.get_recursive_tree(owner, repo, commit_sha, token=token)
+    if sub and not tree_res["truncated"]:
+        if not any(
+            (e.get("path") or "") == fp or (e.get("path") or "").startswith(fp + "/")
+            for e in tree_res["tree"]
+        ):
+            return {"error": f"Path '{fp}' not found in repository."}
     rel_sizes = [
         (e["path"], int(e["size"]) if "size" in e else -1)
         for e in tree_res["tree"]
@@ -161,8 +173,62 @@ def _clip(text: str) -> str:
     return s[:MAX_GREP_LINE_CHARS] + ("..." if len(s) > MAX_GREP_LINE_CHARS else "")
 
 
-def _blob_url(owner: str, repo: str, commit_sha: str, rel_path: str, line_num: int) -> str:
-    return f"https://github.com/{owner}/{repo}/blob/{commit_sha}/{quote(rel_path)}#L{line_num}"
+def _is_valid_commit_ref(commit_sha: Optional[str]) -> bool:
+    if not isinstance(commit_sha, str):
+        return False
+    ref = commit_sha.strip()
+    return bool(ref) and ".." not in ref and not any(c in ref for c in "/\\?# \t\r\n")
+
+
+def _encode_repo_path(rel_path: str) -> str:
+    return "/".join(quote(seg, safe="") for seg in rel_path.strip("/").split("/") if seg)
+
+
+def _commit_blob_url(
+    owner: str, repo: str, commit_sha: Optional[str], rel_path: str,
+    start_line: Optional[int] = None, end_line: Optional[int] = None,
+) -> Optional[str]:
+    clean_path = _encode_repo_path(rel_path)
+    if not clean_path or not _is_valid_commit_ref(commit_sha):
+        return None
+    base = f"https://github.com/{quote(owner, safe='')}/{quote(repo, safe='')}/blob/{quote(commit_sha.strip(), safe='')}/{clean_path}"
+    if start_line is None:
+        return base
+    if end_line is not None:
+        return f"{base}#L{start_line}-L{end_line}"
+    return f"{base}#L{start_line}"
+
+
+def _blob_url(owner: str, repo: str, commit_sha: Optional[str], rel_path: str, line_num: int) -> Optional[str]:
+    return _commit_blob_url(owner, repo, commit_sha, rel_path, line_num)
+
+
+def _match_lines(
+    lines: List[str], pat: re.Pattern[str], *, owner: str, repo: str, commit_sha: Optional[str],
+    rel: str, context_lines: int, remaining: int,
+) -> tuple[List[Dict[str, Any]], bool]:
+    file_matches: List[Dict[str, Any]] = []
+    truncated = False
+    for idx, line in enumerate(lines):
+        if not pat.search(line):
+            continue
+        if len(file_matches) >= remaining or len(file_matches) >= MAX_GREP_PER_FILE:
+            truncated = True
+            break
+        ln = idx + 1
+        item: Dict[str, Any] = {"path": rel, "line": ln, "text": _clip(line)}
+        url = _blob_url(owner, repo, commit_sha, rel, ln)
+        if url:
+            item["url"] = url
+        else:
+            item["revision_verified"] = False
+        if context_lines > 0:
+            if idx > 0:
+                item["context_before"] = [_clip(lines[j]) for j in range(max(0, idx - context_lines), idx)]
+            if idx + 1 < len(lines):
+                item["context_after"] = [_clip(lines[j]) for j in range(idx + 1, min(len(lines), idx + 1 + context_lines))]
+        file_matches.append(item)
+    return file_matches, truncated
 
 
 def _python_grep(
@@ -186,33 +252,31 @@ def _python_grep(
                 lines = fp.read_text(encoding="utf-8", errors="replace").splitlines()
             except OSError:
                 continue
-            hits = 0
             rel = fp.relative_to(root).as_posix()
-            for idx, line in enumerate(lines):
-                if not pat.search(line):
-                    continue
+            file_matches, file_trunc = _match_lines(
+                lines, pat, owner=owner, repo=repo, commit_sha=commit_sha,
+                rel=rel, context_lines=context_lines, remaining=limit - len(matches),
+            )
+            if file_matches:
+                matches.extend(file_matches)
+                matched_files.add(rel)
+            if file_trunc:
+                truncated = True
                 if len(matches) >= limit:
                     return {"matches": matches, "files_matched": len(matched_files), "truncated": True}
-                if hits >= MAX_GREP_PER_FILE:
-                    truncated = True
-                    break
-                ln = idx + 1
-                item: Dict[str, Any] = {"path": rel, "line": ln, "text": _clip(line), "url": _blob_url(owner, repo, commit_sha, rel, ln)}
-                if context_lines > 0:
-                    if idx > 0:
-                        item["context_before"] = [_clip(lines[j]) for j in range(max(0, idx - context_lines), idx)]
-                    if idx + 1 < len(lines):
-                        item["context_after"] = [_clip(lines[j]) for j in range(idx + 1, min(len(lines), idx + 1 + context_lines))]
-                matches.append(item)
-                matched_files.add(rel)
-                hits += 1
     return {"matches": matches, "files_matched": len(matched_files), "truncated": truncated}
 
 
 def _parse_rg_json(
-    stdout_b: bytes, root: Path, *, owner: str, repo: str, commit_sha: str, context_lines: int, limit: int,
+    stdout_b: bytes, root: Path, *, owner: str, repo: str, commit_sha: Optional[str], context_lines: int, limit: int,
 ) -> Dict[str, Any]:
-    matches, matched_files, truncated, pending, last_by_file, resolved = [], set(), False, {}, {}, root.resolve()
+    lines_by_file: Dict[str, Dict[int, str]] = {}
+    file_hits: Dict[str, int] = {}
+    kept_specs: List[tuple[str, int, str]] = []
+    matched_files: set[str] = set()
+    truncated = False
+    resolved = root.resolve()
+
     for raw in stdout_b.decode("utf-8", errors="replace").splitlines():
         if not raw.strip():
             continue
@@ -227,22 +291,38 @@ def _parse_rg_json(
         except Exception:
             continue
         txt = _clip((data.get("lines") or {}).get("text") or "")
-        if et == "context" and context_lines > 0:
-            prev = last_by_file.get(rel)
-            if prev and 0 < ln - prev["line"] <= context_lines:
-                prev.setdefault("context_after", []).append(txt)
-            else:
-                pending[rel] = (pending.get(rel, []) + [(ln, txt)])[-context_lines:]
-        elif et == "match":
-            if len(matches) >= limit:
-                truncated = True
-                break
-            item: Dict[str, Any] = {"path": rel, "line": ln, "text": txt, "url": _blob_url(owner, repo, commit_sha, rel, ln)}
-            if before := [t for n, t in pending.pop(rel, []) if 0 < ln - n <= context_lines]:
+        if et in ("context", "match"):
+            lines_by_file.setdefault(rel, {})[ln] = txt
+        if et != "match":
+            continue
+        hits = file_hits.get(rel, 0)
+        if hits >= MAX_GREP_PER_FILE:
+            truncated = True
+            continue
+        if len(kept_specs) >= limit:
+            truncated = True
+            continue
+        file_hits[rel] = hits + 1
+        kept_specs.append((rel, ln, txt))
+        matched_files.add(rel)
+
+    matches: List[Dict[str, Any]] = []
+    for rel, ln, txt in kept_specs:
+        item: Dict[str, Any] = {"path": rel, "line": ln, "text": txt}
+        url = _blob_url(owner, repo, commit_sha, rel, ln)
+        if url:
+            item["url"] = url
+        else:
+            item["revision_verified"] = False
+        if context_lines > 0:
+            file_lines = lines_by_file.get(rel, {})
+            before = [file_lines[n] for n in range(max(1, ln - context_lines), ln) if n in file_lines]
+            after = [file_lines[n] for n in range(ln + 1, ln + 1 + context_lines) if n in file_lines]
+            if before:
                 item["context_before"] = before
-            matches.append(item)
-            matched_files.add(rel)
-            last_by_file[rel] = item
+            if after:
+                item["context_after"] = after
+        matches.append(item)
     return {"matches": matches, "files_matched": len(matched_files), "truncated": truncated}
 
 
@@ -263,15 +343,17 @@ async def grep_local_files(
         return {"error": "Invalid glob filter."}
 
     if rg_bin := shutil.which("rg"):
-        argv = [rg_bin, "--json", "--no-config", "--no-follow", "--max-filesize", "512K", "--max-count", str(MAX_GREP_PER_FILE)]
+        rg_glob = clean_glob[len(fp) + 1:] if clean_glob and fp and clean_glob.startswith(fp + "/") else clean_glob
+        argv = [rg_bin, "--json", "--no-config", "--no-follow", "--hidden", "--no-ignore", "--sort", "path",
+                "--max-filesize", "512K", "--max-count", str(MAX_GREP_PER_FILE + 1)]
         if ctx > 0:
             argv.extend(["-C", str(ctx)])
         if not is_regex:
             argv.append("--fixed-strings")
         if not case_sensitive:
             argv.append("--ignore-case")
-        if clean_glob:
-            argv.append(f"--glob={clean_glob}")
+        if rg_glob:
+            argv.append(f"--glob={rg_glob}")
         proc = await asyncio.create_subprocess_exec(
             *argv, "--", query, str(search_dir),
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
@@ -297,41 +379,156 @@ async def grep_local_files(
 
 
 async def grep_api_files(
-    client: GitHubClient, *, owner: str, repo: str, branch: str, commit_sha: str,
-    path_prefix: str = "", token: Optional[str] = None, query: str, path: str = "", limit: int = 30, reason: Optional[str] = None,
+    client: GitHubClient, *, owner: str, repo: str, branch: str, commit_sha: Optional[str],
+    path_prefix: str = "", token: Optional[str] = None, query: str, path: str = "",
+    glob: Optional[str] = None, is_regex: bool = False, case_sensitive: bool = False,
+    context_lines: int = 1, limit: int = 30, reason: Optional[str] = None, default_branch: Optional[str] = None,
 ) -> Dict[str, Any]:
     sub = (path or "").strip().strip("/")
     if sub and not in_scope(sub, path_prefix):
         return {"error": "Invalid repository file path."}
     fp = sub or path_prefix.strip("/")
+    clean_glob = (glob or "").strip() or None
+    if clean_glob and (len(clean_glob) > 120 or any(c in clean_glob for c in "\r\n\x00")):
+        return {"error": "Invalid glob filter."}
+    supported_opts = ["path", "glob", "case_sensitive", "context_lines", "limit"]
+    if is_regex:
+        return {
+            "error": "Regex search (is_regex=true) is not supported in GitHub API fallback mode. Use a literal query, or use repo_list_files and repo_read_file.",
+            "method": "api_only", "unsupported_options": ["is_regex"], "supported_options": supported_opts,
+        }
+    verified_sha = commit_sha.strip() if _is_valid_commit_ref(commit_sha) else None
     if not token:
-        return {"repo": f"{owner}/{repo}", "branch": branch, "commit": commit_sha, "method": "api_only", "matches": [],
-                "truncated": True, "fallback": reason or "Oversized repo without GitHub auth. Use repo_list_files and repo_read_file."}
+        return {
+            "repo": f"{owner}/{repo}", "branch": branch, **({"commit": verified_sha} if verified_sha else {}),
+            "method": "api_only", "matches": [], "truncated": True,
+            "provenance": {"mode": "api_only", "verified_commit": None, "index_scope": "unavailable_without_token", "partial": True, "supported_options": supported_opts, "unsupported_options": ["is_regex"]},
+            "fallback": reason or "Oversized repo without GitHub auth. Use repo_list_files and repo_read_file.",
+        }
+    ctx, max_hits = min(3, max(0, int(context_lines))), min(60, max(1, int(limit or 30)))
     try:
-        res = await client.search_code(owner, repo, query, path=fp, token=token, limit=min(10, limit))
-        matches = [{"path": it["path"], "line": 1, "text": f"Matched in {it['path']} (open with repo_read_file for exact lines).",
-                    "url": f"https://github.com/{owner}/{repo}/blob/{commit_sha}/{quote(it['path'])}"}
-                   for it in res.get("items", []) if isinstance(it, dict) and isinstance(it.get("path"), str)]
-        return {"repo": f"{owner}/{repo}", "branch": branch, "commit": commit_sha, "method": "api_only",
-                "files_matched": len(matches), "matches": matches,
-                "truncated": bool(res.get("incomplete_results")) or len(matches) < res.get("total_count", 0),
-                **({"fallback": reason} if reason else {})}
+        res = await client.search_code(owner, repo, query, path=fp, token=token, limit=min(20, max(10, max_hits)))
+        items = [it for it in res.get("items", []) if isinstance(it, dict) and isinstance(it.get("path"), str)]
+        candidates: List[str] = []
+        seen_paths: set[str] = set()
+        for it in items:
+            cand = it["path"].strip("/")
+            if not cand or cand in seen_paths or not in_scope(cand, fp):
+                continue
+            rel_sub = cand[len(fp) + 1:] if fp and cand.startswith(fp + "/") else cand
+            if clean_glob and not (_glob_matches(rel_sub, clean_glob) or _glob_matches(cand, clean_glob)):
+                continue
+            seen_paths.add(cand)
+            candidates.append(cand)
+
+        to_verify = candidates[:MAX_API_VERIFY_FILES]
+        unverified_paths = list(candidates[MAX_API_VERIFY_FILES:])
+        matches: List[Dict[str, Any]] = []
+        matched_files: set[str] = set()
+        stale_count = 0
+        hit_truncated = False
+        pat = re.compile(re.escape(query), 0 if case_sensitive else re.IGNORECASE)
+
+        if verified_sha is None:
+            unverified_paths = candidates
+        else:
+            for cand_path in to_verify:
+                if len(matches) >= max_hits:
+                    unverified_paths.append(cand_path)
+                    hit_truncated = True
+                    continue
+                try:
+                    raw = await client.get_file_at_ref(owner, repo, cand_path, verified_sha, token=token, max_bytes=MAX_GREP_BYTES)
+                except GitHubApiError as exc:
+                    if exc.status == 404:
+                        stale_count += 1
+                    else:
+                        unverified_paths.append(cand_path)
+                    continue
+                lines = raw.replace("\r\n", "\n").replace("\r", "\n").splitlines()
+                file_matches, file_trunc = _match_lines(
+                    lines, pat, owner=owner, repo=repo, commit_sha=verified_sha,
+                    rel=cand_path, context_lines=ctx, remaining=max_hits - len(matches),
+                )
+                if not file_matches:
+                    stale_count += 1
+                    continue
+                for m in file_matches:
+                    m["verified"] = True
+                matches.extend(file_matches)
+                matched_files.add(cand_path)
+                if file_trunc:
+                    hit_truncated = True
+
+        partial = bool(
+            res.get("incomplete_results")
+            or res.get("total_count", 0) > len(items)
+            or unverified_paths
+            or stale_count > 0
+            or clean_glob is not None
+            or verified_sha is None
+            or (default_branch and branch != default_branch)
+        )
+        return {
+            "repo": f"{owner}/{repo}", "branch": branch,
+            **({"commit": verified_sha} if verified_sha else {"revision_verified": False}),
+            "method": "api_only", "files_matched": len(matched_files), "matches": matches,
+            "truncated": hit_truncated or partial,
+            "provenance": {
+                "mode": "api_only", "discovery_source": "github_code_search_default_branch",
+                "requested_ref": branch, "verified_commit": verified_sha,
+                "candidates_checked": len(to_verify) if verified_sha else 0,
+                "stale_or_missing_candidates": stale_count, "unverified_candidates": unverified_paths,
+                "partial": partial, "supported_options": supported_opts, "unsupported_options": ["is_regex"],
+            },
+            **({"fallback": reason} if reason else {}),
+        }
     except (GitHubApiError, ValueError) as exc:
         return {"error": f"{exc}. Use repo_list_files and repo_read_file."}
 
 
-def _format_read_result(raw: str, *, owner: str, repo: str, branch: str, commit_sha: str,
+def _format_read_result(raw: str, *, owner: str, repo: str, branch: str, commit_sha: Optional[str],
                         file_path: str, start_line: int, end_line: Optional[int]) -> Dict[str, Any]:
     lines = raw.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     s_line = max(1, int(start_line or 1))
+    if s_line > len(lines):
+        return {"error": f"start_line ({s_line}) exceeds total lines ({len(lines)}) in '{file_path}'."}
     req_end = int(end_line) if end_line is not None else s_line + (MAX_READ_LINES - 1)
-    e_line = min(len(lines), max(s_line, min(req_end, s_line + (MAX_READ_LINES - 1))))
-    content = "\n".join(f"{i}: {lines[i - 1]}" for i in range(s_line, e_line + 1))
-    if len(content) > MAX_READ_CHARS:
-        content = content[:MAX_READ_CHARS] + "\n... (truncated)"
-    return {"repo": f"{owner}/{repo}", "branch": branch, "commit": commit_sha, "path": file_path,
-            "start_line": s_line, "end_line": e_line, "total_lines": len(lines),
-            "url": f"https://github.com/{owner}/{repo}/blob/{commit_sha}/{quote(file_path)}#L{s_line}-L{e_line}", "content": content}
+    max_e = min(len(lines), max(s_line, min(req_end, s_line + (MAX_READ_LINES - 1))))
+    out_lines: List[str] = []
+    total_chars = 0
+    actual_end = s_line
+    truncated = False
+    for i in range(s_line, max_e + 1):
+        entry = f"{i}: {lines[i - 1]}"
+        add_len = len(entry) + (1 if out_lines else 0)
+        if out_lines and total_chars + add_len > MAX_READ_CHARS:
+            truncated = True
+            break
+        if not out_lines and len(entry) > MAX_READ_CHARS:
+            out_lines.append(entry[:MAX_READ_CHARS])
+            actual_end = i
+            truncated = True
+            break
+        out_lines.append(entry)
+        total_chars += add_len
+        actual_end = i
+    content = "\n".join(out_lines) + ("\n... (truncated)" if truncated else "")
+    url = _commit_blob_url(owner, repo, commit_sha, file_path, s_line, actual_end)
+    res: Dict[str, Any] = {
+        "repo": f"{owner}/{repo}", "branch": branch,
+        "path": file_path, "start_line": s_line, "end_line": actual_end, "total_lines": len(lines),
+        "content": content,
+    }
+    if _is_valid_commit_ref(commit_sha):
+        res["commit"] = commit_sha.strip()
+    if url:
+        res["url"] = url
+    else:
+        res["revision_verified"] = False
+    if truncated:
+        res["truncated"] = True
+    return res
 
 
 def read_local_file(

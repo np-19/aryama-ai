@@ -1,17 +1,22 @@
 import asyncio
+from dataclasses import dataclass
 from pathlib import Path
 from typing import List
 
-from fastapi import HTTPException
+from fastapi import HTTPException, UploadFile
 
-from app.services.attachment_storage import preview_content_type, read_attachment
+from app.services.attachment_storage import AttachmentSizeExceeded, preview_content_type, read_attachment
+from app.services.chat_input_limits import (
+    ATTACHMENT_LIMIT_DETAIL, MAX_ATTACHMENT_PREVIEW_CHARS, MAX_CHAT_ATTACHMENT_BYTES,
+    MAX_CHAT_ATTACHMENTS, MAX_CHAT_FILE_BYTES, MAX_CHAT_IMAGE_BYTES, MAX_CHAT_PROMPT_CHARS,
+    prepend_attachment_context,
+)
 from app.services.document_ingest import parse_document_bytes
 from app.services.ocr import create_gemini_ocr, read_ocr_config
 
-MAX_CHAT_IMAGE_BYTES = 20 * 1024 * 1024
-MAX_CHAT_FILE_BYTES = 50 * 1024 * 1024
-MAX_CHAT_ATTACHMENTS = 10
 _IMAGE_EXTENSIONS = frozenset({"png", "jpg", "jpeg", "webp", "gif"})
+_STRUCTURED_EXTENSIONS = frozenset({"pdf", "docx", "csv", "tsv", "zip", "xlsx", "pptx"})
+_TEXT_PREVIEW_BYTES = 4 * (MAX_ATTACHMENT_PREVIEW_CHARS + 1)
 
 
 def extract_document_text(filename: str, file_bytes: bytes) -> str:
@@ -75,15 +80,49 @@ async def _apply_non_vision_image_ocr(
             extracted = str(res.get("text") or "").strip()
             if extracted:
                 img["ocr_used"] = True
-                ocr_image_texts.append((img["filename"], extracted))
+                ocr_image_texts.append((img["filename"], extracted[:MAX_ATTACHMENT_PREVIEW_CHARS]))
                 ocr_blocks.append(f"[Attached image OCR: {img['filename']}]\n{extracted[:12000]}")
             if res.get("warnings"):
                 img["ocr_warnings"] = list(res["warnings"])
         except Exception as exc:
             img["ocr_warnings"] = [f"OCR failed: {exc}"]
-    if ocr_blocks:
-        prompt = "\n\n".join(ocr_blocks) + f"\n\n{prompt}"
-    return prompt, ocr_image_texts
+    return prepend_attachment_context(ocr_blocks, prompt), ocr_image_texts
+
+
+@dataclass
+class PendingChatDocument:
+    filename: str
+    upload: UploadFile
+    size: int
+    parsed: dict | None
+
+
+async def _document_preview(data, ext, filename, ocr_cfg, ocr_fn):
+    parsed = None
+    if ext in {"xlsx", "pptx"} or (ext == "pdf" and ocr_fn is not None):
+        parsed = await parse_document_bytes(
+            data, ext, filename, ocr_fn=ocr_fn,
+            ocr_max_pages=ocr_cfg.max_pages, ocr_min_page_chars=ocr_cfg.min_page_chars,
+        )
+        pieces = []
+        remaining = MAX_ATTACHMENT_PREVIEW_CHARS + 1
+        for chunk in parsed["chunks"]:
+            header = f"--- Page {chunk['page_number']} ---\n"
+            piece = (header + chunk["chunk_text"][:remaining] + "\n\n")[:remaining]
+            pieces.append(piece)
+            remaining -= len(piece)
+            if not remaining:
+                break
+        text = "".join(pieces).rstrip() or "[No extractable text]"
+    elif ext in {"pdf", "docx", "csv", "tsv", "zip"}:
+        text = await asyncio.to_thread(extract_document_text, filename, data)
+    else:
+        text = data[:_TEXT_PREVIEW_BYTES].decode("utf-8", errors="ignore")
+    if len(text) > MAX_ATTACHMENT_PREVIEW_CHARS:
+        text = text[:MAX_ATTACHMENT_PREVIEW_CHARS] + (
+            "\n[Preview truncated at 12,000 characters. Use execute_python_code with this file staged for full analysis.]"
+        )
+    return f'<AttachedDocument name="{filename}">\n{text}\n</AttachedDocument>', parsed
 
 
 async def _read_uploads(
@@ -97,84 +136,63 @@ async def _read_uploads(
 ):
     raw_display_prompt = prompt
     if not current_user and (raw_images or raw_files or existing_count):
-        raise HTTPException(status_code=401, detail="Sign in to upload or attach files.")
+        raise HTTPException(401, "Sign in to upload or attach files.")
     if len(raw_images) + len(raw_files) + existing_count > MAX_CHAT_ATTACHMENTS:
-        raise HTTPException(
-            status_code=400,
-            detail=f"You can attach at most {MAX_CHAT_ATTACHMENTS} files per message."
-        )
+        raise HTTPException(400, f"You can attach at most {MAX_CHAT_ATTACHMENTS} files per message.")
+    if len(prompt or "") > MAX_CHAT_PROMPT_CHARS:
+        raise HTTPException(413, "Chat prompts are limited to 32,000 characters.")
 
-    # 1. Read attached images and documents
-    image_items: List[dict] = []
-    pending_docs: List[tuple] = []
+    uploads = []
+    for upload, explicit_image in [(f, True) for f in raw_images] + [(f, False) for f in raw_files]:
+        filename = Path(upload.filename or ("image.png" if explicit_image else "uploaded_file")).name
+        ext = Path(filename).suffix[1:].lower()
+        is_image = explicit_image or ext in _IMAGE_EXTENSIONS
+        limit = MAX_CHAT_IMAGE_BYTES if is_image else MAX_CHAT_FILE_BYTES
+        if upload.size is not None and upload.size > limit:
+            raise HTTPException(413, f"'{filename}' exceeds the {limit // (1024 * 1024)} MiB file limit.")
+        uploads.append((upload, filename, ext, is_image, limit))
+    if sum(upload.size or 0 for upload, *_ in uploads) > MAX_CHAT_ATTACHMENT_BYTES:
+        raise HTTPException(413, ATTACHMENT_LIMIT_DETAIL)
 
-    for img_file in raw_images:
-        img_bytes = await img_file.read()
-        img_mime = img_file.content_type or "image/png"
-        img_name = Path(img_file.filename or "image.png").name
-        if len(img_bytes) > MAX_CHAT_IMAGE_BYTES:
-            raise HTTPException(status_code=400, detail=f"Image '{img_name}' exceeds 20 MB limit.")
-        image_items.append({"bytes": img_bytes, "mime_type": img_mime, "filename": img_name, "size": len(img_bytes)})
-
+    image_items: list[dict] = []
+    pending_docs: list[PendingChatDocument] = []
     ocr_cfg = read_ocr_config()
     ocr_fn = create_gemini_ocr(config=ocr_cfg)
+    doc_blocks: list[str] = []
+    remaining = MAX_CHAT_ATTACHMENT_BYTES
 
-    doc_blocks: List[str] = []
-    for doc_file in raw_files:
-        file_bytes = await doc_file.read()
-        filename = Path(doc_file.filename or "uploaded_file").name
-        f_ext = filename.split(".")[-1].lower() if "." in filename else ""
-
-        if f_ext in _IMAGE_EXTENSIONS:
-            if len(file_bytes) > MAX_CHAT_IMAGE_BYTES:
-                raise HTTPException(status_code=400, detail=f"Image '{filename}' exceeds 20 MB limit.")
-            image_items.append({
-                "bytes": file_bytes,
-                "mime_type": doc_file.content_type or f"image/{f_ext}",
-                "filename": filename,
-                "size": len(file_bytes),
-            })
+    for upload, filename, ext, is_image, limit in uploads:
+        known_size = upload.size
+        if known_size is not None and not is_image and ext not in _STRUCTURED_EXTENSIONS:
+            # Starlette counts each spooled part's bytes independently of Content-Length.
+            size = known_size
+            if size > remaining:
+                raise HTTPException(413, ATTACHMENT_LIMIT_DETAIL)
+            data = await upload.read(_TEXT_PREVIEW_BYTES)
         else:
-            if len(file_bytes) > MAX_CHAT_FILE_BYTES:
-                raise HTTPException(status_code=400, detail=f"File '{filename}' exceeds 50 MB limit.")
-            parsed_pdf = None
-            if f_ext in {"xlsx", "pptx"} or (f_ext == "pdf" and ocr_fn is not None):
-                parsed_pdf = await parse_document_bytes(
-                    file_bytes,
-                    f_ext,
-                    filename,
-                    ocr_fn=ocr_fn,
-                    ocr_max_pages=ocr_cfg.max_pages,
-                    ocr_min_page_chars=ocr_cfg.min_page_chars,
-                )
-                if parsed_pdf["chunks"]:
-                    extracted_doc = "\n\n".join(
-                        f"--- Page {c['page_number']} ---\n{c['chunk_text']}"
-                        for c in parsed_pdf["chunks"]
-                    )
-                else:
-                    extracted_doc = "[No extractable text]"
-            else:
-                extracted_doc = await asyncio.to_thread(extract_document_text, filename, file_bytes)
-            if f_ext in {"xlsx", "pptx"} and len(extracted_doc) > 12000:
-                extracted_doc = (
-                    extracted_doc[:12000]
-                    + "\n[Preview truncated at 12,000 characters. Use execute_python_code with this file staged for full analysis.]"
-                )
-            pending_docs.append((filename, file_bytes, parsed_pdf))
-            doc_blocks.append(f"<AttachedDocument name=\"{filename}\">\n{extracted_doc}\n</AttachedDocument>")
+            data = await upload.read(min(limit, remaining) + 1)
+            size = len(data)
+        if size > limit:
+            raise HTTPException(413, f"'{filename}' exceeds the {limit // (1024 * 1024)} MiB file limit.")
+        if size > remaining:
+            raise HTTPException(413, ATTACHMENT_LIMIT_DETAIL)
+        remaining -= size
+        if is_image:
+            mime = upload.content_type or (f"image/{ext}" if ext in _IMAGE_EXTENSIONS else "image/png")
+            image_items.append({"bytes": data, "mime_type": mime, "filename": filename, "size": len(data)})
+            continue
+        block, parsed = await _document_preview(data, ext, filename, ocr_cfg, ocr_fn)
+        await upload.seek(0)
+        pending_docs.append(PendingChatDocument(filename, upload, size, parsed))
+        doc_blocks.append(block)
+        del data
 
-    if doc_blocks:
-        prompt = "\n\n".join(doc_blocks) + f"\n\n{prompt}"
+    if not (prompt or "").strip() and not skip_save_user_message and not (doc_blocks or existing_count):
+        if not image_items:
+            raise HTTPException(400, "Prompt cannot be empty.")
+        prompt = raw_display_prompt = "Describe this image."
 
-    if not (prompt or "").strip() and not skip_save_user_message:
-        if image_items:
-            prompt = "Describe this image."
-            raw_display_prompt = prompt
-        else:
-            raise HTTPException(status_code=400, detail="Prompt cannot be empty.")
-
-    return prompt, raw_display_prompt, image_items, pending_docs, ocr_fn
+    return prepend_attachment_context(doc_blocks, prompt), raw_display_prompt, image_items, pending_docs, ocr_fn
 
 
 async def resolve_existing_attachments(
@@ -184,9 +202,12 @@ async def resolve_existing_attachments(
     prompt: str,
     image_items: List[dict],
     ocr_fn,
+    *,
+    remaining_bytes: int,
 ) -> tuple[str, list[dict]]:
     import uuid
     from sqlalchemy import select
+    from app.db.chat_history import accessible_file
     from app.db.models import StoredFile
 
     if not existing_file_ids:
@@ -204,7 +225,7 @@ async def resolve_existing_attachments(
             parsed_ids.append(fid)
 
     rows = (await db.scalars(
-        select(StoredFile).where(StoredFile.user_id == user_id, StoredFile.id.in_(parsed_ids))
+        select(StoredFile).where(accessible_file(user_id), StoredFile.id.in_(parsed_ids))
     )).all()
     by_id = {row.id: row for row in rows}
     if len(by_id) != len(parsed_ids):
@@ -213,45 +234,33 @@ async def resolve_existing_attachments(
     ocr_cfg = read_ocr_config()
     doc_blocks: List[str] = []
     linked_doc_metas: list[dict] = []
+    if sum(row.size_bytes for row in rows) > remaining_bytes:
+        raise HTTPException(413, ATTACHMENT_LIMIT_DETAIL)
     for fid in parsed_ids:
         sf = by_id[fid]
-        data = await read_attachment({"storage_key": sf.storage_key})
-        f_ext = sf.filename.rsplit(".", 1)[-1].lower() if "." in sf.filename else ""
+        f_ext = Path(sf.filename).suffix[1:].lower()
         is_image = sf.mime_type.startswith("image/") or f_ext in _IMAGE_EXTENSIONS
+        limit = MAX_CHAT_IMAGE_BYTES if is_image else MAX_CHAT_FILE_BYTES
+        if sf.size_bytes > limit:
+            raise HTTPException(413, f"'{sf.filename}' exceeds the {limit // (1024 * 1024)} MiB file limit.")
+        try:
+            data = await read_attachment({"storage_key": sf.storage_key}, max_bytes=min(limit, remaining_bytes))
+        except AttachmentSizeExceeded:
+            raise HTTPException(413, f"'{sf.filename}' exceeds the remaining attachment budget.") from None
+        remaining_bytes -= len(data)
         if is_image:
             image_items.append({
                 "bytes": data,
                 "mime_type": preview_content_type(data) or sf.mime_type or "image/png",
                 "filename": sf.filename,
-                "size": sf.size_bytes,
+                "size": len(data),
                 "existing_file": sf,
             })
             continue
 
-        if f_ext in {"xlsx", "pptx"} or (f_ext == "pdf" and ocr_fn is not None):
-            parsed_pdf = await parse_document_bytes(
-                data,
-                f_ext,
-                sf.filename,
-                ocr_fn=ocr_fn,
-                ocr_max_pages=ocr_cfg.max_pages,
-                ocr_min_page_chars=ocr_cfg.min_page_chars,
-            )
-            if parsed_pdf["chunks"]:
-                extracted_doc = "\n\n".join(
-                    f"--- Page {c['page_number']} ---\n{c['chunk_text']}"
-                    for c in parsed_pdf["chunks"]
-                )
-            else:
-                extracted_doc = "[No extractable text]"
-        else:
-            extracted_doc = await asyncio.to_thread(extract_document_text, sf.filename, data)
-        if f_ext in {"xlsx", "pptx"} and len(extracted_doc) > 12000:
-            extracted_doc = (
-                extracted_doc[:12000]
-                + "\n[Preview truncated at 12,000 characters. Use execute_python_code with this file staged for full analysis.]"
-            )
-        doc_blocks.append(f"<AttachedDocument name=\"{sf.filename}\">\n{extracted_doc}\n</AttachedDocument>")
+        block, _ = await _document_preview(data, f_ext, sf.filename, ocr_cfg, ocr_fn)
+        doc_blocks.append(block)
+        del data
         linked_doc_metas.append({
             "id": str(sf.id),
             "file_id": str(sf.id),
@@ -263,6 +272,4 @@ async def resolve_existing_attachments(
             "storage_key": sf.storage_key,
         })
 
-    if doc_blocks:
-        prompt = "\n\n".join(doc_blocks) + f"\n\n{prompt}"
-    return prompt, linked_doc_metas
+    return prepend_attachment_context(doc_blocks, prompt), linked_doc_metas
