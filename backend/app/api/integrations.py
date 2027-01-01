@@ -12,6 +12,7 @@ from app.db.database import get_db
 from app.services.user_preferences import write_preferences
 from app.db.models import ProviderConnection, ProviderPreference, User
 from app.providers.destinations import custom_base_url
+from app.providers.model_metadata import resolve_known_metadata
 from app.services.provider_connections import (
     PRESETS, available_models, cipher, discover_models, owned_connection, read_key, save_key, verify_custom_key,
 )
@@ -45,11 +46,11 @@ class ProviderInput(KeyInput):
 
 
 class ModelInput(BaseModel):
-    id: str = Field(min_length=1, max_length=200, pattern=r"^[\w.\-:/@]+$")
+    id: str = Field(min_length=1, max_length=200, pattern=r"^[\w.\-:/@+]+$")
     name: str | None = Field(default=None, max_length=120)
     context_window: int | None = Field(default=None, ge=1024, le=10_000_000)
-    vision: bool = False
-    tools: bool = False
+    vision: bool | None = None
+    tools: bool | None = None
     thinking: bool | None = None
     description: str | None = Field(default=None, max_length=240)
 
@@ -77,10 +78,55 @@ class DefaultModel(BaseModel):
     model_id: str = Field(min_length=1, max_length=250)
 
 
+def _enrich_model_input(provider: str, model: ModelInput, discovered_by_id: dict[str, dict] | None = None) -> dict:
+    dumped = model.model_dump(exclude_none=True)
+    meta = (discovered_by_id or {}).get(model.id)
+    known = resolve_known_metadata(model.id, provider=provider)
+    saved_name = (dumped.get("name") or "").strip()
+    if not saved_name or saved_name == model.id:
+        resolved_name = (meta.get("name") if meta else None) or known.get("name")
+        if resolved_name and resolved_name != model.id:
+            dumped["name"] = resolved_name
+        else:
+            dumped.pop("name", None)
+    for key in ("context_window", "vision", "tools", "thinking"):
+        if key not in dumped:
+            val = meta.get(key) if meta and meta.get(key) is not None else known.get(key)
+            if val is not None:
+                dumped[key] = val
+    dumped["vision"] = bool(dumped.get("vision", False))
+    dumped["tools"] = bool(dumped.get("tools", False))
+    dumped["thinking"] = bool(dumped.get("thinking", False))
+    if meta and meta.get("description") and "description" not in dumped:
+        dumped["description"] = meta["description"]
+    return {k: v for k, v in dumped.items() if v is not None}
+
+
+def _public_model(provider: str, model: dict) -> dict:
+    if not isinstance(model, dict) or not model.get("id"):
+        return model
+    item = dict(model)
+    known = resolve_known_metadata(item["id"], provider=provider)
+    saved_name = (item.get("name") or "").strip()
+    if (not saved_name or saved_name == item["id"]) and known.get("name") and known["name"] != item["id"]:
+        item["name"] = known["name"]
+    ctx = item.get("context_window")
+    if not (isinstance(ctx, int) and not isinstance(ctx, bool) and ctx >= 1024):
+        item["context_window"] = known.get("context_window")
+    if not isinstance(item.get("thinking"), bool):
+        item["thinking"] = bool(known.get("thinking", False))
+    if not isinstance(item.get("vision"), bool):
+        item["vision"] = bool(known.get("vision", False))
+    if not isinstance(item.get("tools"), bool):
+        item["tools"] = bool(known.get("tools", False))
+    return item
+
+
 def public_connection(row):
     return {
         "id": str(row.id), "provider": row.provider, "name": row.name,
-        "base_url": row.base_url, "key_suffix": row.key_suffix, "models": row.models,
+        "base_url": row.base_url, "key_suffix": row.key_suffix,
+        "models": [_public_model(row.provider, model) for model in (row.models or [])],
     }
 
 
@@ -108,17 +154,7 @@ async def connect(body: NewConnection, user: User = Depends(get_current_user), d
         for item in (discovered or [])
         if isinstance(item, dict) and item.get("id")
     }
-    saved_models = []
-    for model in body.models:
-        dumped = model.model_dump(exclude_none=True)
-        meta = discovered_by_id.get(model.id)
-        if meta:
-            dumped.setdefault("name", meta.get("name"))
-            dumped.setdefault("context_window", meta.get("context_window"))
-            dumped.setdefault("thinking", meta.get("thinking"))
-            if meta.get("description") and "description" not in dumped:
-                dumped["description"] = meta["description"]
-        saved_models.append({k: v for k, v in dumped.items() if v is not None})
+    saved_models = [_enrich_model_input(body.provider, model, discovered_by_id) for model in body.models]
     row = ProviderConnection(
         id=uuid.uuid4(), user_id=user.id, provider=body.provider, name=body.name.strip(),
         base_url=endpoint, models=saved_models,
@@ -153,7 +189,7 @@ async def refresh_models(connection_id: uuid.UUID, user: User = Depends(get_curr
 @router.put("/{connection_id}/models")
 async def manage_models(connection_id: uuid.UUID, body: EnabledModels, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     row = await owned_connection(db, user.id, connection_id, lock=True)
-    row.models = [model.model_dump(exclude_none=True) for model in body.models]
+    row.models = [_enrich_model_input(row.provider, model) for model in body.models]
     await db.execute(delete(ProviderPreference).where(
         ProviderPreference.user_id == user.id,
         ProviderPreference.default_model_id.startswith(f"connected:{row.id}:"),

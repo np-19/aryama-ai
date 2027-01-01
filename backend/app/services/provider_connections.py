@@ -68,6 +68,67 @@ async def owned_connection(db, owner, connection_id, *, lock=False):
     return row
 
 
+_NON_CHAT_TYPES = frozenset({
+    "embedding", "embeddings", "image", "audio", "moderation", "rerank", "tts", "transcription",
+})
+_OPENAI_NON_CHAT_PREFIXES = (
+    "text-embedding-", "embedding-", "whisper-", "tts-", "dall-e-", "gpt-image-", "sora-",
+    "omni-moderation-", "text-moderation-", "babbage-", "davinci-",
+    "text-davinci-", "text-curie-", "text-babbage-", "text-ada-",
+)
+_OPENAI_NON_CHAT_SUBSTRINGS = ("-realtime", "-transcribe", "-tts")
+
+
+def _extract_model_rows(provider: str, payload):
+    if isinstance(payload, list):
+        return payload
+    if isinstance(payload, dict):
+        keys = ("models", "data", "items") if provider == "gemini" else ("data", "models", "items")
+        for key in keys:
+            rows = payload.get(key)
+            if isinstance(rows, list):
+                return rows
+    raise ValueError("Unexpected model list payload")
+
+
+def _is_chat_model(provider: str, raw_row) -> bool:
+    if isinstance(raw_row, str):
+        low_id = raw_row.strip().lower()
+        if not low_id:
+            return False
+        if provider == "openai" and (
+            low_id.startswith(_OPENAI_NON_CHAT_PREFIXES)
+            or any(sub in low_id for sub in _OPENAI_NON_CHAT_SUBSTRINGS)
+        ):
+            return False
+        return True
+    if not isinstance(raw_row, dict):
+        return False
+    if provider == "gemini":
+        methods = raw_row.get("supportedGenerationMethods")
+        if not isinstance(methods, list) or "generateContent" not in methods:
+            return False
+    if raw_row.get("active") is False:
+        return False
+    model_type = str(raw_row.get("type") or "").strip().lower()
+    if model_type in _NON_CHAT_TYPES:
+        return False
+    caps = raw_row.get("capabilities")
+    if isinstance(caps, dict) and caps.get("completion_chat") is False:
+        return False
+    arch = raw_row.get("architecture")
+    if isinstance(arch, dict):
+        output_mods = arch.get("output_modalities")
+        if isinstance(output_mods, list) and output_mods:
+            if "text" not in {str(m).lower() for m in output_mods}:
+                return False
+    if provider == "openai":
+        low_id = str(raw_row.get("id") or "").strip().lower()
+        if low_id.startswith(_OPENAI_NON_CHAT_PREFIXES) or any(sub in low_id for sub in _OPENAI_NON_CHAT_SUBSTRINGS):
+            return False
+    return True
+
+
 async def discover_models(provider, base_url, key):
     if provider == "anthropic":
         headers = {"x-api-key": key, "anthropic-version": "2023-06-01"}
@@ -76,37 +137,67 @@ async def discover_models(provider, base_url, key):
     else:
         headers = {"Authorization": f"Bearer {key}"} if key else {}
     try:
-        async with asyncio.timeout(15):
-            async with httpx.AsyncClient(
-                timeout=10, follow_redirects=False, trust_env=False,
-                transport=ProviderTransport() if provider == "custom" else None,
-            ) as client, client.stream("GET", base_url + "/models", headers=headers) as response:
-                if provider == "custom" and response.status_code in {404, 405, 501}:
-                    return None
-                if response.status_code != 200:
-                    log_provider_failure(provider, "model_discovery", status=response.status_code)
-                if response.status_code in {401, 403}:
-                    raise HTTPException(400, "The provider rejected this key.")
-                if response.status_code != 200:
-                    raise HTTPException(502, f"Model discovery failed (HTTP {response.status_code}).")
-                data = bytearray()
-                async for chunk in response.aiter_bytes():
-                    data.extend(chunk)
-                    if len(data) > 2_000_000:
-                        log_provider_failure(provider, "model_discovery", reason="response_too_large")
-                        raise HTTPException(502, "The provider model list is too large.")
-            payload = json.loads(data)
-        rows = payload["models" if provider == "gemini" else "data"]
-        if provider == "gemini":
-            rows = [r for r in rows if "generateContent" in r.get("supportedGenerationMethods", [])]
         discovered = {}
-        for row in rows:
-            enriched = enrich_discovered_model(provider, row)
-            if enriched and enriched["id"] not in discovered:
-                discovered[enriched["id"]] = enriched
-                if len(discovered) >= 500:
-                    break
+        total_bytes = 0
+        next_token = None
+        seen_tokens = set()
+        async with asyncio.timeout(20):
+            async with httpx.AsyncClient(
+                timeout=15, follow_redirects=False, trust_env=False,
+                transport=ProviderTransport() if provider == "custom" else None,
+            ) as client:
+                for _page in range(10):
+                    params = None
+                    if provider == "gemini":
+                        params = {"pageSize": 1000}
+                        if next_token:
+                            params["pageToken"] = next_token
+                    elif provider == "anthropic":
+                        params = {"limit": 1000}
+                        if next_token:
+                            params["after_id"] = next_token
+                    stream_kwargs = {"headers": headers, **({"params": params} if params else {})}
+                    async with client.stream("GET", base_url + "/models", **stream_kwargs) as response:
+                        if provider == "custom" and response.status_code in {404, 405, 501}:
+                            return None
+                        if response.status_code != 200:
+                            log_provider_failure(provider, "model_discovery", status=response.status_code)
+                        if response.status_code in {401, 403}:
+                            raise HTTPException(400, "The provider rejected this key.")
+                        if response.status_code != 200:
+                            raise HTTPException(502, f"Model discovery failed (HTTP {response.status_code}).")
+                        data = bytearray()
+                        async for chunk in response.aiter_bytes():
+                            data.extend(chunk)
+                            total_bytes += len(chunk)
+                            if total_bytes > 10_000_000:
+                                log_provider_failure(provider, "model_discovery", reason="response_too_large")
+                                raise HTTPException(502, "The provider model list is too large.")
+                    payload = json.loads(data)
+                    for row in _extract_model_rows(provider, payload):
+                        if not _is_chat_model(provider, row):
+                            continue
+                        enriched = enrich_discovered_model(provider, row)
+                        if enriched and enriched["id"] not in discovered:
+                            discovered[enriched["id"]] = enriched
+                            if len(discovered) >= 2000:
+                                return list(discovered.values())
+                    next_token = None
+                    if isinstance(payload, dict):
+                        if provider == "gemini":
+                            candidate = payload.get("nextPageToken")
+                            if isinstance(candidate, str) and candidate and candidate not in seen_tokens:
+                                next_token = candidate
+                        elif provider == "anthropic" and payload.get("has_more"):
+                            candidate = payload.get("last_id")
+                            if isinstance(candidate, str) and candidate and candidate not in seen_tokens:
+                                next_token = candidate
+                    if not next_token:
+                        break
+                    seen_tokens.add(next_token)
         return list(discovered.values())
+    except HTTPException:
+        raise
     except (httpx.HTTPError, TimeoutError, ValueError, TypeError, KeyError, AttributeError) as error:
         reason = "timeout" if isinstance(error, (TimeoutError, httpx.TimeoutException)) else "request_failed"
         log_provider_failure(provider, "model_discovery", reason=reason, error=error)
@@ -158,7 +249,8 @@ def connected_model(row, model):
         if isinstance(saved_thinking, bool)
         else bool(known.get("thinking", row.provider == "gemini"))
     )
-    display_name = (model.get("name") or "").strip() or known.get("name") or model["id"]
+    raw_saved_name = (model.get("name") or "").strip()
+    display_name = (raw_saved_name if raw_saved_name and raw_saved_name != model["id"] else "") or known.get("name") or model["id"]
     description = (model.get("description") or "").strip() or "Uses your connection"
     return ModelSpec(
         id=f"connected:{row.id}:{model['id']}",

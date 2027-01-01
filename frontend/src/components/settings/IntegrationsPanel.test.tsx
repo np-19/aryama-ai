@@ -223,4 +223,63 @@ describe('IntegrationsPanel', () => {
       });
     });
   });
+
+  it('shows detected capabilities before enabling and refreshes stale metadata on reload', async () => {
+    const user = userEvent.setup();
+    vi.mocked(apiRequest).mockImplementation((async (url: string, opts?: MockApiOptions) => {
+      if (url === '/api/integrations' && !opts) {
+        return [
+          {
+            id: 'conn-4',
+            provider: 'openai',
+            name: 'OpenAI Legacy',
+            base_url: 'https://api.openai.com/v1',
+            key_suffix: '1111',
+            models: [{ id: 'gpt-4.1', name: 'gpt-4.1', context_window: 32768, vision: false, tools: false, thinking: true }],
+          },
+        ];
+      }
+      if (url === '/api/chat/models') return [];
+      if (url === '/api/integrations/conn-4/models' && !opts) {
+        return {
+          models: [
+            { id: 'gpt-4.1', name: 'GPT-4.1', context_window: 1047576, vision: true, tools: true, thinking: false },
+            { id: 'o3-mini', name: 'o3 Mini', context_window: 200000, vision: false, tools: true, thinking: true },
+          ],
+        };
+      }
+      if (url === '/api/integrations/conn-4/models' && opts?.method === 'PUT') {
+        return { id: 'conn-4', models: opts.body?.models };
+      }
+      return {};
+    }) as typeof apiRequest);
+
+    renderPanel();
+
+    expect(await screen.findByText('OpenAI Legacy')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Models/i }));
+    await user.click(screen.getByRole('button', { name: 'Load from provider' }));
+
+    // Unchecked o3-mini displays detected capabilities (Tools + Thinking) and 200k context
+    const list = screen.getByRole('list', { name: 'Models' });
+    const o3Row = within(list).getByText('o3 Mini').closest('[role="listitem"]') as HTMLElement;
+    expect(within(o3Row).getByText('200k')).toBeInTheDocument();
+    expect(within(o3Row).getByText('Tools')).toBeInTheDocument();
+    expect(within(o3Row).getByText('Thinking')).toBeInTheDocument();
+
+    // Existing gpt-4.1 had its stale 32768 context and capabilities refreshed
+    expect(within(list).getByText('1.05M')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => {
+      expect(apiRequest).toHaveBeenCalledWith('/api/integrations/conn-4/models', {
+        method: 'PUT',
+        body: {
+          models: [
+            { id: 'gpt-4.1', name: 'GPT-4.1', context_window: 1047576, vision: true, tools: true, thinking: false },
+          ],
+        },
+      });
+    });
+  });
 });

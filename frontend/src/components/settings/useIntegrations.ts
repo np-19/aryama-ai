@@ -206,6 +206,26 @@ export function useIntegrations() {
       models: current.models.map((model) => (model.id === id ? { ...model, [capability]: value } : model)),
     }));
 
+  const setMeta = (id: string, meta: { name?: string; context_window?: number }) =>
+    setForm((current) => ({
+      ...current,
+      models: current.models.map((model) => {
+        if (model.id !== id) return model;
+        const next = { ...model };
+        if ('name' in meta) {
+          const name = (meta.name ?? '').trim();
+          if (name && name !== id) next.name = name; else delete next.name;
+        }
+        if ('context_window' in meta) {
+          const ctx = meta.context_window;
+          if (typeof ctx === 'number' && Number.isFinite(ctx) && ctx >= 1024 && ctx <= 10_000_000) {
+            next.context_window = Math.round(ctx);
+          } else delete next.context_window;
+        }
+        return next;
+      }),
+    }));
+
   const addManualModel = () => {
     const trimmed = manual.trim();
     if (!trimmed) return;
@@ -213,7 +233,7 @@ export function useIntegrations() {
       setNotice(`${trimmed} is already enabled.`);
       return;
     }
-    toggleModel(trimmed, manualCaps);
+    toggleModel(trimmed, catalog?.has(trimmed) ? undefined : manualCaps);
     setManual('');
     setNotice('');
   };
@@ -294,7 +314,7 @@ export function useIntegrations() {
       sourceMode, changeMode, catalogSearch, setCatalogSearch, addFilterAsManualId, enableAllCatalog,
       manual, setManual, manualCaps, setManualCaps, addManualModel,
       catalogProps: {
-        items: mergedCatalog, atLimit: form.models.length >= MAX_MODELS, busy, toggleModel, setCapability
+        items: mergedCatalog, atLimit: form.models.length >= MAX_MODELS, busy, toggleModel, setCapability, setMeta
       }
     }
   };

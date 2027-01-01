@@ -329,6 +329,14 @@ export function IntegrationsPanel() {
               >
                 Tools
               </Checkbox>
+              <Checkbox
+                checked={Boolean(manualCaps.thinking)}
+                disabled={busy}
+                onChange={(event: ChangeEvent<HTMLInputElement>) => setManualCaps((c) => ({ ...c, thinking: event.target.checked }))}
+                className="text-small text-ink"
+              >
+                Thinking
+              </Checkbox>
             </div>
             {form.models.length > 0 && <ModelCatalog {...catalogProps} label="Enabled models" />}
           </div>

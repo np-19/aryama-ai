@@ -16,7 +16,7 @@ export type ModelMetaOverride = Partial<Omit<EnabledModel, 'id'>>;
 type RawCatalogEntry = string | Partial<EnabledModel>;
 export type CatalogEntry = ModelMetaOverride & { id: string };
 export type CatalogDisplayItem = EnabledModel & { enabled: boolean };
-export type CapabilityDefaults = Pick<EnabledModel, 'vision' | 'tools'>;
+export type CapabilityDefaults = Pick<EnabledModel, 'vision' | 'tools' | 'thinking'>;
 
 export const defaultCapabilities = (providerId: string): CapabilityDefaults => ({
   vision: providerId === 'anthropic' || providerId === 'gemini',
@@ -73,13 +73,16 @@ export async function loadCatalog(path: string, credentials?: { provider: string
 
 export function backfillModel(model: EnabledModel, meta?: CatalogEntry): EnabledModel {
   if (!meta) return model;
-  return {
-    ...model,
-    ...(model.name || !meta.name || meta.name === model.id ? {} : { name: meta.name }),
-    ...(model.context_window || !meta.context_window ? {} : { context_window: meta.context_window }),
-    ...(typeof model.thinking === 'boolean' || typeof meta.thinking !== 'boolean' ? {} : { thinking: meta.thinking }),
-    ...(model.description || !meta.description ? {} : { description: meta.description }),
-  };
+  const next: EnabledModel = { ...model };
+  if (meta.name && meta.name !== model.id) next.name = meta.name;
+  if (typeof meta.context_window === 'number' && Number.isFinite(meta.context_window) && meta.context_window >= 1024) {
+    next.context_window = Math.round(meta.context_window);
+  }
+  if (typeof meta.vision === 'boolean') next.vision = meta.vision;
+  if (typeof meta.tools === 'boolean') next.tools = meta.tools;
+  if (typeof meta.thinking === 'boolean') next.thinking = meta.thinking;
+  if (meta.description) next.description = meta.description;
+  return next;
 }
 
 export function catalogRows(enabled: EnabledModel[], entries: Map<string, CatalogEntry> | null, filter: string) {

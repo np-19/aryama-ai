@@ -278,3 +278,212 @@ def test_model_metadata_enrichment_from_provider_payload_and_registry():
     legacy_spec = connected_model(row, {"id": "claude-sonnet-4-5", "vision": True, "tools": True})
     assert legacy_spec.context_window == 200000
     assert legacy_spec.supports_thinking is True
+
+
+def test_model_metadata_names_context_windows_and_capabilities_across_families():
+    from app.providers.model_metadata import enrich_discovered_model, resolve_known_metadata
+
+    cases = [
+        ("openai", {"id": "gpt-4.1-mini"}, "GPT-4.1 Mini", 1_047_576, True, True, False),
+        ("openai", {"id": "gpt-5.4-pro"}, "GPT-5.4 Pro", 1_050_000, True, True, True),
+        ("openai", {"id": "gpt-5-chat-latest"}, "GPT-5 Chat Latest", 128_000, True, True, False),
+        ("openai", {"id": "o1-preview"}, "o1 Preview", 128_000, False, False, True),
+        ("openai", {"id": "o3-mini"}, "o3 Mini", 200_000, False, True, True),
+        ("openai", {"id": "ft:gpt-4o-mini-2024-07-18:org::123"}, "GPT-4o Mini (2024-07-18)", 128_000, True, True, False),
+        ("anthropic", {"id": "claude-3-5-haiku-20241022"}, "Claude 3.5 Haiku (2024-10-22)", 200_000, False, True, False),
+        ("gemini", {"name": "models/gemini-1.5-pro"}, "Gemini 1.5 Pro", 2_097_152, True, True, False),
+        ("custom", {"id": "nvidia/llama-3.3-nemotron-super-49b-v1"}, "Llama 3.3 Nemotron Super 49B V1", 131_072, False, True, True),
+        ("custom", {"id": "accounts/fireworks/models/llama-v3p3-70b-instruct"}, "Llama 3.3 70B Instruct", 131_072, False, True, False),
+        ("custom", {"id": "meta-llama/Meta-Llama-3.1-70B-Instruct"}, "Llama 3.1 70B Instruct", 131_072, False, True, False),
+        ("custom", {"id": "llama3.2:latest"}, "Llama 3.2", 131_072, False, True, False),
+        ("custom", {"id": "deepseek/deepseek-v3.2"}, "DeepSeek V3.2", 131_072, False, True, True),
+        ("custom", {"id": "qwen/qwen3.5-72b"}, "Qwen 3.5 72B", 262_144, True, True, True),
+        ("custom", {"id": "moonshotai/kimi-k2.5"}, "Kimi K2.5", 262_144, True, True, True),
+        ("custom", {"id": "zai-org/glm-4.7"}, "GLM 4.7", 200_000, False, True, True),
+        ("custom", {"id": "minimax/minimax-m2.5"}, "MiniMax M2.5", 204_800, False, True, True),
+        ("custom", {"id": "x-ai/grok-4-fast"}, "Grok 4 Fast", 2_000_000, True, True, True),
+    ]
+    for provider, raw, exp_name, exp_ctx, exp_vis, exp_tools, exp_think in cases:
+        enriched = enrich_discovered_model(provider, raw)
+        assert enriched is not None, raw
+        assert enriched["name"] == exp_name, raw
+        assert enriched["context_window"] == exp_ctx, raw
+        assert enriched["vision"] is exp_vis, raw
+        assert enriched["tools"] is exp_tools, raw
+        assert enriched["thinking"] is exp_think, raw
+
+    # OpenRouter architecture.modality string + unknown model ID suffix heuristics
+    or_vl = enrich_discovered_model("custom", {
+        "id": "vendor/unknown-vision-128k",
+        "architecture": {"modality": "text+image->text"},
+    })
+    assert or_vl["vision"] is True
+    assert or_vl["context_window"] == 131_072
+    assert resolve_known_metadata("acme-reasoner-64k")["thinking"] is True
+    assert resolve_known_metadata("acme-reasoner-64k")["context_window"] == 65_536
+
+
+@pytest.mark.asyncio
+async def test_discover_models_handles_pagination_envelopes_capabilities_and_filtering():
+    import json as _json
+    from app.services.provider_connections import discover_models
+
+    def make_client(pages):
+        calls = []
+
+        class FakeResponse:
+            def __init__(self, payload, status=200):
+                self._bytes = _json.dumps(payload).encode()
+                self.status_code = status
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def aiter_bytes(self):
+                yield self._bytes
+
+        class FakeClient:
+            def __init__(self, **kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            def stream(self, method, url, **kwargs):
+                calls.append((method, url, kwargs))
+                return FakeResponse(pages.pop(0))
+
+        return FakeClient, calls
+
+    # 1. Gemini pagination + null supportedGenerationMethods safety
+    gem_client, gem_calls = make_client([
+        {
+            "models": [
+                {"name": "models/gemini-2.5-flash", "displayName": "Gemini 2.5 Flash", "inputTokenLimit": 1048576, "supportedGenerationMethods": ["generateContent"]},
+                {"name": "models/embedding-001", "supportedGenerationMethods": None},
+            ],
+            "nextPageToken": "page-2",
+        },
+        {
+            "models": [
+                {"name": "models/gemini-2.5-pro", "displayName": "Gemini 2.5 Pro", "inputTokenLimit": 1048576, "supportedGenerationMethods": ["generateContent"], "thinking": True},
+            ],
+        },
+    ])
+    with patch("app.services.provider_connections.httpx.AsyncClient", gem_client):
+        gem_models = await discover_models("gemini", "https://generativelanguage.googleapis.com/v1beta", "g-key")
+    assert [m["id"] for m in gem_models] == ["gemini-2.5-flash", "gemini-2.5-pro"]
+    assert gem_calls[0][2]["params"] == {"pageSize": 1000}
+    assert gem_calls[1][2]["params"] == {"pageSize": 1000, "pageToken": "page-2"}
+
+    # 2. Anthropic pagination + nested capabilities + max_input_tokens (ignores output max_tokens)
+    ant_client, ant_calls = make_client([
+        {
+            "data": [
+                {
+                    "id": "claude-sonnet-4-6",
+                    "display_name": "Claude Sonnet 4.6",
+                    "max_input_tokens": 1_000_000,
+                    "max_tokens": 64_000,
+                    "capabilities": {"image_input": {"supported": True}, "thinking": {"supported": True}, "tool_use": {"supported": True}},
+                }
+            ],
+            "has_more": True,
+            "last_id": "claude-sonnet-4-6",
+        },
+        {
+            "data": [
+                {"id": "claude-3-5-haiku-20241022", "display_name": "Claude 3.5 Haiku", "max_tokens": 8192},
+            ],
+            "has_more": False,
+        },
+    ])
+    with patch("app.services.provider_connections.httpx.AsyncClient", ant_client):
+        ant_models = await discover_models("anthropic", "https://api.anthropic.com/v1", "a-key")
+    assert ant_models[0]["context_window"] == 1_000_000
+    assert ant_models[0]["vision"] is True and ant_models[0]["thinking"] is True and ant_models[0]["tools"] is True
+    assert ant_models[1]["context_window"] == 200_000 and ant_models[1]["vision"] is False
+    assert ant_calls[1][2]["params"] == {"limit": 1000, "after_id": "claude-sonnet-4-6"}
+
+    # 3. Together top-level list + OpenAI non-chat filtering + Mistral fields
+    together_client, _ = make_client([
+        [{"id": "deepseek-ai/DeepSeek-R1", "context_length": 163840}],
+    ])
+    with patch("app.services.provider_connections.httpx.AsyncClient", together_client):
+        together_models = await discover_models("custom", "https://api.together.xyz/v1", "t-key")
+    assert together_models[0]["name"] == "Deepseek R1" or together_models[0]["name"] == "DeepSeek R1"
+    assert together_models[0]["context_window"] == 163840 and together_models[0]["thinking"] is True
+
+    oa_client, _ = make_client([{
+        "data": [
+            {"id": "gpt-4.1"},
+            {"id": "text-embedding-3-large"},
+            {"id": "whisper-1"},
+            {"id": "gpt-image-1"},
+        ],
+    }])
+    with patch("app.services.provider_connections.httpx.AsyncClient", oa_client):
+        oa_models = await discover_models("openai", "https://api.openai.com/v1", "o-key")
+    assert [m["id"] for m in oa_models] == ["gpt-4.1"]
+
+    mistral_client, _ = make_client([{
+        "data": [
+            {"id": "magistral-medium-latest", "max_context_length": 128000, "max_images": 0, "reasoning_efforts": ["high"]},
+            {"id": "mistral-embed", "capabilities": {"completion_chat": False}},
+        ],
+    }])
+    with patch("app.services.provider_connections.httpx.AsyncClient", mistral_client):
+        mistral_models = await discover_models("custom", "https://api.mistral.ai/v1", "m-key")
+    assert len(mistral_models) == 1
+    assert mistral_models[0]["thinking"] is True and mistral_models[0]["vision"] is False
+
+
+@pytest.mark.asyncio
+async def test_integrations_api_enriches_and_backfills_models(encrypted):
+    owner = uuid.uuid4()
+    active_user = SimpleNamespace(id=owner)
+    rows = {}
+
+    async def scalar(statement):
+        params = statement.compile(dialect=postgresql.dialect()).params.values()
+        return next((row for row in rows.values() if row.id in params and row.user_id in params), None)
+
+    db = SimpleNamespace(
+        scalar=scalar,
+        scalars=AsyncMock(side_effect=lambda *_: [r for r in rows.values() if r.user_id == active_user.id]),
+        add=Mock(side_effect=lambda row: rows.update({row.id: row})),
+        commit=AsyncMock(), execute=AsyncMock(), get=AsyncMock(return_value=None),
+    )
+
+    with patch.dict(app.dependency_overrides, {
+        get_current_user: lambda: active_user,
+        get_db: lambda: db,
+    }), patch("app.api.integrations.discover_models", new=AsyncMock(return_value=[])):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            created = await client.post("/api/integrations", json={
+                "provider": "openai",
+                "name": "OpenAI",
+                "api_key": "sk-test",
+                "models": [{"id": "o3-mini"}],
+            })
+            assert created.status_code == 201
+            model = created.json()["models"][0]
+            assert model["name"] == "o3 Mini"
+            assert model["context_window"] == 200_000
+            assert model["vision"] is False and model["tools"] is True and model["thinking"] is True
+
+            # PUT /models backfills omitted metadata while respecting explicit overrides
+            updated = await client.put(f"/api/integrations/{created.json()['id']}/models", json={
+                "models": [{"id": "gpt-4.1", "vision": False}],
+            })
+            assert updated.status_code == 200
+            saved = updated.json()["models"][0]
+            assert saved["name"] == "GPT-4.1"
+            assert saved["context_window"] == 1_047_576
+            assert saved["vision"] is False and saved["tools"] is True and saved["thinking"] is False
