@@ -58,7 +58,18 @@ export const TopBar = ({ route }: { route: WorkspaceRoute }) => {
             </IconButton>
           )}
           {inChat ? (
-            <span className="workspace-topbar-title" aria-current="page" title={title}>{title}</span>
+            <nav aria-label="Conversation navigation" className="workspace-breadcrumb chat-breadcrumb">
+              <span className="workspace-topbar-title" aria-current="page" title={title}>{title}</span>
+              <Link
+                className="chat-breadcrumb-parent"
+                to={spaceId ? `/s/${spaceId}?tab=chats` : QUICK_CHAT_PATH}
+                aria-label={spaceId ? `Back to ${spaceName || 'Space'} chats` : 'Back to Quick Chat'}
+                title={spaceId ? `Back to ${spaceName || 'Space'}` : 'Back to Quick Chat'}
+              >
+                <ArrowLeft aria-hidden="true" />
+                <span>{spaceId ? spaceName || 'Space' : 'Quick Chat'}</span>
+              </Link>
+            </nav>
           ) : kind === 'space' ? (
             <h1 className="workspace-topbar-display">{spaceName || 'Space'}</h1>
           ) : title ? (
@@ -67,17 +78,6 @@ export const TopBar = ({ route }: { route: WorkspaceRoute }) => {
         </div>
 
         <div className="workspace-topbar-actions">
-          {inChat && (
-            <Link
-              className="chat-breadcrumb-parent"
-              to={spaceId ? `/s/${spaceId}?tab=chats` : QUICK_CHAT_PATH}
-              aria-label={spaceId ? `Back to ${spaceName || 'Space'} chats` : 'Back to Quick Chat'}
-              title={spaceId ? `Back to ${spaceName || 'Space'}` : 'Back to Quick Chat'}
-            >
-              <ArrowLeft aria-hidden="true" />
-              <span>{spaceId ? spaceName || 'Space' : 'Quick Chat'}</span>
-            </Link>
-          )}
           {sidebarCollapsed && (
             <IconButton
               size="md"

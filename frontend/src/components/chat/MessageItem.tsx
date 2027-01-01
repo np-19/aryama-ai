@@ -111,10 +111,11 @@ export const MessageItem = memo(({
 
   if (isUser) {
     return (
-      <article className="chat-air-message chat-air-message--user" aria-label="Your message">
-        <div className="chat-air-user-row">
-          <UserRound className="chat-air-user-icon" aria-hidden="true" />
-          <div className="chat-air-user-main">
+      <div className="chat-air-user-turn">
+        <article className="chat-air-message chat-air-message--user" aria-label="Your message">
+          <div className="chat-air-user-row">
+            <UserRound className="chat-air-user-icon" aria-hidden="true" />
+            <div className="chat-air-user-main">
             {attachments.length > 0 && (
               <div className="mb-1.5 flex flex-wrap gap-1.5">
                 {attachments.map((attachment, idx) => (
@@ -195,38 +196,39 @@ export const MessageItem = memo(({
           )}
             </div>
           </div>
-          {!editing && (
-            <div className="chat-air-user-meta">
-              {onShowVersion && (
-                <VersionSwitcher message={message} onShow={onShowVersion} disabled={versionsLocked} compact />
-              )}
-              {!isStreaming && (
-                <div className="chat-prompt-actions">
+          </div>
+        </article>
+        {!editing && (
+          <div className="chat-air-user-meta">
+            {onShowVersion && (
+              <VersionSwitcher message={message} onShow={onShowVersion} disabled={versionsLocked} compact />
+            )}
+            {!isStreaming && (
+              <div className="chat-prompt-actions">
+                <IconButton
+                  size="sm"
+                  label={copied ? 'Copied' : 'Copy message'}
+                  title={copied ? 'Copied' : 'Copy'}
+                  onClick={copyMessage}
+                >
+                  {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+                </IconButton>
+                {onEditPrompt && (
                   <IconButton
                     size="sm"
-                    label={copied ? 'Copied' : 'Copy message'}
-                    title={copied ? 'Copied' : 'Copy'}
-                    onClick={copyMessage}
+                    label="Edit message"
+                    title="Edit"
+                    onClick={startEdit}
                   >
-                    {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+                    <Pencil aria-hidden="true" />
                   </IconButton>
-                  {onEditPrompt && (
-                    <IconButton
-                      size="sm"
-                      label="Edit message"
-                      title="Edit"
-                      onClick={startEdit}
-                    >
-                      <Pencil aria-hidden="true" />
-                    </IconButton>
-                  )}
-                </div>
-              )}
-              {message.createdAt && <time dateTime={message.createdAt}>{formatTime(message.createdAt)}</time>}
-            </div>
-          )}
-        </div>
-      </article>
+                )}
+              </div>
+            )}
+            {message.createdAt && <time dateTime={message.createdAt}>{formatTime(message.createdAt)}</time>}
+          </div>
+        )}
+      </div>
     );
   }
 
