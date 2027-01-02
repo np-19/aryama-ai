@@ -98,7 +98,7 @@ export const Dashboard = () => {
   return (
     <Workbench className="motion-content">
       <div>
-        <WorkbenchHeader title="Overview" hideTitle description="Pick up a Space or ask a quick question." />
+        <WorkbenchHeader title="Overview" description="Pick up a Space or ask a quick question." />
 
         <div className="overview-desk">
           <section className="overview-spaces" aria-labelledby="overview-spaces-heading">

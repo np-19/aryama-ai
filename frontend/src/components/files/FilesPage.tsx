@@ -131,7 +131,7 @@ export const FilesPage = () => {
 
   return (
     <Workbench className="study-directory motion-content">
-        <WorkbenchHeader title="Files" hideTitle description="Space uploads, chat attachments, and generated files." />
+        <WorkbenchHeader title="Files" description="Space uploads, chat attachments, and generated files." />
 
         <section className="study-files-browser" aria-label="Files">
             <div className="study-files-tools">

@@ -26,7 +26,7 @@ export const GuestSpaces = () => {
 
   return (
     <Workbench className="study-directory study-directory--guest motion-content">
-        <WorkbenchHeader title="Spaces" hideTitle description="Keep each project’s chats, files, and instructions together." />
+        <WorkbenchHeader title="Spaces" description="Keep each project’s chats, files, and instructions together." />
         <section className="study-guest-entry" aria-labelledby="guest-spaces-title">
           <span className="study-directory-glyph"><SpaceIcon /></span>
           <div>
@@ -110,7 +110,7 @@ export const SpacesHome = () => {
 
   return (
     <Workbench className="study-directory motion-content">
-        <WorkbenchHeader title="Spaces" hideTitle description="Keep each project’s chats, files, and instructions together." />
+        <WorkbenchHeader title="Spaces" description="Keep each project’s chats, files, and instructions together." />
 
         <section aria-labelledby="space-list-title">
           <div className="study-directory-toolbar">

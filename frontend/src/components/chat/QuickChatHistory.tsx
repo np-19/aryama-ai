@@ -83,7 +83,6 @@ export const QuickChatHistory = () => {
     <Workbench>
       <WorkbenchHeader
         title="Quick Chat"
-        hideTitle
         description={authenticated ? 'Standalone threads outside your Spaces.' : 'Try Aryama without an account.'}
         actions={!authenticated && !guestSessionId ? (
           <Button
