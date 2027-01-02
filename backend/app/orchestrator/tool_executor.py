@@ -324,6 +324,18 @@ class ToolExecutor:
             return False
         return True
 
+    async def prefetch_pages(self, urls: list[str], model: str):
+        """Run through normal permissions, budgets, auditing and duplicate suppression."""
+        requests = [
+            {"name": "fetch_web_page", "args": {"url": url}, "id": f"page-{i}"}
+            for i, url in enumerate(urls[:self.loop_limiter.max_calls_per_round])
+        ]
+        batch = self.validate_batch(requests, self.declarations(), self.loop_limiter.remaining, model)
+        if not batch.calls:
+            return
+        async for event in self.execute(batch.calls, set(), prefetch=True):
+            yield event
+
     async def _run_call(self, definition: ToolDefinition, tool_args: dict) -> tuple[Any, str, float]:
         started = time.perf_counter()
         status = "SUCCESS"
@@ -344,6 +356,7 @@ class ToolExecutor:
         status: str,
         tool_start_t: float,
         visuals: list,
+        prefetch: bool = False,
     ):
         definition = call.definition
         tool_name = definition.name
@@ -408,10 +421,14 @@ class ToolExecutor:
         formatter = definition.format_result
         model_result = formatter(observation) if formatter else observation
         obs_content = json.dumps(model_result, ensure_ascii=False) if not isinstance(model_result, str) else model_result
-        messages.append(LLMMessage(role=Role.TOOL, name=tool_name, tool_call_id=call_id, content=obs_content))
+        if prefetch:
+            # No model-issued tool call exists to pair with a TOOL role here.
+            messages[-1].content += f"\n\n<WebEvidence>\n{obs_content}\n</WebEvidence>"
+        else:
+            messages.append(LLMMessage(role=Role.TOOL, name=tool_name, tool_call_id=call_id, content=obs_content))
         return events
 
-    async def execute(self, function_calls: list[ValidatedCall], pre_announced_ids: set[str]):
+    async def execute(self, function_calls: list[ValidatedCall], pre_announced_ids: set[str], *, prefetch: bool = False):
         messages = self.turn.model.messages
         visuals = []
         idx = 0
@@ -430,7 +447,7 @@ class ToolExecutor:
                     self.executed_tool_calls += 1
                 results = await asyncio.gather(*(self._run_call(c.definition, c.arguments) for c in group))
                 for call, (observation, status, started) in zip(group, results):
-                    for ev in await self._finalize_call(call, observation, status, started, visuals):
+                    for ev in await self._finalize_call(call, observation, status, started, visuals, prefetch):
                         yield ev
                 idx = run_end
                 continue
@@ -464,7 +481,7 @@ class ToolExecutor:
                 yield {'type': 'tool_start', 'tool': tool_name, 'args': tool_args}
             self.executed_tool_calls += 1
             observation, status, started = await self._run_call(definition, tool_args)
-            for ev in await self._finalize_call(call, observation, status, started, visuals):
+            for ev in await self._finalize_call(call, observation, status, started, visuals, prefetch):
                 yield ev
 
         if visuals:

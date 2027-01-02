@@ -574,3 +574,46 @@ async def test_closing_orchestrator_closes_provider_before_saving_stopped_reply(
         await stream.aclose()
         assert provider.closed
         save.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_exact_link_precedes_optional_search():
+    url = "https://github.com/np-19/"
+
+    class Compare(ToolThenAnswer):
+        async def stream_chat(self, messages, system_instruction, tools=None, temperature=0.2):
+            self.calls.append(list(messages))
+            if len(self.calls) == 1:
+                assert "Fetched projects" in messages[-1].content
+                assert {"search_web", "fetch_web_page"} <= {tool.name for tool in tools}
+                yield LLMChunk(type=LLMChunkType.TOOL_CALL, tool_call={
+                    "id": "extra", "name": "search_web", "args": {"query": "similar projects"},
+                })
+            else:
+                yield LLMChunk(type=LLMChunkType.TOKEN, text="Comparison")
+            yield LLMChunk(type=LLMChunkType.DONE)
+
+    dispatch = AsyncMock(side_effect=[{"url": url, "content": "Fetched projects"}, [{"url": "https://example.org"}]])
+    events = await _run_signed_in_web(Compare(), dispatch, AsyncMock(return_value="reply-id"), AsyncMock(),
+                                      prompt=f"{url} what are my best projects?")
+    assert [event["tool"] for event in events if event["type"] == "tool_start"] == ["fetch_web_page", "search_web"]
+    assert dispatch.await_args_list[0].kwargs["url"] == url
+    assert events[-1]["type"] == "done"
+
+
+@pytest.mark.asyncio
+async def test_strict_space_never_prefetches_links(monkeypatch):
+    class LocalOnly(ToolThenAnswer):
+        async def stream_chat(self, messages, system_instruction, tools=None, temperature=0.2):
+            assert not {"search_web", "fetch_web_page"}.intersection(tool.name for tool in tools)
+            yield LLMChunk(type=LLMChunkType.TOKEN, text="Local sources only.")
+            yield LLMChunk(type=LLMChunkType.DONE)
+
+    monkeypatch.setitem(EMPTY_SCOPE, "strict_kb_only", True)
+    dispatch = AsyncMock()
+    events = await _run_signed_in_web(
+        LocalOnly(), dispatch, AsyncMock(return_value="reply-id"), AsyncMock(),
+        prompt="https://snipr.live/mygithub", space_id="strict",
+    )
+    dispatch.assert_not_called()
+    assert events[-1]["type"] == "done"

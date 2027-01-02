@@ -239,6 +239,9 @@ async def test_runtime_capabilities(monkeypatch):
     monkeypatch.setattr(settings, "CODE_EXEC_BACKEND", "vercel")
     assert set(capabilities(ctx, runtime=True)) == {"search_knowledge_base", "read_space_source"}
     assert "repo_list_files" in capabilities(ctx)
+    ctx.search_unavailable = True
+    assert "search_web" not in capabilities(ctx)
+    assert "fetch_web_page" in capabilities(ctx)
     ctx.user_id = None
     assert not capabilities(ctx)
 

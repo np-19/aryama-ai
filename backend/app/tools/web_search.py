@@ -1,12 +1,15 @@
+import asyncio
 import re
 from typing import Optional, List, Dict, Any
+from urllib.parse import urlsplit
 from pydantic import BaseModel, Field
 import httpx
 import trafilatura
 
 from app.core.config import settings
 from app.orchestrator.registry import tool_registry
-from app.services.github_url import fetch_github_url_sync
+from app.services.github_url import fetch_github_url_async, fetch_github_profile
+from app.services.url_fetch import _extract_title_from_html, _validate_public_url, download_page
 
 SEARCH_RESULT_TEXT_LIMIT = 320
 PAGE_CONTENT_LIMIT = 4000
@@ -289,11 +292,35 @@ def _search_ddg_fallback(query: str, num_results: int) -> List[Dict[str, str]]:
 
     return [{"error": "The free web search route is unavailable."}]
 
+def _scoped_hits(query: str, results: List[Dict[str, str]]) -> List[Dict[str, str]]:
+    """Enforce a single site: constraint even if a fallback provider ignores it."""
+    sites = re.findall(r"(?:^|\s)site:(?:https?://)?([^\s]+)", query, re.I)
+    if len(sites) != 1 or " OR " in query:
+        return results
+    domain, _, path = sites[0].lower().partition("/")
+    if not re.fullmatch(r"[a-z0-9.-]+", domain):
+        return results
+    path = path.rstrip("/")
+    matches = []
+    for row in results:
+        try:
+            candidate = urlsplit(row.get("url") or "")
+        except ValueError:
+            continue
+        host = candidate.hostname or ""
+        if host != domain and not host.endswith("." + domain):
+            continue
+        target = candidate.path.lower().strip("/")
+        if not path or target == path or target.startswith(path + "/"):
+            matches.append(row)
+    return matches
+
+
 @tool_registry.register(
     name="search_web",
     workspace="staged",
     scope="web",
-    description="Search the web for current events, docs and facts. Can also return extracted page text.",
+    description="Discover sources by topic. Search hits cannot verify an exact URL or redirect. Use fetch_web_page for links.",
     parameters_model=WebSearchInput,
     format_result=lambda rows: search_results_for_model(rows) if isinstance(rows, list) else rows,
     is_safe=True,
@@ -307,7 +334,7 @@ def search_web(
     empty_result = False
     if include_page_content and settings.TAVILY_API_KEY:
         results = _search_tavily(query, num_results, include_page_content=True)
-        hits = [row for row in results if row.get("url")]
+        hits = [row for row in _scoped_hits(query, results) if row.get("url")]
         if hits:
             return hits
         empty_result = not any(row.get("error") for row in results)
@@ -322,7 +349,7 @@ def search_web(
         if not enabled:
             continue
         results = search(query, num_results)
-        usable = [row for row in results if row.get("direct_answer") or row.get("url")]
+        usable = [row for row in _scoped_hits(query, results) if row.get("direct_answer") or row.get("url")]
         if usable:
             return usable
         if not any(row.get("error") for row in results):
@@ -331,108 +358,86 @@ def search_web(
         return [{"message": "No results found for query."}]
     return [{"error": "Web search is unavailable for this turn.", "code": SEARCH_UNAVAILABLE}]
 
-def _validate_public_url(url: str) -> str:
-    """Reject non-HTTP(S) schemes and private/loopback/link-local destinations (SSRF guard)."""
-    import ipaddress
-    import socket
-    from urllib.parse import urlsplit
-
-    clean = (url or "").strip()
-    parsed = urlsplit(clean)
-    if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username is not None:
-        raise ValueError("Only public http:// and https:// URLs are allowed.")
-    host = parsed.hostname
-    port = parsed.port or (443 if parsed.scheme == "https" else 80)
-    try:
-        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
-    except OSError:
-        raise ValueError("Could not resolve target host.") from None
-    ips = [ipaddress.ip_address(info[4][0]) for info in infos]
-    if not ips or any(
-        not (
-            ip.is_global
-            and not ip.is_multicast
-            and not ip.is_reserved
-            and not getattr(ip, "ipv4_mapped", None)
-        )
-        for ip in ips
-    ):
-        raise ValueError("Fetching private or internal network addresses is not allowed.")
-    return clean
-
-
 @tool_registry.register(
     name="fetch_web_page",
     workspace="staged",
     scope="web",
-    description="Read the main text of a web page.",
+    description="Open an exact URL, follow redirects and read the destination. Supports GitHub profiles, repos, files, issues and PRs.",
     parameters_model=PageFetchInput,
     is_safe=True,
     timeout_seconds=2 * WEB_REQUEST_TIMEOUT_SECONDS + 4
 )
-def fetch_web_page(url: str) -> Dict[str, str]:
-    """
-    Fetches clean text/markdown from a web URL.
-    1. Primary: Jina Reader (r.jina.ai) for full JS execution and clean Markdown (works with or without JINA_API_KEY).
-    2. Fallback: direct HTTP fetch and local Trafilatura extraction.
-    """
+async def fetch_web_page(url: str) -> Dict[str, Any]:
+    """Resolve HTTP redirects before choosing a reader. Preserve the URL used for citations."""
+    result: Dict[str, Any] = {"requested_url": url, "url": url}
     try:
-        url = _validate_public_url(url)
-    except ValueError as e:
-        return {"url": url, "error": str(e)}
+        async with httpx.AsyncClient(timeout=WEB_REQUEST_TIMEOUT_SECONDS, trust_env=False) as client:
+            final, body, mime = await download_page(url, _validate_public_url, client)
+            result.update(url=final, final_url=final)
+            github = None
+            try:
+                github = await fetch_github_profile(final, client)
+                if github is None:
+                    github = await fetch_github_url_async(final, client=client)
+            except (httpx.HTTPError, ValueError):
+                result["warning"] = "GitHub API unavailable. Showing page text only."
+            if github:
+                if github.get("content"):
+                    return {**result, **github}
+                result["warning"] = github.get("error", "GitHub API unavailable.")
 
-    gh = fetch_github_url_sync(url)
-    if gh is not None:
-        return gh
+            if mime.startswith(("text/plain", "text/markdown")):
+                content = body.strip()
+                engine = "http"
+            elif not mime or "html" in mime:
+                result["title"] = _extract_title_from_html(body)[:250]
+                content = await asyncio.to_thread(trafilatura.extract, body, include_links=True)
+                engine = "trafilatura"
+            else:
+                return {**result, "error": f"Unsupported page type: {mime}"}
 
-    # 1. Primary: Jina Reader (Executes JS, cleans ads, converts to markdown)
-    try:
-        jina_url = f"https://r.jina.ai/{url}"
-        headers = {"Accept": "application/json"}
-        if settings.JINA_API_KEY:
-            headers["Authorization"] = f"Bearer {settings.JINA_API_KEY}"
-            
-        with httpx.Client(timeout=WEB_REQUEST_TIMEOUT_SECONDS, follow_redirects=True) as client:
-            resp = client.get(jina_url, headers=headers)
-            if resp.status_code == 200:
-                data = resp.json()
-                content = data.get("data", {}).get("content", "")
-                if content:
-                    trimmed = content[:4000] + ("..." if len(content) > 4000 else "")
-                    return {
-                        "url": url,
-                        "title": data.get("data", {}).get("title", ""),
-                        "content": trimmed,
-                        "engine": "jina-reader"
-                    }
-    except Exception:
-        pass
+            if not content or not content.strip():
+                headers = {"Accept": "application/json"}
+                if settings.JINA_API_KEY:
+                    headers["Authorization"] = f"Bearer {settings.JINA_API_KEY}"
+                response = await client.get(f"https://r.jina.ai/{final}", headers=headers)
+                response.raise_for_status()
+                data = response.json().get("data") or {}
+                content = data.get("content")
+                result["title"] = data.get("title") or result.get("title", "")
+                engine = "jina-reader"
+            if not content:
+                return {**result, "error": "No readable text found at the destination."}
+            return {**result, "engine": engine, "content": content[:PAGE_CONTENT_LIMIT],
+                    "truncated": len(content) > PAGE_CONTENT_LIMIT}
+    except (ValueError, RuntimeError, httpx.HTTPError) as exc:
+        return {**result, "error": f"Page read failed: {exc}"}
 
-    # 2. Local Fallback with Trafilatura + httpx (validate each redirect hop)
-    try:
-        current_url = url
-        with httpx.Client(timeout=WEB_REQUEST_TIMEOUT_SECONDS, follow_redirects=False) as client:
-            res = None
-            for _ in range(4):
-                _validate_public_url(current_url)
-                res = client.get(current_url, headers={"User-Agent": "Mozilla/5.0"})
-                if res.status_code in (301, 302, 303, 307, 308) and res.headers.get("location"):
-                    current_url = str(res.url.join(res.headers["location"]))
-                    continue
-                break
-            if res is None or res.status_code != 200:
-                code = res.status_code if res is not None else "unknown"
-                return {"url": url, "error": f"The page returned HTTP {code}."}
-        extracted_text = trafilatura.extract(res.text, include_links=True)
-        if not extracted_text:
-            return {"url": url, "error": "Could not extract readable article text from the page."}
-            
-        # Limit text size to prevent context overflow (max 4000 chars)
-        trimmed_content = extracted_text[:4000] + ("..." if len(extracted_text) > 4000 else "")
-        return {
-            "url": url,
-            "content": trimmed_content,
-            "engine": "trafilatura"
-        }
-    except Exception as e:
-        return {"url": url, "error": f"Failed to fetch page: {str(e)}"}
+
+_LINK = re.compile(r"""(?<![\w`"'])https?://[^\s<>"'`]+""", re.I)
+_READ_INTENT = re.compile(
+    r"\b(open|follow|read|summari[sz]e|compare|review|analy[sz]e|check|visit|fetch|inspect|"
+    r"explain|look at|what|which|who|how|best projects|tell me about)\b", re.I,
+)
+_SKIP_READ = re.compile(
+    r"\b(do not|don't|don’t|never|without|offline|no web|example url|placeholder|"
+    r"rewrite|translate|format|regex|extract (?:the )?(?:url|link)s?)\b", re.I,
+)
+
+
+def requested_pages(prompt: str) -> list[str]:
+    """Prefetch explicit reading requests only. Leave ambiguous mentions to the model."""
+    text = re.sub(r"```[\s\S]*?(?:```|$)|`[^`]*`", " ", prompt).strip()
+    urls = []
+    for match in _LINK.finditer(text):
+        url = match.group().rstrip(".,!;")
+        while url.endswith(")") and url.count(")") > url.count("("):
+            url = url[:-1]
+        if url not in urls:
+            urls.append(url)
+        if len(urls) == 3:
+            break
+    rest = _LINK.sub("", text).strip(" \n\t.,!?<>")
+    if rest and (_SKIP_READ.search(rest) or not _READ_INTENT.search(rest)):
+        return []
+    return urls

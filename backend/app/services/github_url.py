@@ -200,6 +200,36 @@ def _format_excerpt(raw_text: str, line_start: Optional[int], line_end: Optional
     return f"{out}\n\n[Showing lines {s}-{e} of {len(lines)} total lines]" if e < len(lines) else out
 
 
+async def fetch_github_profile(url: str, client: httpx.AsyncClient) -> Optional[Dict[str, Any]]:
+    """Read a profile's public projects without using connected account credentials."""
+    parsed = urlsplit(url)
+    if parsed.hostname not in {"github.com", "www.github.com"} or parsed.query not in ("", "tab=repositories"):
+        return None
+    login = parsed.path.strip("/")
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9-]{0,38}", login):
+        return None
+    if login.lower() in {"login", "settings", "search", "explore", "topics", "trending", "marketplace",
+                         "features", "pricing", "about", "orgs", "users", "notifications", "dashboard"}:
+        return None
+    status, repos = await _gh_get(
+        client, f"https://api.github.com/users/{login}/repos?type=owner&sort=pushed&per_page=100", None,
+    )
+    if status != 200 or not isinstance(repos, list):
+        return {"error": f"GitHub repository listing returned HTTP {status}."}
+    lines = [f"@{login} — {len(repos)} public repositories, most recently pushed first (limit 100)."]
+    for repo in repos:
+        flags = [key for key in ("fork", "archived") if repo.get(key)]
+        details = ", ".join([repo.get("language") or "unknown language",
+                             f"{repo.get('stargazers_count', 0)} stars", *flags])
+        lines.append(f"{repo['html_url']} ({details}) {(repo.get('description') or '')[:150]}")
+    content = "\n".join(lines)
+    return {
+        "engine": "github-api", "title": f"{login} · GitHub",
+        "content": content[:MAX_FORMATTED_CHARS],
+        "truncated": len(content) > MAX_FORMATTED_CHARS or len(repos) == 100,
+    }
+
+
 async def fetch_github_url_async(
     url: str, *, client: Optional[httpx.AsyncClient] = None, token: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:

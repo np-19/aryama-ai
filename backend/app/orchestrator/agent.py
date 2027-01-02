@@ -27,7 +27,7 @@ from app.providers.catalog import model_supports_tool_calls
 # Ensure tool modules are imported so tools are registered
 import app.tools.calculator
 import app.tools.clock
-from app.tools.web_search import search_results_for_model, simple_web_query
+from app.tools.web_search import requested_pages, search_results_for_model, simple_web_query
 import app.tools.code_executor
 import app.tools.file_search
 import app.tools.github_tools
@@ -417,6 +417,11 @@ class AgentOrchestrator:
                 yield event
             if lifecycle.phase is not Phase.ACTIVE:
                 return
+        elif not is_guest and not policy.strict and self.loop_limiter.remaining:
+            urls = requested_pages(user_prompt)
+            if urls and self.turn.model.supports_tools:
+                async for event in executor.prefetch_pages(urls, self.provider.model_id):
+                    yield event
         async with aclosing(generate(self.provider, executor, lifecycle)) as events:
             async for event in events:
                 yield event

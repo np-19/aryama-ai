@@ -1,3 +1,4 @@
+import httpx
 import pytest
 from unittest.mock import patch, MagicMock
 from app.tools.web_search import (
@@ -97,16 +98,16 @@ def test_quick_and_detailed_web_searches_are_distinct_within_the_turn():
     assert quick_key != web_request_key("search_web", {**args, "include_page_content": True})
 
 
-def test_reader_falls_back_to_local_extraction_when_jina_fails():
+@pytest.mark.asyncio
+async def test_reader_uses_local_extraction_before_jina():
     from app.tools.web_search import fetch_web_page
-    jina = MagicMock(status_code=503)
-    page = MagicMock(status_code=200, text="<article>Cricket report</article>")
-    with patch("app.tools.web_search._validate_public_url", side_effect=lambda url: url), \
-         patch("httpx.Client.get", side_effect=[jina, page]), \
+    url = "https://example.com/report"
+    page = "<article>Cricket report</article>"
+    with patch("app.tools.web_search.download_page", return_value=(url, page, "text/html")), \
          patch("trafilatura.extract", return_value="Cricket report") as extract:
-        result = fetch_web_page("https://example.com/report")
+        result = await fetch_web_page(url)
     assert result["content"] == "Cricket report" and result["engine"] == "trafilatura"
-    extract.assert_called_once_with(page.text, include_links=True)
+    extract.assert_called_once_with(page, include_links=True)
 
 
 def test_serper_quota_exceeded_cascades_to_tavily():
@@ -187,7 +188,8 @@ def test_jina_search_mock():
         assert results[0]["title"] == "FastAPI Web Framework"
         assert results[0]["url"] == "https://fastapi.tiangolo.com"
 
-def test_jina_reader_fetch_page_mock():
+@pytest.mark.asyncio
+async def test_jina_reader_fetch_page_mock():
     from app.tools.web_search import fetch_web_page
     mock_resp = MagicMock()
     mock_resp.status_code = 200
@@ -199,9 +201,11 @@ def test_jina_reader_fetch_page_mock():
         }
     }
 
-    with patch("app.tools.web_search._validate_public_url", side_effect=lambda url: url), \
-         patch("httpx.Client.get", return_value=mock_resp):
-        res = fetch_web_page("https://fastapi.tiangolo.com")
+    url = "https://fastapi.tiangolo.com"
+    with patch("app.tools.web_search.download_page", return_value=(url, "", "text/html")), \
+         patch("trafilatura.extract", return_value=None), \
+         patch("httpx.AsyncClient.get", return_value=mock_resp):
+        res = await fetch_web_page(url)
         assert res["title"] == "FastAPI Docs"
         assert "FastAPI is a modern web framework" in res["content"]
 
@@ -267,3 +271,64 @@ def test_ddg_html_scraper_parsing():
         assert results[0]["url"] == "https://python.org"
         assert "high-level" in results[0]["snippet"]
 
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("redirect", [False, True])
+async def test_github_profile_read(redirect):
+    from app.tools.web_search import fetch_web_page
+    profile = "https://github.com/np-19/"
+    start = "https://snipr.live/mygithub" if redirect else profile
+    seen = []
+
+    def respond(request):
+        seen.append(str(request.url))
+        if request.url.host == "snipr.live":
+            return httpx.Response(302, headers={"Location": profile})
+        if request.url.host == "github.com":
+            return httpx.Response(200, html="<html>Loading</html>")
+        assert request.url.path == "/users/np-19/repos"
+        return httpx.Response(200, json=[{"html_url": profile + "project", "language": "Python"}])
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+    with patch("httpx.AsyncClient", return_value=client), patch("app.tools.web_search._validate_public_url", side_effect=str):
+        result = await fetch_web_page(start)
+    assert result["requested_url"] == start and result["final_url"] == profile
+    assert result["engine"] == "github-api" and profile + "project" in result["content"]
+    assert seen[:-1] == ([start, profile] if redirect else [profile])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("location", ["http://127.0.0.1/private", "/loop"])
+async def test_redirect_guards(location):
+    from app.services.url_fetch import download_page
+    from app.tools.web_search import _validate_public_url
+    seen = []
+
+    def respond(request):
+        seen.append(request.url.host)
+        return httpx.Response(302, headers={"Location": location})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        with pytest.raises((ValueError, RuntimeError), match="private|Too many redirects"):
+            await download_page("https://1.1.1.1/start", _validate_public_url, client)
+    assert set(seen) == {"1.1.1.1"}
+
+
+def test_requested_pages():
+    from app.tools.web_search import requested_pages
+    url = "https://example.com/path?q=a&b=2#part"
+    assert requested_pages(url) == [url]
+    assert requested_pages(f"Compare [one]({url}) with {url}") == [url]
+    assert not requested_pages(f"Do not open {url}")
+    assert not requested_pages(f"Explain this code: `{url}`")
+
+
+def test_site_search_rejects_unrelated_fallback_hits():
+    hits = [{"url": url} for url in (
+        "https://microsoft.com/", "https://github.com/topics/nip-19",
+        "https://github.com/np-190", "https://github.com/np-19/project",
+    )]
+    with patch("app.tools.web_search.settings.SERPER_API_KEY", "test"), \
+         patch("app.tools.web_search._search_serper", return_value=hits):
+        assert search_web("site:github.com/np-19") == hits[-1:]

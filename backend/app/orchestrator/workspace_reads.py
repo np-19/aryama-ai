@@ -16,7 +16,7 @@ MAX_READS = 8
 def permitted(ctx, op, *, runtime=False, args=None):
     if not ctx.user_id or not op.is_safe or op.workspace == "none" or not ctx.allowed(op.scope):
         return False
-    if op.scope == "web" and ctx.search_unavailable:
+    if op.name == "search_web" and ctx.search_unavailable:
         return False
     if runtime and (settings.CODE_EXEC_BACKEND not in {"bwrap", "vercel"} or op.workspace != "runtime"):
         return False

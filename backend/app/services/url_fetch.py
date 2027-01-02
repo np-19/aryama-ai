@@ -10,7 +10,6 @@ from urllib.parse import urljoin, urlsplit, urlunsplit
 import httpx
 
 from app.services.github_url import fetch_github_url_async, parse_github_url
-from app.tools.web_search import _validate_public_url
 
 _SKIP_CRAWL_EXT_RE = re.compile(
     r"\.(?:png|jpe?g|gif|webp|svg|ico|pdf|zip|tar|gz|mp3|mp4|wav|woff2?|ttf|eot|css|js|mjs|map)$",
@@ -90,30 +89,46 @@ def _canonical_crawl_key(raw_url: str) -> str:
     return urlunsplit((parsed.scheme, parsed.netloc, path, parsed.query, ""))
 
 
-async def fetch_web_document(
-    raw_url: str,
-    *,
-    validate_url: Callable[[str], str] = _validate_public_url,
-    client: Optional[httpx.AsyncClient] = None,
-) -> Dict[str, object]:
-    current_url = validate_url(raw_url)
-    if parse_github_url(current_url):
-        gh = await fetch_github_url_async(current_url, client=client)
-        if gh is not None:
-            if gh.get("error"):
-                raise RuntimeError(str(gh["error"]))
-            return {
-                "url": str(gh.get("url") or current_url),
-                "title": str(gh.get("title") or current_url),
-                "text": str(gh.get("content") or ""),
-                "links": [],
-            }
+def _validate_public_url(url: str) -> str:
+    """Reject non-HTTP(S) schemes and private/loopback/link-local destinations (SSRF guard)."""
+    import ipaddress
+    import socket
+
+    clean = (url or "").strip()
+    parsed = urlsplit(clean)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username is not None:
+        raise ValueError("Only public http:// and https:// URLs are allowed.")
+    host = parsed.hostname
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except OSError:
+        raise ValueError("Could not resolve target host.") from None
+    ips = [ipaddress.ip_address(info[4][0]) for info in infos]
+    if not ips or any(
+        not (
+            ip.is_global
+            and not ip.is_multicast
+            and not ip.is_reserved
+            and not getattr(ip, "ipv4_mapped", None)
+        )
+        for ip in ips
+    ):
+        raise ValueError("Fetching private or internal network addresses is not allowed.")
+    return clean
+
+
+async def download_page(
+    raw_url: str, validate_url: Callable[[str], str], client: Optional[httpx.AsyncClient] = None,
+) -> tuple[str, str, str]:
+    """Follow public HTTP redirects and bound the decoded response before extraction."""
+    current_url = raw_url
     owns_client = client is None
     http_client = client or httpx.AsyncClient(timeout=REQUEST_TIMEOUT_S, follow_redirects=False, trust_env=False)
 
     try:
         for _ in range(4):
-            validate_url(current_url)
+            await asyncio.to_thread(validate_url, current_url)
             async with http_client.stream("GET", current_url, follow_redirects=False, headers={
                 "User-Agent": "Aryama-AI-SourceIndexer/1.0",
                 "Accept": "text/html,text/plain,text/markdown;q=0.9,*/*;q=0.5",
@@ -133,13 +148,32 @@ async def fetch_web_document(
                     data.extend(chunk)
                 body = data.decode(res.encoding or "utf-8", errors="replace")
                 content_type = res.headers.get("content-type", "").lower()
-                break
-        else:
-            raise RuntimeError("Too many redirects")
+                return current_url, body, content_type
+        raise RuntimeError("Too many redirects")
     finally:
         if owns_client:
             await http_client.aclose()
 
+
+async def fetch_web_document(
+    raw_url: str,
+    *,
+    validate_url: Callable[[str], str] = _validate_public_url,
+    client: Optional[httpx.AsyncClient] = None,
+) -> Dict[str, object]:
+    current_url = await asyncio.to_thread(validate_url, raw_url)
+    if parse_github_url(current_url):
+        gh = await fetch_github_url_async(current_url, client=client)
+        if gh is not None:
+            if gh.get("error"):
+                raise RuntimeError(str(gh["error"]))
+            return {
+                "url": str(gh.get("url") or current_url),
+                "title": str(gh.get("title") or current_url),
+                "text": str(gh.get("content") or ""),
+                "links": [],
+            }
+    current_url, body, content_type = await download_page(current_url, validate_url, client)
     parsed = urlsplit(current_url)
     if "text/plain" in content_type or "text/markdown" in content_type:
         seg = [s for s in parsed.path.split("/") if s]
