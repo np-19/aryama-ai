@@ -39,7 +39,8 @@
 .study-directory-table {
   width: 100%;
   table-layout: fixed;
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0;
   border-block: 1px solid var(--line);
   font-size: var(--text-small);
   color: var(--muted);
@@ -57,9 +58,23 @@
 }
 
 .study-directory-table thead th { font-weight: 650; }
-.study-directory-table tbody tr { border-top: 1px solid var(--line); }
-.study-directory-table tbody tr:is(:focus-within, :hover) { background: var(--hover); }
-.study-directory-table tbody tr[data-selected] { background: var(--study-selection); }
+.study-directory-table tbody tr > :is(th, td) { border-top: 1px solid var(--line); }
+.study-directory-table tbody tr:is(:focus-within, :hover) > :is(th, td) {
+  border-top-color: transparent;
+  background: var(--hover);
+}
+.study-directory-table tbody tr[data-selected] > :is(th, td) {
+  border-top-color: transparent;
+  background: var(--study-selection);
+}
+.study-directory-table tbody tr:is(:focus-within, :hover, [data-selected]) > :first-child {
+  border-start-start-radius: var(--radius-bench);
+  border-end-start-radius: var(--radius-bench);
+}
+.study-directory-table tbody tr:is(:focus-within, :hover, [data-selected]) > :last-child {
+  border-start-end-radius: var(--radius-bench);
+  border-end-end-radius: var(--radius-bench);
+}
 .study-directory-table tbody th { font-weight: 400; }
 .study-directory-table time { font-variant-numeric: tabular-nums; }
 
@@ -253,7 +268,7 @@ a.study-directory-identity:hover .study-directory-title,
 
 @container study-directory (max-width: 34rem) {
   .study-directory-tools { width: 100%; }
-  .study-directory-table :is(th, td) { padding-inline: 0.375rem; }
+  .study-directory-table :is(th, td) { padding-inline: 0.5rem; }
 }
 
 .study-collection {
@@ -493,7 +508,8 @@ a.study-directory-identity:hover .study-directory-title,
 .study-sources-table {
   width: 100%;
   table-layout: fixed;
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0;
   font-size: var(--text-small);
   color: var(--muted);
 }
@@ -519,8 +535,19 @@ a.study-directory-identity:hover .study-directory-title,
   font-weight: 500;
 }
 
-.study-sources-table tbody tr + tr { border-top: 1px solid var(--line); }
-.study-sources-table tbody tr:is(:focus-within, :hover) { background: var(--hover); }
+.study-sources-table tbody tr + tr > :is(th, td) { border-top: 1px solid var(--line); }
+.study-sources-table tbody tr:is(:focus-within, :hover) > :is(th, td) {
+  border-top-color: transparent;
+  background: var(--hover);
+}
+.study-sources-table tbody tr:is(:focus-within, :hover) > :first-child {
+  border-start-start-radius: var(--radius-bench);
+  border-end-start-radius: var(--radius-bench);
+}
+.study-sources-table tbody tr:is(:focus-within, :hover) > :last-child {
+  border-start-end-radius: var(--radius-bench);
+  border-end-end-radius: var(--radius-bench);
+}
 .study-sources-table tbody th { font-weight: 400; }
 
 .study-table-actions { text-align: end; }

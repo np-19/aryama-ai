@@ -154,6 +154,49 @@ describe('SpaceSources', () => {
     expect(await screen.findByText('This file exceeds the 100 MiB limit.')).toBeInTheDocument();
     expect(await screen.findByText('The upload could not be read.')).toBeInTheDocument();
     expect(uploadWithProgress).toHaveBeenCalledTimes(1);
+    expect(screen.getAllByRole('button', { name: 'Retry' })).toHaveLength(2);
+  });
+
+  it('retries a failed upload from the queue and shows Retry indexing on errored file sources', async () => {
+    const user = userEvent.setup();
+    vi.mocked(uploadWithProgress)
+      .mockRejectedValueOnce(new Error('Temporary storage error.'))
+      .mockResolvedValueOnce({ source_id: 'src-retry' });
+    vi.mocked(apiRequest).mockImplementation((async (url: string, opts?: { method?: string }) => {
+      if (url === '/api/spaces/space-1/files/uploads' && opts?.method === 'POST') return { mode: 'multipart' };
+      if (url === '/api/spaces/space-1/sources/file-err/sync' && opts?.method === 'POST') {
+        return { id: 'file-err', space_id: 'space-1', kind: 'file', title: 'Modern_CMake_for_C_2nd_Edition__Rafal_Swidzinski.pdf', status: 'queued', config: {}, item_count: 0, created_at: '', updated_at: '' };
+      }
+      return null;
+    }) as any);
+
+    renderSources([
+      {
+        id: 'file-err', space_id: 'space-1', kind: 'file',
+        title: 'Modern_CMake_for_C_2nd_Edition__Rafal_Swidzinski.pdf',
+        status: 'error', config: { file_type: 'pdf' }, item_count: 0,
+        error_message: 'File indexing timed out. Retry indexing or try a smaller file.',
+        created_at: '', updated_at: '',
+      },
+    ]);
+
+    const file = new File(['pdf'], 'retry-me.pdf', { type: 'application/pdf' });
+    fireEvent.drop(screen.getByText('Drop files here, up to 10 at once'), {
+      dataTransfer: { files: [file] },
+    });
+
+    expect(await screen.findByText('Temporary storage error.')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(uploadWithProgress).toHaveBeenCalledTimes(2));
+
+    await user.click(screen.getByRole('button', { name: 'Retry indexing Modern_CMake_for_C_2nd_Edition__Rafal_Swidzinski.pdf' }));
+    await waitFor(() => expect(apiRequest).toHaveBeenCalledWith(
+      '/api/spaces/space-1/sources/file-err/sync',
+      expect.objectContaining({ method: 'POST' }),
+    ));
+
+    await user.click(screen.getByRole('button', { name: 'Remove Modern_CMake_for_C_2nd_Edition__Rafal_Swidzinski.pdf' }));
+    expect(await screen.findByRole('heading', { name: 'Remove source?' })).toBeInTheDocument();
   });
 
   it('renders mixed source types and lets the user add a note, URL, or public GitHub repo', async () => {

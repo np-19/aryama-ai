@@ -14,6 +14,7 @@ import { CreateSpaceModal } from '../spaces/CreateSpaceModal';
 import { SpaceIcon } from '../spaces/SpaceIcon';
 import { SpaceSourceList } from '../spaces/SpaceSourceList';
 import { Button } from '../ui/Button';
+import { ErrorState } from '../ui/ErrorState';
 import { PlainButton } from '../ui/ListRow';
 import { LoadingState } from '../ui/LoadingState';
 import type { WorkspaceRoute } from '../layout/Sidebar';
@@ -45,10 +46,12 @@ const SpacePreview = ({ space, pendingDeletes }: { space: SpaceListItem; pending
       {detail.isPending ? (
         <OverviewLoading label="Space preview" />
       ) : detail.isError && !detail.data ? (
-        <div className="overview-empty">
-          <p>Could not load this Space preview.</p>
-          <Button variant="outline" size="sm" onClick={() => detail.refetch()}>Retry</Button>
-        </div>
+        <ErrorState
+          className="overview-empty"
+          message="Could not load this Space preview."
+          size="sm"
+          onRetry={() => detail.refetch()}
+        />
       ) : (
         <>
           <h3>Last conversation</h3>
@@ -111,10 +114,12 @@ export const Dashboard = () => {
             {route.spacesQuery.isPending ? (
               <OverviewLoading label="Spaces" />
             ) : route.spacesQuery.isError && !route.spacesQuery.data ? (
-              <div className="overview-empty">
-                <p>Could not load your Spaces.</p>
-                <Button variant="outline" size="sm" onClick={() => route.spacesQuery.refetch()}>Retry</Button>
-              </div>
+              <ErrorState
+                className="overview-empty"
+                message="Could not load your Spaces."
+                size="sm"
+                onRetry={() => route.spacesQuery.refetch()}
+              />
             ) : spaces.length === 0 ? (
               <p className="overview-empty">Create a Space to keep a topic’s conversations, sources, and instructions together.</p>
             ) : (
@@ -153,10 +158,12 @@ export const Dashboard = () => {
           {sessionsQuery.isPending ? (
             <OverviewLoading label="Quick Chats" />
           ) : sessionsQuery.isError && !sessionsQuery.data ? (
-            <div className="overview-empty">
-              <p>Could not load your Quick Chats.</p>
-              <Button variant="outline" size="sm" onClick={() => sessionsQuery.refetch()}>Retry</Button>
-            </div>
+            <ErrorState
+              className="overview-empty"
+              message="Could not load your Quick Chats."
+              size="sm"
+              onRetry={() => sessionsQuery.refetch()}
+            />
           ) : quickChats.length ? (
             <ul>
               {quickChats.map((chat) => (

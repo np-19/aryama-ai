@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field
 from app.orchestrator.registry import tool_registry
 
 # Internal steps, not things the model did.
-SKIP_TOOLS = {"compact_context", "get_tool_result"}
+SKIP_TOOLS = {"compact_context", "get_tool_result", "discover_apps"}
 SNIPPET_CHARS = 160
 ARGS_CHARS = 80
 FULL_RESULT_CHARS = 8000

@@ -382,7 +382,7 @@ async def fetch_web_page(url: str) -> Dict[str, Any]:
             except (httpx.HTTPError, ValueError):
                 result["warning"] = "GitHub API unavailable. Showing page text only."
             if github:
-                if github.get("content"):
+                if github.get("content") or github.get("engine") == "github-html":
                     return {**result, **github}
                 result["warning"] = github.get("error", "GitHub API unavailable.")
 
@@ -417,7 +417,7 @@ async def fetch_web_page(url: str) -> Dict[str, Any]:
 _LINK = re.compile(r"""(?<![\w`"'])https?://[^\s<>"'`]+""", re.I)
 _READ_INTENT = re.compile(
     r"\b(open|follow|read|summari[sz]e|compare|review|analy[sz]e|check|visit|fetch|inspect|"
-    r"explain|look at|what|which|who|how|best projects|tell me about)\b", re.I,
+    r"explain|list|rank|evaluate|look at|what|which|who|how|best projects|tell me about)\b", re.I,
 )
 _SKIP_READ = re.compile(
     r"\b(do not|don't|don’t|never|without|offline|no web|example url|placeholder|"
@@ -441,3 +441,53 @@ def requested_pages(prompt: str) -> list[str]:
     if rest and (_SKIP_READ.search(rest) or not _READ_INTENT.search(rest)):
         return []
     return urls
+
+
+def source_followup(prompt: str, history: list) -> list[str]:
+    """Reuse the latest user-requested source for a short continuation."""
+    if "://" in prompt or _SKIP_READ.search(prompt) or len(prompt) > 200:
+        return []
+    if not re.search(r"\b(?:all (?:the |its |his |my |their )?(?:projects|entries|items|repos|repositories|results|pages)|look again|check again|look[s]? properly|"
+                     r"that (?:page|site|link|profile)|(?:my|his|their|its) (?:best |top )?(?:projects|repos|repositories))\b", prompt, re.I):
+        return []
+    for message in reversed(history[-6:]):
+        if message.get("role") == "user":
+            continue
+        tools = (message.get("meta") or {}).get("tools") or []
+        for tool in tools:
+            if tool.get("name") != "fetch_web_page":
+                continue
+            result = tool.get("result")
+            if isinstance(result, dict):
+                url = result.get("final_url") or result.get("url")
+                if isinstance(url, str) and url.startswith(("https://", "http://")):
+                    return [url]
+        break
+    return []
+
+
+def source_search_results(results: list, sources: list[str]) -> list:
+    """Keep exact source pages and descendants, with path segment boundaries."""
+    if not sources or any(row.get("error") for row in results):
+        return results
+    matches = []
+    for row in results:
+        if not row.get("url"):
+            continue
+        try:
+            target = urlsplit(row["url"])
+            for source in sources:
+                root = urlsplit(source)
+                path = root.path.rstrip("/")
+                if target.hostname and target.hostname == root.hostname and target.port == root.port and (
+                    target.path.rstrip("/") == path or target.path.startswith(path + "/")
+                ) and (not root.query or target.query == root.query):
+                    matches.append(row)
+                    break
+        except ValueError:
+            continue
+    if matches:
+        return matches
+    if any(row.get("url") for row in results):
+        return [{"evidence": "unrelated", "message": "No hits matched the requested source. Identity unverified."}]
+    return [{"evidence": "empty", "message": "No results found for query."}]

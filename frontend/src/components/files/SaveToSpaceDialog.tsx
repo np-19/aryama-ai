@@ -7,6 +7,7 @@ import { useSpaces } from '../../hooks/useSpaces';
 import type { UserFileItem } from '../../types/api';
 import { Button } from '../ui/Button';
 import { DialogHeader } from '../ui/DialogHeader';
+import { ErrorState } from '../ui/ErrorState';
 import { FieldLabel, Select } from '../ui/Field';
 import { Modal } from '../ui/Modal';
 import '../../study-panels.css';
@@ -65,10 +66,12 @@ export const SaveToSpaceDialog = ({ file, onClose }: SaveToSpaceDialogProps) => 
         {isPending ? (
           <p className="text-small text-muted" role="status">Loading Spaces…</p>
         ) : isError ? (
-          <div className="study-file-save-status" role="alert">
-            <p>Could not load your Spaces.</p>
-            <Button variant="outline" size="sm" onClick={() => refetch()}>Retry</Button>
-          </div>
+          <ErrorState
+            className="study-file-save-status"
+            message="Could not load your Spaces."
+            size="sm"
+            onRetry={() => refetch()}
+          />
         ) : spaces.length === 0 ? (
           <p className="text-small text-muted">Create a Space first to save files to it.</p>
         ) : (

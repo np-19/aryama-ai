@@ -795,7 +795,7 @@ a.space-card-footer:hover { background: var(--hover); }
   grid-template-columns: 1.25rem minmax(0, 1fr) minmax(8rem, 12.5rem) 5rem;
   align-items: center;
   gap: 0.65rem;
-  padding: 0.55rem 0.25rem;
+  padding: 0.55rem 0.625rem;
   border-bottom: 1px solid var(--line);
 }
 
@@ -814,10 +814,10 @@ a.space-card-footer:hover { background: var(--hover); }
   accent-color: var(--ink);
 }
 
-.files-row { transition: background-color var(--motion-feedback) var(--motion-ease); }
-.files-row:hover { background: var(--hover); }
+.files-row { transition: background-color var(--motion-feedback) var(--motion-ease), border-radius var(--motion-feedback) var(--motion-ease); }
+.files-row:hover { border-radius: var(--radius-bench); border-bottom-color: transparent; background: var(--hover); }
 .files-row:last-child { border-bottom: 0; }
-.files-row:has(input:checked) { background: color-mix(in srgb, var(--accent-tint) 60%, transparent); }
+.files-row:has(input:checked) { border-radius: var(--radius-bench); border-bottom-color: transparent; background: color-mix(in srgb, var(--accent-tint) 60%, transparent); }
 
 .files-col-name {
   display: flex;

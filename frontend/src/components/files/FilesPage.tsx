@@ -22,7 +22,8 @@ import type { StorageOrigin, UserFileItem } from '../../types/api';
 import { Workbench, WorkbenchHeader } from '../layout/Workbench';
 import { Button } from '../ui/Button';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
-import { SearchField, Select } from '../ui/Field';
+import { ErrorState } from '../ui/ErrorState';
+import { Checkbox, SearchField, Select } from '../ui/Field';
 import { IconButton } from '../ui/IconButton';
 import { SaveToSpaceDialog } from './SaveToSpaceDialog';
 import '../spaces/space-study.css';
@@ -187,9 +188,7 @@ export const FilesPage = () => {
                 <thead role="rowgroup">
                   <tr role="row">
                     <th scope="col">
-                      <input
-                        className="ui-checkbox"
-                        type="checkbox"
+                      <Checkbox
                         aria-label="Select all files"
                         disabled={items.length === 0}
                         checked={allSelected}
@@ -219,10 +218,12 @@ export const FilesPage = () => {
                   )}
                   {isError && !items.length && (
                     <tr><td colSpan={6} className="study-files-state">
-                      <div className="study-files-message" role="alert">
-                        <p>Could not load your files.</p>
-                        <Button size="sm" variant="outline" onClick={() => refetch()}>Retry</Button>
-                      </div>
+                      <ErrorState
+                        className="study-files-message"
+                        message="Could not load your files."
+                        size="sm"
+                        onRetry={() => refetch()}
+                      />
                     </td></tr>
                   )}
                   {!isPending && !isError && !items.length && (
@@ -239,9 +240,7 @@ export const FilesPage = () => {
                   {items.map((item) => (
                     <tr key={item.id} role="row" data-selected={selectedSet.has(item.id) || undefined}>
                       <td>
-                        <input
-                          className="ui-checkbox"
-                          type="checkbox"
+                        <Checkbox
                           aria-label={`Select ${item.filename}`}
                           checked={selectedSet.has(item.id)}
                           onChange={() => toggleSelect(item.id)}
@@ -374,7 +373,8 @@ export const FilesPage = () => {
         onClose={() => setDeleteTarget(null)}
         onConfirm={confirmSingleDelete}
         busy={deleteFile.isPending}
-        title={`Delete ${deleteTarget?.filename}?`}
+        title="Delete file?"
+        subject={deleteTarget?.filename}
         description={
           deleteTarget?.origin === 'space_file'
             ? 'This removes the file, its Space source, and search index from the Space.'

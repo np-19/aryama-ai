@@ -2,6 +2,7 @@ import { Activity, ChevronRight } from 'lucide-react';
 import { useUIStore } from '../../store/useUIStore';
 import { formatDuration, formatTime } from '../../lib/format';
 import { isUtilityTool, toolLabel, toolShort } from '../../lib/constants';
+import { evidenceLabel } from '../../lib/toolBlocks';
 import { cleanTurnPrompt } from '../../lib/inspector';
 import { Tag } from '../ui/Tag';
 import { CopyTextBlock, type InspectorTool, type InspectorTurn, StatusBadge, StatusDot } from './TurnTimeline';
@@ -43,6 +44,7 @@ export const ActivityPanel = ({ turn }: { turn?: InspectorTurn | null }) => {
           </div>
           <div className="flex shrink-0 flex-col items-end gap-1">
             <StatusBadge status={activeTool.status} />
+            {evidenceLabel(activeTool) && <Tag tone="subtle">{evidenceLabel(activeTool)}</Tag>}
             <span className="meta text-caption tabular-nums">
               {formatDuration(activeTool.duration_ms)}
             </span>

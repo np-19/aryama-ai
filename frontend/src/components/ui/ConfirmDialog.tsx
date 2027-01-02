@@ -6,6 +6,7 @@ import { Button } from './Button';
 export interface ConfirmDialogProps {
   open: boolean;
   title: string;
+  subject?: string;
   description?: ReactNode;
   confirmLabel?: string;
   busy?: boolean;
@@ -20,6 +21,7 @@ export interface ConfirmDialogProps {
 export const ConfirmDialog = ({
   open,
   title,
+  subject,
   description,
   confirmLabel = 'Delete',
   busy = false,
@@ -34,6 +36,7 @@ export const ConfirmDialog = ({
         <Trash2 aria-hidden="true" className="size-5 shrink-0 text-danger" />
         <h2>{title}</h2>
       </header>
+      {subject && <p className="ui-confirm-subject">{subject}</p>}
       <p className="ui-confirm-copy">
         {description && <>{description} </>}This can’t be undone.
       </p>

@@ -13,6 +13,7 @@ import { SettingsRow } from './SettingsRow';
 import { StorageUsageSection } from './StorageUsageSection';
 import { TabbedSettingsDialog, type SettingsTabItem } from './TabbedSettingsDialog';
 import { Button } from '../ui/Button';
+import { ErrorState } from '../ui/ErrorState';
 import { Kbd } from '../ui/Kbd';
 import { Modal } from '../ui/Modal';
 import { LoadingState } from '../ui/LoadingState';
@@ -193,9 +194,11 @@ const UsageSettingsPanel = ({ onClose }: { onClose: () => void }) => {
         {isLoading ? (
           <LoadingState>Loading token usage…</LoadingState>
         ) : isError && !usage ? (
-          <div className="settings-status" role="alert">
-            <p>Could not load token usage.</p><Button variant="outline" onClick={() => refetch()}>Retry</Button>
-          </div>
+          <ErrorState
+            className="settings-status"
+            message="Could not load token usage."
+            onRetry={() => refetch()}
+          />
         ) : (
           <div className="settings-token-report">
             <p><strong>{prefix + formatTokens(usage?.total_tokens || 0)}</strong> total tokens</p>
@@ -304,9 +307,11 @@ const MemoryPanelTab = () => {
           {isLoading ? (
             <LoadingState>Loading memory settings…</LoadingState>
           ) : isError && !data ? (
-            <div className="settings-status" role="alert">
-              <p>Could not load memory settings.</p><Button variant="outline" onClick={() => refetch()}>Retry</Button>
-            </div>
+            <ErrorState
+              className="settings-status"
+              message="Could not load memory settings."
+              onRetry={() => refetch()}
+            />
           ) : (
             <>
               <div className="settings-memory-master"><ToggleSwitch

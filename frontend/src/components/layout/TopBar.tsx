@@ -1,44 +1,79 @@
 import { useCallback, useId, useRef, useState } from 'react';
-import { ChevronDown, ListTree, Search } from 'lucide-react';
-import { Link } from 'react-router';
+import { ArrowLeft, ChevronDown, Link2, ListTree, PanelLeft, PanelLeftClose, PanelLeftOpen, Pencil, Search, Trash2 } from 'lucide-react';
+import { Link, useNavigate } from 'react-router';
+import { toast } from 'sonner';
 import { SpaceIcon } from '../spaces/SpaceIcon';
+import { EditChatTitleDialog } from '../chat/EditChatTitleDialog';
 import { Button } from '../ui/Button';
 import { IconButton } from '../ui/IconButton';
 import { ListRow } from '../ui/ListRow';
 import { MenuPopover } from '../ui/Menu';
 import { useFloatingDismiss } from '../../hooks/useFloating';
+import { useDeleteSession } from '../../hooks/useSessions';
+import { deleteWithUndo } from '../../lib/deleteWithUndo';
 import { useUIStore } from '../../store/useUIStore';
 import { useChatStore } from '../../store/useChatStore';
 import { shortcut } from '../../lib/keys';
 import { QUICK_CHAT_PATH } from '../../lib/constants';
 import type { WorkspaceRoute } from './Sidebar';
 
-const SidebarExpandIcon = () => (
-  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <rect x="3" y="4" width="18" height="16" rx="3" />
-    <line x1="9" y1="4" x2="9" y2="20" />
-  </svg>
-);
+const SidebarPanelIcon = ({ open }: { open: boolean }) => {
+  const HoverIcon = open ? PanelLeftClose : PanelLeftOpen;
+  return (
+    <>
+      <PanelLeft className="sidebar-panel-icon-default" aria-hidden="true" />
+      <HoverIcon className="sidebar-panel-icon-hover" aria-hidden="true" />
+    </>
+  );
+};
 
 interface ChatTitleMenuProps {
+  sessionId?: string | null;
   title: string;
+  authenticated: boolean;
   spaceId?: string | null;
   spaceName?: string | null;
   spaceIcon?: string | null;
   loading: boolean;
 }
 
-function ChatTitleMenu({ title, spaceId, spaceName, spaceIcon, loading }: ChatTitleMenuProps) {
+function ChatTitleMenu({ sessionId, title, authenticated, spaceId, spaceName, spaceIcon, loading }: ChatTitleMenuProps) {
+  const navigate = useNavigate();
+  const remove = useDeleteSession();
   const [open, setOpen] = useState(false);
+  const [renameOpen, setRenameOpen] = useState(false);
   const wrapper = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const panelId = useId();
+  const backPath = spaceId ? `/s/${spaceId}?tab=chats` : QUICK_CHAT_PATH;
 
   const close = useCallback(() => {
     setOpen(false);
     if (wrapper.current?.contains(document.activeElement)) trigger.current?.focus();
   }, []);
   useFloatingDismiss([wrapper], open, close);
+
+  const copyLink = async () => {
+    close();
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      toast.success('Link copied');
+    } catch {
+      toast.error('Could not copy link');
+    }
+  };
+
+  const handleDelete = () => {
+    if (!sessionId) return;
+    close();
+    navigate(backPath, { replace: true });
+    deleteWithUndo({
+      id: sessionId,
+      message: `Deleted “${title}”`,
+      commit: () => remove.mutateAsync(sessionId),
+      errorMessage: 'Could not delete the chat.'
+    });
+  };
 
   return (
     <div
@@ -54,6 +89,7 @@ function ChatTitleMenu({ title, spaceId, spaceName, spaceIcon, loading }: ChatTi
         className="workspace-topbar-chat-trigger"
         title={title}
         disabled={loading}
+        aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
         onClick={() => setOpen((value) => !value)}
@@ -61,39 +97,74 @@ function ChatTitleMenu({ title, spaceId, spaceName, spaceIcon, loading }: ChatTi
         <span className="workspace-topbar-label">{title}</span>
         <ChevronDown aria-hidden="true" />
       </Button>
-      <MenuPopover open={open} placement="start" id={panelId} className="w-56">
+      <MenuPopover open={open} placement="start" id={panelId} role="menu" aria-label={`Options for ${title}`} className="w-56">
         <ListRow
           as={Link}
-          to={spaceId ? `/s/${spaceId}?tab=chats` : QUICK_CHAT_PATH}
+          to={backPath}
+          role="menuitem"
+          density="compact"
           onClick={close}
-          className="min-h-11"
+          className="min-h-10 text-ink"
         >
-          {spaceId && <SpaceIcon name={spaceIcon} className="workspace-topbar-space-icon" />}
+          {spaceId ? <SpaceIcon name={spaceIcon} className="workspace-topbar-space-icon" /> : <ArrowLeft aria-hidden="true" className="workspace-topbar-space-icon" />}
           <span className="min-w-0">
-            <span className="block text-small font-medium text-ink">
-              {spaceId ? 'Back to Space chats' : 'Back to Quick Chat'}
+            <span className="block truncate text-small font-medium">
+              {spaceId ? spaceName || 'Space chats' : 'Back to Quick Chat'}
             </span>
-            {spaceId && <span className="block truncate text-small text-muted">{spaceName || 'Space'}</span>}
           </span>
         </ListRow>
+        <ListRow
+          role="menuitem"
+          density="compact"
+          className="min-h-10 text-ink"
+          onClick={() => void copyLink()}
+        >
+          <Link2 aria-hidden="true" className="workspace-topbar-space-icon" />
+          <span className="text-small font-medium">Copy link</span>
+        </ListRow>
+        {authenticated && sessionId && (
+          <>
+            <div className="my-1 border-t border-line" role="separator" />
+            <ListRow
+              role="menuitem"
+              density="compact"
+              className="min-h-10 text-ink"
+              onClick={() => {
+                close();
+                setRenameOpen(true);
+              }}
+            >
+              <Pencil aria-hidden="true" className="workspace-topbar-space-icon" />
+              <span className="text-small font-medium">Rename</span>
+            </ListRow>
+            <ListRow
+              role="menuitem"
+              density="compact"
+              className="chat-delete-action min-h-10 text-danger hover:text-danger"
+              onClick={handleDelete}
+            >
+              <Trash2 aria-hidden="true" className="size-4 shrink-0" />
+              <span className="text-small font-medium">Delete</span>
+            </ListRow>
+          </>
+        )}
       </MenuPopover>
+      {authenticated && sessionId && (
+        <EditChatTitleDialog
+          chat={{ id: sessionId, title }}
+          open={renameOpen}
+          onClose={() => setRenameOpen(false)}
+        />
+      )}
     </div>
   );
 }
 
 export const TopBar = ({ route }: { route: WorkspaceRoute }) => {
-  const { kind, sessionId, sessionQuery, spaceId, spaceName, spaceIcon } = route;
+  const { kind, authenticated, sessionId, sessionQuery, spaceId, spaceName, spaceIcon } = route;
   const inChat = kind === 'saved-chat';
-  const titles: Record<string, string> = {
-    dashboard: 'Overview',
-    spaces: 'Spaces',
-    files: 'Files',
-    'quick-history': 'Quick Chat',
-    space: spaceName || 'Space',
-    'saved-chat': sessionQuery.data?.session?.title ||
-      (sessionQuery.isLoading ? 'Loading chat…' : 'Untitled chat')
-  };
-  const title = titles[kind];
+  const chatTitle = sessionQuery.data?.session?.title ||
+    (sessionQuery.isLoading ? 'Loading chat…' : 'Untitled chat');
   const toggleSidebar = useUIStore((state) => state.toggleSidebar);
   const sidebarOpen = useUIStore((state) => state.sidebarOpen);
   const sidebarCollapsed = useUIStore((state) => state.sidebarCollapsed);
@@ -117,7 +188,7 @@ export const TopBar = ({ route }: { route: WorkspaceRoute }) => {
             aria-controls={sidebarOpen ? 'workspace-navigation' : undefined}
             onClick={toggleSidebar}
           >
-            <SidebarExpandIcon />
+            <SidebarPanelIcon open={sidebarOpen} />
           </IconButton>
           {sidebarCollapsed && (
             <IconButton
@@ -129,21 +200,21 @@ export const TopBar = ({ route }: { route: WorkspaceRoute }) => {
               aria-expanded="false"
               onClick={toggleSidebarCollapsed}
             >
-              <SidebarExpandIcon />
+              <SidebarPanelIcon open={false} />
             </IconButton>
           )}
-          {inChat ? (
+          {inChat && (
             <ChatTitleMenu
               key={sessionId}
-              title={title}
+              sessionId={sessionId}
+              authenticated={authenticated}
+              title={chatTitle}
               spaceId={spaceId}
               spaceName={spaceName}
               spaceIcon={spaceIcon}
               loading={!spaceId && Boolean(sessionQuery.isLoading)}
             />
-          ) : title ? (
-            <span className="workspace-topbar-label" aria-current="page" title={title}>{title}</span>
-          ) : null}
+          )}
         </div>
 
         <div className="workspace-topbar-actions">

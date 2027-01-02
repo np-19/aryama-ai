@@ -2,8 +2,8 @@ import { useQueryClient } from '@tanstack/react-query';
 import { MemoryManager } from '../memory/MemoryManager';
 import { useSpaceMemory } from '../../hooks/useMemories';
 import { SettingsRow } from '../settings/SettingsRow';
+import { ErrorState } from '../ui/ErrorState';
 import { Select } from '../ui/Field';
-import { Button } from '../ui/Button';
 import type { Space } from '../../types/api';
 
 interface LearningProgressItem {
@@ -32,10 +32,11 @@ export const SpaceMemoryPanel = ({ space }: SpaceMemoryPanelProps) => {
       <section className="settings-group study-space-memory" aria-labelledby="space-memory-heading">
         <h4 id="space-memory-heading">Space memory</h4>
         {query.isError ? (
-          <div className="settings-rows settings-status" role="alert">
-            <p>Could not load Space memory.</p>
-            <Button variant="outline" onClick={() => query.refetch()}>Retry</Button>
-          </div>
+          <ErrorState
+            className="settings-rows settings-status"
+            message="Could not load Space memory."
+            onRetry={() => query.refetch()}
+          />
         ) : (
           <div className="settings-rows">
             <SettingsRow

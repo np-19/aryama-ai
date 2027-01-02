@@ -147,6 +147,17 @@ async def file_index_failed(source_id: str) -> bool:
     return await asyncio.wait_for(_queue(FILE_JOBS).getJobState(source_id), timeout=5) == "failed"
 
 
+async def retry_file_index(source_id: str, user_id: str) -> bool:
+    queue = _queue(FILE_JOBS)
+    try:
+        state = await asyncio.wait_for(queue.getJobState(source_id), timeout=5)
+        if state in {"failed", "completed"}:
+            await asyncio.wait_for(queue.remove(source_id), timeout=5)
+    except Exception as error:
+        logger.warning("Queue %s cleanup before retry failed (%s)", FILE_JOBS, type(error).__name__)
+    return await enqueue_file_index(source_id, user_id)
+
+
 async def close_job_queues() -> None:
     wake_tasks = list(_wake_tasks)
     _wake_tasks.clear()

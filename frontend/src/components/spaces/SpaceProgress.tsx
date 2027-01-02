@@ -378,8 +378,9 @@ export const SpaceProgress = ({ space, hidden }: SpaceProgressProps) => {
         onClose={() => setDeleteTarget(null)}
         onConfirm={confirmDelete}
         busy={deleteProgress.isPending}
-        title={`Remove ${deleteTarget?.topic}?`}
-        description="This topic will no longer appear in this Space's progress tracker."
+        title="Remove topic?"
+        subject={deleteTarget?.topic}
+        description="This topic will no longer appear in this Space’s progress tracker."
         confirmLabel="Remove"
       />
 

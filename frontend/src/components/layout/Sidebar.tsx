@@ -1,5 +1,5 @@
 import { Link, useLocation, useNavigate } from 'react-router';
-import { BookOpen, FolderOpen, House, LogIn, MessageCircle, Search, Settings } from 'lucide-react';
+import { BookOpen, FolderOpen, House, LogIn, MessageCircle, PanelLeft, PanelLeftClose, Search, Settings } from 'lucide-react';
 import { useUIStore } from '../../store/useUIStore';
 import { useIsMobile } from '../../hooks/useIsMobile';
 import { QUICK_CHAT_PATH } from '../../lib/constants';
@@ -76,11 +76,8 @@ export const Sidebar = ({ route }: { route: WorkspaceRoute }) => {
             aria-controls="workspace-navigation"
             onClick={isMobile ? closeSidebar : toggleSidebarCollapsed}
           >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <rect x="3" y="4" width="18" height="16" rx="3" />
-              <line x1="9" y1="4" x2="9" y2="20" />
-              <path d="M5.5 8h1.5v8H5.5z" fill="currentColor" stroke="none" opacity="0.35" />
-            </svg>
+            <PanelLeft className="sidebar-panel-icon-default" aria-hidden="true" />
+            <PanelLeftClose className="sidebar-panel-icon-hover" aria-hidden="true" />
           </IconButton>
         </div>
       </header>

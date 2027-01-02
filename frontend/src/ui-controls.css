@@ -551,11 +551,13 @@ svg.lucide { stroke-width: 1.85; }
 
 .ui-confirm-header {
   display: flex;
-  align-items: baseline;
+  align-items: flex-start;
   gap: 0.625rem;
 }
 
-.ui-confirm-header > svg { align-self: center; }
+.ui-confirm-header > svg {
+  margin-top: 0.25rem;
+}
 
 .ui-confirm-header h2,
 .ui-error-sheet :is(h1, h2) {
@@ -564,7 +566,18 @@ svg.lucide { stroke-width: 1.85; }
   overflow-wrap: anywhere;
 }
 
-.ui-confirm-copy { color: var(--muted); font-size: var(--text-body); }
+.ui-confirm-subject {
+  color: var(--ink);
+  font-size: var(--text-body);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.ui-confirm-copy {
+  color: var(--muted);
+  font-size: var(--text-body);
+  overflow-wrap: anywhere;
+}
 
 .ui-confirm-actions {
   display: flex;

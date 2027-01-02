@@ -14,6 +14,7 @@ interface UploadQueueItem {
   deadline?: number;
   name: string;
   size: number;
+  file?: File;
   status: UploadStatus;
   percent: number;
   indexProgress?: { label: string; percent: number | null };
@@ -52,6 +53,43 @@ export function useSpaceUploads(space: Space, sources?: SpaceSource[]) {
     setUploadQueue((prev) => prev.map((item) => (item.id === id ? { ...item, ...patch } : item)));
   };
 
+  const runSingleUpload = async (item: UploadQueueItem, file: File): Promise<{ ok: boolean; error?: string }> => {
+    updateQueueItem(item.id, { status: 'uploading', percent: 0, error: null, indexProgress: undefined });
+    try {
+      if (item.size > MAX_SPACE_FILE_BYTES) throw new Error(SPACE_FILE_SIZE_ERROR);
+      const sourceId = await uploadSpaceFile(
+        spaceId,
+        item.id,
+        file,
+        ({ percent }) => updateQueueItem(item.id, {
+          status: percent >= 100 ? 'indexing' : 'uploading',
+          percent,
+        }),
+        (label, percent) => updateQueueItem(item.id, {
+          status: 'indexing',
+          indexProgress: { label, percent },
+        }),
+      );
+      void queryClient.invalidateQueries({ queryKey: ['space', spaceId] });
+      updateQueueItem(item.id, sourceId
+        ? { status: 'accepted', sourceId, deadline: Date.now() + 10000, percent: 100, file: undefined }
+        : { status: 'done', deadline: Date.now() + 2500, percent: 100, file: undefined });
+      return { ok: true };
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message.trim() : '';
+      const errorText = message || 'Upload failed. Check your connection and try again.';
+      updateQueueItem(item.id, { status: 'error', error: errorText });
+      return { ok: false, error: errorText };
+    }
+  };
+
+  const invalidateSpaceQueries = () => {
+    void queryClient.invalidateQueries({ queryKey: ['space', spaceId] });
+    void queryClient.invalidateQueries({ queryKey: ['spaces'] });
+    void queryClient.invalidateQueries({ queryKey: ['files'] });
+    void queryClient.invalidateQueries({ queryKey: ['files-summary'] });
+  };
+
   const handleUpload = async (fileList: File[] | File | null | undefined) => {
     const incoming = Array.isArray(fileList) ? fileList : fileList ? [fileList] : [];
     const valid = incoming.filter(Boolean);
@@ -71,6 +109,7 @@ export function useSpaceUploads(space: Space, sources?: SpaceSource[]) {
         id: createId(),
         name: file.name,
         size: file.size,
+        file,
         status: 'queued',
         percent: 0,
         error: null,
@@ -80,37 +119,19 @@ export function useSpaceUploads(space: Space, sources?: SpaceSource[]) {
 
       let succeeded = 0;
       let failed = 0;
+      let lastError: string | undefined;
       let cursor = 0;
 
       const worker = async () => {
         while (cursor < batchItems.length) {
           const index = cursor++;
           const current = batchItems[index]!;
-          updateQueueItem(current.id, { status: 'uploading', percent: 0 });
-          try {
-            if (current.size > MAX_SPACE_FILE_BYTES) throw new Error(SPACE_FILE_SIZE_ERROR);
-            const sourceId = await uploadSpaceFile(
-              spaceId,
-              current.id,
-              valid[index]!,
-              ({ percent }) => updateQueueItem(current.id, {
-                status: percent >= 100 ? 'indexing' : 'uploading',
-                percent,
-              }),
-              (label, percent) => updateQueueItem(current.id, {
-                status: 'indexing',
-                indexProgress: { label, percent },
-              }),
-            );
+          const result = await runSingleUpload(current, valid[index]!);
+          if (result.ok) {
             succeeded += 1;
-            void queryClient.invalidateQueries({ queryKey: ['space', spaceId] });
-            updateQueueItem(current.id, sourceId
-              ? { status: 'accepted', sourceId, deadline: Date.now() + 10000, percent: 100 }
-              : { status: 'done', deadline: Date.now() + 2500, percent: 100 });
-          } catch (err: unknown) {
+          } else {
             failed += 1;
-            const message = err instanceof Error ? err.message : '';
-            updateQueueItem(current.id, { status: 'error', error: message || 'Upload failed' });
+            lastError = result.error;
           }
         }
       };
@@ -118,10 +139,7 @@ export function useSpaceUploads(space: Space, sources?: SpaceSource[]) {
       await Promise.all([worker(), worker()]);
 
       if (succeeded > 0 || failed > 0) {
-        void queryClient.invalidateQueries({ queryKey: ['space', spaceId] });
-        void queryClient.invalidateQueries({ queryKey: ['spaces'] });
-        void queryClient.invalidateQueries({ queryKey: ['files'] });
-        void queryClient.invalidateQueries({ queryKey: ['files-summary'] });
+        invalidateSpaceQueries();
       }
 
       if (succeeded > 0 && failed === 0) {
@@ -133,7 +151,7 @@ export function useSpaceUploads(space: Space, sources?: SpaceSource[]) {
       } else if (succeeded > 0 && failed > 0) {
         toast.warning(`Uploaded ${succeeded} of ${succeeded + failed} files. ${failed} failed.`);
       } else if (failed > 0) {
-        toast.error(failed === 1 ? 'Could not add the file.' : `Could not add ${failed} files.`);
+        toast.error(failed === 1 ? (lastError || 'Could not add the file.') : `Could not add ${failed} files.`);
       }
     } finally {
       uploadingRef.current = false;
@@ -141,6 +159,27 @@ export function useSpaceUploads(space: Space, sources?: SpaceSource[]) {
 
   };
 
+  const retryUpload = async (id: string) => {
+    const target = uploadQueue.find((item) => item.id === id);
+    if (!target || !target.file || target.status !== 'error') return;
+    if (uploadingRef.current) {
+      toast.info('Wait for the current upload batch to finish before retrying.');
+      return;
+    }
+    uploadingRef.current = true;
+    try {
+      const result = await runSingleUpload(target, target.file);
+      invalidateSpaceQueries();
+      if (result.ok) {
+        toast.success(`Uploaded ${target.name} to ${space?.name || 'the Space'}.`);
+      } else {
+        toast.error(result.error || 'Could not add the file.');
+      }
+    } finally {
+      uploadingRef.current = false;
+    }
+  };
+
   const dismissUpload = (id: string) => setUploadQueue(items => items.filter(item => item.id !== id));
-  return { uploadQueue, isUploading, handleUpload, dismissUpload };
+  return { uploadQueue, isUploading, handleUpload, retryUpload, dismissUpload };
 }

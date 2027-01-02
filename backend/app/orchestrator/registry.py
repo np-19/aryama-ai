@@ -10,13 +10,21 @@ GUEST_ALLOWED_TOOLS = frozenset({
     "manage_artifact",
 })
 
-ToolScope = Literal["public", "web", "documents", "github", "memory", "history", "progress", "results", "ui"]
+ToolScope = Literal["apps", "public", "web", "documents", "github", "memory", "history", "progress", "results", "ui"]
 
 
 WorkspaceAccess = Literal["none", "staged", "runtime"]
 
 
+class AppDefinition(BaseModel):
+    summary: str
+    instructions: str
+    domains: tuple[str, ...] = ()
+    source_instructions: str = ""
+
+
 class ToolDefinition(BaseModel):
+    app: str | None = None
     workspace: WorkspaceAccess = "none"
     direct: bool = True
     name: str
@@ -31,8 +39,17 @@ class ToolDefinition(BaseModel):
 
 class ToolRegistry:
     def __init__(self):
+        self.apps: dict[str, AppDefinition] = {}
         self._tools: Dict[str, Callable] = {}
         self._definitions: Dict[str, ToolDefinition] = {}
+
+    def register_app(self, provider: str, *, summary: str, instructions: str,
+                     domains: tuple[str, ...] = (), source_instructions: str = "") -> None:
+        if provider in self.apps:
+            raise ValueError(f"Duplicate app: {provider}")
+        self.apps[provider] = AppDefinition(
+            summary=summary, instructions=instructions, domains=domains, source_instructions=source_instructions,
+        )
 
     def register(
         self,
@@ -43,11 +60,14 @@ class ToolRegistry:
         timeout_seconds: float = 10.0,
         scope: ToolScope = "public",
         free_once_by: str | None = None,
+        app: str | None = None,
         workspace: WorkspaceAccess = "none",
         direct: bool = True,
         format_result: Callable[[Any], Any] | None = None,
     ):
         """Decorator to register a function as an agent tool with Pydantic parameter schema."""
+        if app and (scope != "apps" or app not in self.apps):
+            raise ValueError("Register the app before declaring its account tools.")
         def decorator(func: Callable):
             schema = parameters_model.model_json_schema()
             # Clean up schema for Gemini compatibility
@@ -80,7 +100,7 @@ class ToolRegistry:
             self._tools[name] = func
             self._definitions[name] = ToolDefinition(
                 name=name,
-                scope=scope,
+                scope=scope, app=app,
                 workspace=workspace,
                 direct=direct,
                 description=description,
@@ -110,7 +130,7 @@ class ToolRegistry:
         """Exports tools in Gemini FunctionDeclaration format."""
         declarations = []
         for defn in self.definitions(for_guest):
-            if not defn.direct:
+            if not defn.direct or defn.app:
                 continue
             declarations.append({
                 "name": defn.name,

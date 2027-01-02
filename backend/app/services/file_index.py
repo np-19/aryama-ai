@@ -28,6 +28,29 @@ logger = logging.getLogger(__name__)
 CHUNK_BATCH_SIZE = 128
 
 
+def _describe_indexing_error(exc: Exception) -> str:
+    if isinstance(exc, AttachmentStorageError):
+        return "File storage is unavailable. Retry indexing when storage is reachable."
+    if isinstance(exc, TimeoutError):
+        return "File indexing timed out. Retry indexing or try a smaller file."
+    if isinstance(exc, MemoryError):
+        return "File is too large to index right now. Try a smaller file."
+    text = str(exc).strip().lower()
+    if "password" in text or "encrypt" in text:
+        return "Could not read the file because it appears to be password-protected."
+    if "empty" in text or "no readable text" in text:
+        return "No readable text was found in this file."
+    if isinstance(exc, ValueError) and any(
+        hint in text for hint in ("unsupported", "invalid", "corrupt", "magic", "signature", "mismatch")
+    ):
+        return "Could not read the file. It may be corrupted or in an unsupported format."
+    if "ocr" in text:
+        return "OCR could not finish. Extracted text is still searchable."
+    if "embedding" in text:
+        return "Embedding service was unavailable while indexing. Retry indexing later."
+    return f"File indexing failed ({type(exc).__name__}). Retry indexing to try again."
+
+
 async def stage_space_file(db, user_id, space_id, filename, file_type, data, storage_keys):
     doc_id = uuid.uuid4()
     storage_key, digest, size_bytes = await store_document(filename, data, user_id=user_id, file_id=doc_id)
@@ -262,10 +285,8 @@ async def index_space_file(source_id, user_id, last_attempt, ocr, ocr_max_pages,
         if retry:
             raise RuntimeError("OCR temporarily unavailable.")
     except Exception as exc:
-        message = (
-            "File storage is unavailable. Retry indexing when storage is reachable."
-            if isinstance(exc, AttachmentStorageError) else "File indexing failed."
-        )
+        message = _describe_indexing_error(exc)
+        logger.warning("File indexing failed for source %s (%s): %s", source_id, type(exc).__name__, exc)
         async with AsyncSessionLocal.begin() as db:
             await db.execute(update(SpaceSource).where(*scope, SpaceSource.status == "syncing").values(
                 status="error" if last_attempt else "queued", error_message=message if last_attempt else None,
@@ -342,7 +363,10 @@ async def run_file_index_worker(
                             await db.execute(update(SpaceSource).where(
                                 SpaceSource.id == source_id, SpaceSource.user_id == user_id,
                                 SpaceSource.status.in_(("queued", "syncing")),
-                            ).values(status="error", error_message="File indexing failed."))
+                            ).values(
+                                status="error",
+                                error_message="File indexing failed after multiple attempts. Retry indexing to try again.",
+                            ))
             except Exception as error:
                 logger.warning("File indexing dispatch failed (%s)", type(error).__name__)
             try:

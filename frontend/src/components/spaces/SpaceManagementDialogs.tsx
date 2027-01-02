@@ -92,8 +92,9 @@ export const SpaceManagementDialogs = ({
         onClose={() => { if (!remove.isPending) close(); }}
         onConfirm={confirmDelete}
         busy={remove.isPending}
-        title={`Delete ${space.name}?`}
-        description="This deletes the Space, its files and every chat in it."
+        title="Delete Space?"
+        subject={space.name}
+        description="This deletes the Space, its files, and every chat in it."
         confirmLabel="Delete Space"
       />
     </>

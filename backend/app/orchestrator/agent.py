@@ -1,3 +1,4 @@
+import re
 import time
 import json
 import asyncio
@@ -27,10 +28,12 @@ from app.providers.catalog import model_supports_tool_calls
 # Ensure tool modules are imported so tools are registered
 import app.tools.calculator
 import app.tools.clock
-from app.tools.web_search import requested_pages, search_results_for_model, simple_web_query
+from app.tools.web_search import source_followup, requested_pages, search_results_for_model, simple_web_query
 import app.tools.code_executor
 import app.tools.file_search
 import app.tools.github_tools
+import app.tools.github_account
+from app.tools.app_discovery import automatic_discovery
 import app.tools.memory_tool
 import app.tools.progress_tool
 import app.tools.ui_tool
@@ -152,7 +155,7 @@ class AgentOrchestrator:
             raise
 
     async def _prepare_messages(self, user_prompt, chat_history, image_bytes, image_mime,
-                                image_attachments, mode, system_instruction, turn_context):
+                                image_attachments, mode, system_instruction, turn_context, *, source_only=False):
         lookup_query = self.turn.model.lookup_query
         mem_ctx = self.turn.mem_ctx
         turn_executed_tools = self.turn.tools
@@ -168,6 +171,9 @@ class AgentOrchestrator:
 
         messages: List[LLMMessage] = []
         history = [] if lookup_query else list(chat_history or [])
+        if source_only:
+            # Retain the question being refined, without feeding earlier generated claims back as facts.
+            history = [msg for msg in history[-6:] if msg.get("role") == "user"][-1:]
         # Earlier replies get one line per tool call they ran; ids are counted over
         # the whole chat so they stay put when old messages are summarized or dropped.
         if self.user_id and supports_tools:
@@ -182,7 +188,7 @@ class AgentOrchestrator:
         if tool_index:
             system_instruction += TOOL_HISTORY_NOTE
         # Signed-in chats live in Postgres and can keep a compaction summary.
-        can_compact = bool(self.user_id and self.session_id and not lookup_query)
+        can_compact = bool(self.user_id and self.session_id and not lookup_query and not source_only)
         context_summary = ""
         if can_compact:
             context_summary, summary_until = (
@@ -371,8 +377,26 @@ class AgentOrchestrator:
         ):
             lookup_query = simple_web_query(user_prompt)
 
+        urls = []
+        app_query = None
+        if not is_guest and not policy.strict and self.loop_limiter.remaining:
+            app_query = automatic_discovery(user_prompt)
+            if app_query is not None:
+                lookup_query = None
+            elif not lookup_query:
+                urls = requested_pages(user_prompt) or source_followup(user_prompt, chat_history or [])
+        use_memory = not urls or re.search(
+            r"\b(past chats|our conversation|my memories|previously discussed|what you know about me)\b",
+            user_prompt, re.I,
+        )
+        source_only = not use_memory and not re.search(
+            r"\b(compare|versus|vs|other sources|elsewhere|independent sources|fact.check)\b",
+            user_prompt, re.I,
+        )
         self.turn.memory_prompt = user_prompt
-        mem_ctx = {"memory_enabled": False} if lookup_query else await self.memory.load(user_prompt)
+        mem_ctx = {"memory_enabled": False, "references": []}
+        if not lookup_query and use_memory:
+            mem_ctx = await self.memory.load(user_prompt)
         self.turn.mem_ctx = mem_ctx
         memory_block = memory_context(mem_ctx, bool(self.space_id))
         yield {'type': 'init', 'model': self.provider.model_id}
@@ -400,9 +424,15 @@ class AgentOrchestrator:
             user_prompt=user_prompt, prefetched_passages_block=passages, lookup_query=lookup_query,
         )
 
+        if source_only:
+            system_instruction += (
+                "\nFor this request use only evidence from the specified sources and verified linked resources. "
+                "Prior chat, memory, and suggested plans do not establish source facts. "
+                "Cite each item you rank. If the evidence is incomplete, describe the gap and limit claims to verified items."
+            )
         async for event in self._prepare_messages(
             user_prompt, chat_history, image_bytes, image_mime, image_attachments,
-            mode, system_instruction, turn_context,
+            mode, system_instruction, turn_context, source_only=source_only,
         ):
             yield event
 
@@ -410,6 +440,7 @@ class AgentOrchestrator:
             self.turn, self.loop_limiter, self.user_id, self.session_id,
             self.space_id, self.prompt_id, policy,
             adhoc_repos=scope_ctx.get("adhoc_github_repos") or [],
+            source_urls=list(urls) if source_only else [],
         )
 
         if lookup_query:
@@ -417,11 +448,9 @@ class AgentOrchestrator:
                 yield event
             if lifecycle.phase is not Phase.ACTIVE:
                 return
-        elif not is_guest and not policy.strict and self.loop_limiter.remaining:
-            urls = requested_pages(user_prompt)
-            if urls and self.turn.model.supports_tools:
-                async for event in executor.prefetch_pages(urls, self.provider.model_id):
-                    yield event
+        elif (urls or app_query is not None) and self.turn.model.supports_tools:
+            async for event in executor.prefetch_context(urls, self.provider.model_id, app_query=app_query):
+                yield event
         async with aclosing(generate(self.provider, executor, lifecycle)) as events:
             async for event in events:
                 yield event

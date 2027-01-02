@@ -6,6 +6,7 @@ import { usePendingDeletes } from '../../lib/deleteWithUndo';
 import { RECENT_SPACE_LIMIT, orderSpacesByActivity, type SpaceWithActivity } from '../../lib/recentSpaces';
 import { formatRelative, pluralize } from '../../lib/format';
 import { Button } from '../ui/Button';
+import { ErrorState } from '../ui/ErrorState';
 import { SearchField } from '../ui/Field';
 import { LoadingState } from '../ui/LoadingState';
 import { Workbench, WorkbenchHeader } from '../layout/Workbench';
@@ -140,10 +141,11 @@ export const SpacesHome = () => {
           {spaces.isPending ? (
             <LoadingState variant="cards">Loading Spaces…</LoadingState>
           ) : spaces.isError && !spaces.data ? (
-            <div className="study-directory-state" role="alert">
-              <p>Could not load your Spaces.</p>
-              <Button variant="outline" onClick={() => spaces.refetch()}>Retry</Button>
-            </div>
+            <ErrorState
+              className="study-directory-state"
+              message="Could not load your Spaces."
+              onRetry={() => spaces.refetch()}
+            />
           ) : allSpaces.length === 0 ? (
             <div className="study-directory-state">
               <h3>Create your first Space</h3>

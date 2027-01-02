@@ -585,11 +585,14 @@ async def test_exact_link_precedes_optional_search():
             self.calls.append(list(messages))
             if len(self.calls) == 1:
                 assert "Fetched projects" in messages[-1].content
+                assert "search_past_conversations" not in {tool.name for tool in tools}
                 assert {"search_web", "fetch_web_page"} <= {tool.name for tool in tools}
                 yield LLMChunk(type=LLMChunkType.TOOL_CALL, tool_call={
                     "id": "extra", "name": "search_web", "args": {"query": "similar projects"},
                 })
             else:
+                assert "unrelated" in messages[-1].content
+                assert "example.org" not in messages[-1].content
                 yield LLMChunk(type=LLMChunkType.TOKEN, text="Comparison")
             yield LLMChunk(type=LLMChunkType.DONE)
 

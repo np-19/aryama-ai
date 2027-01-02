@@ -156,7 +156,6 @@ def _prune_unavailable_tools(available_tools: List[Any], executor: ToolExecutor)
 async def generate(provider: BaseLLMProvider, executor: ToolExecutor, lifecycle: TurnLifecycle) -> AsyncIterator[StreamEvent]:
     turn = lifecycle.turn
     messages = turn.model.messages
-    system_instruction = turn.model.system_instruction
     full_text = turn.text
     lookup_query = turn.model.lookup_query
     available_tools = executor.declarations()
@@ -178,6 +177,7 @@ async def generate(provider: BaseLLMProvider, executor: ToolExecutor, lifecycle:
         turn.usage.context_tokens = None
         turn.usage.context_estimated = False
 
+        system_instruction = executor.round_instructions(round_tools)
         llm_stream = provider.stream_chat(
             messages=messages,
             system_instruction=system_instruction,
@@ -321,7 +321,7 @@ async def generate(provider: BaseLLMProvider, executor: ToolExecutor, lifecycle:
                 estimate_tokens({"content": msg.content, "meta": {"attachments": msg.attachments}})
                 for msg in messages[before_exec:]
             )
-        available_tools = _prune_unavailable_tools(available_tools, executor)
+        available_tools = _prune_unavailable_tools(executor.declarations(), executor)
 
         if batch.recovery:
             # Keep rejected names out of provider history. A tool response would require replaying them.

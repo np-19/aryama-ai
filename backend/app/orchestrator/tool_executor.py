@@ -5,6 +5,7 @@ import logging
 import time
 from dataclasses import dataclass, field
 from typing import Any, Dict
+from urllib.parse import urlsplit
 
 from pydantic import ValidationError
 
@@ -21,7 +22,8 @@ from app.orchestrator.registry import tool_registry, ToolDefinition, ToolScope
 from app.orchestrator.timeout_guard import TimeoutSentinel
 from app.orchestrator.turn_state import TurnState
 from app.providers import LLMMessage, LLMToolDeclaration, Role
-from app.tools.web_search import SEARCH_UNAVAILABLE, web_request_key
+from app.tools.app_discovery import ACCOUNT_RULE, DISCOVERY_RULE, resolve_account
+from app.tools.web_search import SEARCH_UNAVAILABLE, source_search_results, web_request_key
 
 logger = logging.getLogger(__name__)
 
@@ -83,6 +85,9 @@ class ToolExecutor:
     space_id: str | None
     prompt_id: str | None
     policy: RetrievalPolicy
+    source_apps: set[str] = field(default_factory=set)
+    enabled_apps: set[str] = field(default_factory=set)
+    source_urls: list[str] = field(default_factory=list)
     completed_web_requests: set = field(default_factory=set)
     completed_tool_calls: set[tuple[str, str]] = field(default_factory=set)
     free_lookups: set[tuple[str, str]] = field(default_factory=set)
@@ -212,6 +217,8 @@ class ToolExecutor:
         memory = self.turn.mem_ctx
         enabled = bool(memory.get("memory_enabled"))
         match scope:
+            case "apps":
+                return bool(self.user_id) and not self.policy.strict and not self.source_urls
             case "documents":
                 return self.policy.document_tools
             case "github":
@@ -225,10 +232,25 @@ class ToolExecutor:
             case "progress":
                 return enabled and bool(self.space_id)
             case "results":
-                return bool(self.turn.model.tool_index)
+                return bool(self.turn.model.tool_index) and not self.source_urls
             case "public" | "ui":
                 return True
         return False
+
+    def round_instructions(self, tools) -> str:
+        """Rebuild from trusted definitions each round, never from provider output."""
+        parts = [self.turn.model.system_instruction]
+        if any(tool.name == "discover_apps" for tool in tools or ()):
+            parts.append(DISCOVERY_RULE)
+        if self.enabled_apps:
+            parts.append(ACCOUNT_RULE)
+        for provider in sorted(self.source_apps | self.enabled_apps):
+            app = tool_registry.apps[provider]
+            if provider in self.enabled_apps:
+                parts.append(app.instructions)
+            if app.source_instructions:
+                parts.append(app.source_instructions)
+        return "\n".join(parts)
 
     def declarations(self) -> list[LLMToolDeclaration]:
         if not self.turn.model.supports_tools or self.turn.model.lookup_query:
@@ -236,7 +258,8 @@ class ToolExecutor:
         return [
             LLMToolDeclaration(name=tool.name, description=tool.description, parameters=tool.parameters_schema)
             for tool in tool_registry.definitions(for_guest=self.user_id is None)
-            if tool.direct and (self.allowed(tool.scope) or (tool.name == "read_space_source" and self.user_id))
+            if tool.direct and (not tool.app or tool.app in self.enabled_apps)
+            and (self.allowed(tool.scope) or (tool.name == "read_space_source" and self.user_id))
         ]
 
     async def invoke(self, definition: ToolDefinition, args: dict, *, runtime=False):
@@ -248,7 +271,7 @@ class ToolExecutor:
             if args["mode"] == "visual" and (not self.turn.model.vision or self.visual_count >= 4):
                 return {"error": "Visual inspection unavailable. Use text mode."}
             return await asyncio.wait_for(inspect_file(self, args), 20)
-        if not self.allowed(scope):
+        if not self.allowed(scope) or (definition.app and definition.app not in self.enabled_apps):
             raise ValueError("Tool unavailable for this chat")
         ParameterSanitizer.sanitize(name, args, is_guest=self.user_id is None)
         if name == "execute_python_code":
@@ -263,12 +286,36 @@ class ToolExecutor:
                 tool_registry.get_tool(name), timeout_seconds=definition.timeout_seconds, **kwargs
             )
 
+        if scope == "apps":
+            async with AsyncSessionLocal() as db:
+                kwargs["db"] = db
+                if definition.app:
+                    connection = await resolve_account(db, self.user_id, definition.app, kwargs.pop("account", ""))
+                    if connection is None:
+                        return {"error": "Select one connected account using discover_apps."}
+                    kwargs["connection"] = connection
+                else:
+                    kwargs["user_id"] = self.user_id
+                try:
+                    result = await run()
+                    await db.commit()
+                except asyncio.TimeoutError:
+                    raise
+                except Exception:
+                    return {"error": "Connected app request failed. Check account access or reconnect."}
+                if name == "discover_apps":
+                    self.enabled_apps.update(app["provider"] for app in result.get("apps", []) if app["actions"])
+                return result
+
         if scope == "results":
             kwargs["tool_index"] = self.turn.model.tool_index
         if scope == "ui" and self.session_id:
             kwargs["session_id"] = self.session_id
         if scope not in {"documents", "github", "memory", "history", "progress"}:
-            return await run()
+            result = await run()
+            if name == "search_web" and isinstance(result, list):
+                return source_search_results(result, self.source_urls)
+            return result
 
         if scope in {"memory", "history"}:
             memory = self.turn.mem_ctx
@@ -324,12 +371,14 @@ class ToolExecutor:
             return False
         return True
 
-    async def prefetch_pages(self, urls: list[str], model: str):
+    async def prefetch_context(self, urls: list[str], model: str, *, app_query: str | None = None):
         """Run through normal permissions, budgets, auditing and duplicate suppression."""
         requests = [
             {"name": "fetch_web_page", "args": {"url": url}, "id": f"page-{i}"}
             for i, url in enumerate(urls[:self.loop_limiter.max_calls_per_round])
         ]
+        if app_query is not None:
+            requests.append({"name": "discover_apps", "args": {"query": app_query}, "id": "apps"})
         batch = self.validate_batch(requests, self.declarations(), self.loop_limiter.remaining, model)
         if not batch.calls:
             return
@@ -374,6 +423,18 @@ class ToolExecutor:
                 else:
                     observation["error"] = "Visual inspection unavailable"
 
+        if tool_name == "fetch_web_page" and isinstance(observation, dict):
+            if observation.get("final_url") and not observation.get("error"):
+                host = urlsplit(observation["final_url"]).hostname
+                self.source_apps.update(name for name, app in tool_registry.apps.items() if host in app.domains)
+            if prefetch and tool_args["url"] in self.source_urls and observation.get("final_url"):
+                self.source_urls[self.source_urls.index(tool_args["url"])] = observation["final_url"]
+            if observation.get("error"):
+                observation["evidence"] = "unavailable"
+            elif observation.get("truncated") or (observation.get("warning") and observation.get("engine") != "github-html"):
+                observation["evidence"] = "partial"
+            elif observation.get("warning"):
+                observation["evidence"] = "fallback"
         duration_ms = round((time.perf_counter() - tool_start_t) * 1000, 1)
         result_head = observation[0] if isinstance(observation, list) and observation else observation
         engine = result_head.get("engine") if isinstance(result_head, dict) else None
@@ -423,7 +484,8 @@ class ToolExecutor:
         obs_content = json.dumps(model_result, ensure_ascii=False) if not isinstance(model_result, str) else model_result
         if prefetch:
             # No model-issued tool call exists to pair with a TOOL role here.
-            messages[-1].content += f"\n\n<WebEvidence>\n{obs_content}\n</WebEvidence>"
+            tag = "ConnectedApps" if tool_name == "discover_apps" else "WebEvidence"
+            messages[-1].content += f"\n\n<{tag}>\n{obs_content}\n</{tag}>"
         else:
             messages.append(LLMMessage(role=Role.TOOL, name=tool_name, tool_call_id=call_id, content=obs_content))
         return events

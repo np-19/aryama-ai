@@ -17,12 +17,12 @@ RUN --mount=type=cache,id=aryama-uv,target=/root/.cache/uv \
     UV_LINK_MODE=copy uv pip install --system --require-hashes -r requirements.txt && \
     uv pip uninstall --system pip
 
-COPY app ./app
-COPY sandbox ./sandbox
-
 RUN useradd --create-home --shell /bin/sh appuser \
     && mkdir -p /app/media/plots /app/media/uploads /app/private_uploads \
     && chown -R appuser:appuser /app
+
+COPY --chown=appuser:appuser app ./app
+COPY --chown=appuser:appuser sandbox ./sandbox
 
 USER appuser
 

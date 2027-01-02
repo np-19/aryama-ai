@@ -3,6 +3,7 @@ import { Cpu, KeyRound, Plug, Plus, RefreshCw, Trash2, X } from 'lucide-react';
 import { cn } from '../../lib/cn';
 import { pluralize } from '../../lib/format';
 import { Button } from '../ui/Button';
+import { ErrorState } from '../ui/ErrorState';
 import { Checkbox, Input, SearchField, Select } from '../ui/Field';
 import { IconButton } from '../ui/IconButton';
 import { LoadingState } from '../ui/LoadingState';
@@ -449,10 +450,11 @@ export function IntegrationsPanel({ view }: IntegrationsPanelProps) {
         {isLoading ? (
           <LoadingState>Loading connections…</LoadingState>
         ) : isError && !connections.length ? (
-          <div className="settings-status px-0" role="alert">
-            <p>Could not load connections.</p>
-            <Button variant="outline" onClick={() => refetch()}>Retry</Button>
-          </div>
+          <ErrorState
+            className="settings-status px-0"
+            message="Could not load connections."
+            onRetry={() => refetch()}
+          />
         ) : !connections.length && editor?.mode !== 'connect' ? (
           <div className="integration-empty">
             <Plug aria-hidden="true" />

@@ -144,10 +144,12 @@ export const ChatView = () => {
     return (
       <div className="chat-route-state">
         <section className="chat-route-notice" aria-label="Private chat">
-          <LockKeyhole aria-hidden="true" />
-          <h1 className="workspace-title">
-            Sign in to open this chat.
-          </h1>
+          <div className="chat-route-notice-heading">
+            <LockKeyhole aria-hidden="true" />
+            <h1 className="workspace-title">
+              Sign in to open this chat.
+            </h1>
+          </div>
           <p className="mt-2 text-small leading-6 text-muted">
             Chats, files and memory belong to your account. After you sign in, you'll
             come back to this chat if it's yours.
@@ -209,10 +211,12 @@ export const ChatView = () => {
     return (
       <div className="chat-route-state">
         <section className="chat-route-notice" aria-label={notFound ? 'Chat not found' : 'Connection error'}>
-          <AlertCircle aria-hidden="true" />
-          <h1 className="workspace-title">
-            {notFound ? 'Chat unavailable' : 'Could not load the chat.'}
-          </h1>
+          <div className="chat-route-notice-heading">
+            <AlertCircle aria-hidden="true" />
+            <h1 className="workspace-title">
+              {notFound ? 'Chat unavailable' : 'Could not load the chat.'}
+            </h1>
+          </div>
           <p className="mt-2 text-small leading-6 text-muted">
             {notFound && (authenticated
               ? 'This chat may have been removed, or the link may be incorrect.'

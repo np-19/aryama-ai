@@ -12,6 +12,18 @@ export interface ToolBlockItem {
   duration_ms?: number | null;
 }
 
+export function evidenceLabel(tool: Pick<ToolBlockItem, 'name' | 'result'>): string {
+  if (tool.name !== 'fetch_web_page' && tool.name !== 'search_web') return '';
+  const row = Array.isArray(tool.result) ? tool.result[0] : tool.result;
+  if (!row || typeof row !== 'object') return '';
+  if (row.error) return 'Unavailable';
+  if (row.evidence === 'unrelated') return 'No matching sources';
+  if (row.evidence === 'empty' || row.message === 'No results found for query.') return 'No results';
+  if (row.evidence === 'fallback') return 'Alternate source';
+  if (row.evidence === 'partial' || row.truncated || row.warning) return 'Partial evidence';
+  return '';
+}
+
 export interface CollectedSource {
   url: string;
   title: string;
@@ -124,6 +136,9 @@ export const visibleSteps = <T extends ToolBlockItem>(tools: T[] = []): T[] =>
 
 const SINGLE_STEP_DONE: Record<string, string> = {
   search_web: 'Searched the web',
+  discover_apps: 'Checked connected apps',
+  list_my_repositories: 'Listed repositories',
+  read_my_repository: 'Read repository',
   fetch_web_page: 'Read web page',
   execute_python_code: 'Ran Python',
   search_knowledge_base: 'Searched sources',

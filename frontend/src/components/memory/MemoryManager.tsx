@@ -14,6 +14,7 @@ import {
   Unlock
 } from 'lucide-react';
 import { Button } from '../ui/Button';
+import { ErrorState } from '../ui/ErrorState';
 import { LoadingState } from '../ui/LoadingState';
 import { FieldLabel, SearchField, Select, Textarea } from '../ui/Field';
 import { deleteWithUndo, usePendingDeletes } from '../../lib/deleteWithUndo';
@@ -274,10 +275,13 @@ export const MemoryManager = ({ active = true, spaceId = null, spaceName = null 
           {conflictsQuery.isLoading ? (
             <LoadingState>Loading conflicts…</LoadingState>
           ) : conflictsQuery.isError && !conflictsQuery.data ? (
-            <div className="memory-empty" role="alert">
-              <p className="text-small text-muted">Could not load memory conflicts.</p>
-              <Button className="mt-2" variant="outline" onClick={() => conflictsQuery.refetch()}>Retry</Button>
-            </div>
+            <ErrorState
+              className="memory-empty"
+              message="Could not load memory conflicts."
+              messageClassName="text-small text-muted"
+              buttonClassName="mt-2"
+              onRetry={() => conflictsQuery.refetch()}
+            />
           ) : conflicts.length === 0 ? (
             <div className="memory-empty">
               <CheckCircle aria-hidden="true" className="size-5" />
@@ -345,10 +349,13 @@ export const MemoryManager = ({ active = true, spaceId = null, spaceName = null 
           {memoriesQuery.isLoading ? (
             <LoadingState>Loading saved facts…</LoadingState>
           ) : memoriesQuery.isError && !memoriesQuery.data ? (
-            <div className="memory-empty" role="alert">
-              <p className="text-small text-muted">Could not load saved facts.</p>
-              <Button className="mt-2" variant="outline" onClick={() => memoriesQuery.refetch()}>Retry</Button>
-            </div>
+            <ErrorState
+              className="memory-empty"
+              message="Could not load saved facts."
+              messageClassName="text-small text-muted"
+              buttonClassName="mt-2"
+              onRetry={() => memoriesQuery.refetch()}
+            />
           ) : filteredMemories.length === 0 ? (
             <div className="memory-empty">
               <Bookmark aria-hidden="true" />

@@ -25,13 +25,15 @@ export default defineConfig({
     },
   },
   build: {
-    rollupOptions: {
+    rolldownOptions: {
       output: {
-        manualChunks: {
-          'vendor-react': ['react', 'react-dom', 'react-router'],
-          'vendor-query': ['@tanstack/react-query', 'zustand'],
-          'vendor-motion': ['framer-motion'],
-          'vendor-markdown': ['react-markdown', 'remark-gfm']
+        codeSplitting: {
+          groups: [
+            { name: 'vendor-react', test: /node_modules[\\/](react|react-dom|react-router)[\\/]/ },
+            { name: 'vendor-query', test: /node_modules[\\/](@tanstack[\\/]react-query|zustand)[\\/]/ },
+            { name: 'vendor-motion', test: /node_modules[\\/]framer-motion[\\/]/ },
+            { name: 'vendor-markdown', test: /node_modules[\\/](react-markdown|remark-gfm)[\\/]/ }
+          ]
         }
       }
     }

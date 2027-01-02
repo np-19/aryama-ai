@@ -5,7 +5,8 @@ import { formatBytes } from '../../lib/format';
 import type { StorageOrigin, UserFileItem } from '../../types/api';
 import { Button } from '../ui/Button';
 import { DialogHeader } from '../ui/DialogHeader';
-import { SearchField } from '../ui/Field';
+import { ErrorState } from '../ui/ErrorState';
+import { Checkbox, SearchField } from '../ui/Field';
 import { Modal } from '../ui/Modal';
 import { LoadingState } from '../ui/LoadingState';
 import '../../study-panels.css';
@@ -98,10 +99,12 @@ export const FilePickerDialog = ({
           {isPending ? (
             <LoadingState>Loading files…</LoadingState>
           ) : isError ? (
-            <div className="flex flex-wrap items-center justify-between gap-2 p-4 text-small text-muted" role="alert">
-              <span>Could not load your files.</span>
-              <Button size="sm" variant="outline" onClick={() => refetch()}>Retry</Button>
-            </div>
+            <ErrorState
+              className="flex flex-wrap items-center justify-between gap-2 p-4 text-small text-muted"
+              message="Could not load your files."
+              size="sm"
+              onRetry={() => refetch()}
+            />
           ) : items.length === 0 ? (
             <p className="study-picker-empty text-small text-muted">No matching files found.</p>
           ) : (
@@ -113,9 +116,7 @@ export const FilePickerDialog = ({
                 return (
                   <li key={item.id}>
                     <label className="study-picker-row">
-                      <input
-                        className="ui-checkbox"
-                        type="checkbox"
+                      <Checkbox
                         aria-label={`Select ${item.filename}`}
                         checked={checked}
                         disabled={disabled}

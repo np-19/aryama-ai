@@ -4,6 +4,7 @@ import { useFilesSummary } from '../../hooks/useFiles';
 import { formatBytes } from '../../lib/format';
 import type { StorageOrigin } from '../../types/api';
 import { Button } from '../ui/Button';
+import { ErrorState } from '../ui/ErrorState';
 import { LoadingState } from '../ui/LoadingState';
 
 const ORIGIN_LABELS: Array<[StorageOrigin, string]> = [
@@ -37,10 +38,11 @@ export const StorageUsageSection = ({ onClose }: StorageUsageSectionProps) => {
       {isLoading ? (
         <LoadingState>Loading storage usage…</LoadingState>
       ) : isError && !summary ? (
-        <div className="settings-status" role="alert">
-          <p>Could not load storage usage.</p>
-          <Button variant="outline" onClick={() => refetch()}>Retry</Button>
-        </div>
+        <ErrorState
+          className="settings-status"
+          message="Could not load storage usage."
+          onRetry={() => refetch()}
+        />
       ) : summary ? (
         <div className="settings-storage-report">
           <p><strong>{formatBytes(used)}</strong> of {formatBytes(summary.quota_bytes)}</p>

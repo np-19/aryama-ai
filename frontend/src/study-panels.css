@@ -318,9 +318,10 @@
   padding: 0.625rem 0.875rem;
   transition: background var(--motion-feedback) var(--motion-ease);
 }
-.model-register-entry:hover { background: var(--hover); }
+.model-register-entry:hover { border-radius: var(--radius-bench); background: var(--hover); }
 .model-register-entry + .model-register-entry { border-top: 1px solid var(--line); }
 .model-register-entry.is-enabled {
+  border-radius: var(--radius-bench);
   background: color-mix(in srgb, var(--study-selection) 32%, var(--panel));
 }
 .model-register-heading,
@@ -440,6 +441,7 @@
 }
 
 .memory-record:is(:hover, :focus-within) {
+  border-radius: var(--radius-bench);
   background: var(--hover);
 }
 
@@ -541,8 +543,8 @@
   cursor: pointer;
 }
 
-.study-picker-row:has(input:enabled:not(:checked)):hover { background: var(--study-preview); }
-.study-picker-row:has(input:checked) { background: var(--study-selection); }
+.study-picker-row:has(input:enabled:not(:checked)):hover { border-radius: var(--radius-bench); background: var(--study-preview); }
+.study-picker-row:has(input:checked) { border-radius: var(--radius-bench); background: var(--study-selection); }
 .study-picker-row:has(input:disabled) { cursor: not-allowed; opacity: 0.65; }
 .study-picker-row:has(input:focus-visible) { outline: 2px solid var(--study-ink); outline-offset: -2px; }
 .study-picker-row > input { flex: none; }

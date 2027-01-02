@@ -4,6 +4,7 @@ import { useUIStore } from '../../store/useUIStore';
 import { toolLabel } from '../../lib/constants';
 import { cn } from '../../lib/cn';
 import {
+  evidenceLabel,
   formatStepDuration,
   stepDetail,
   stepsDuration,
@@ -35,7 +36,7 @@ interface StepLineProps {
 
 const StepLine = ({ tool, onOpen }: StepLineProps) => {
   const status: StepStatus = tool.status === 'running' || tool.status === 'failed' ? tool.status : 'completed';
-  const detail = stepDetail(tool);
+  const detail = [evidenceLabel(tool), stepDetail(tool)].filter(Boolean).join(' · ');
 
   return (
     <li>

@@ -1,6 +1,7 @@
 name: aryama-ai
 
 x-local-backend: &local-backend
+  image: aryama-backend:local
   build:
     context: ./backend
     dockerfile: Dockerfile.local
@@ -75,6 +76,28 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  tailscale:
+    profiles: ["tailscale"]
+    image: tailscale/tailscale:stable
+    hostname: ${TS_HOSTNAME:-aryama}
+    environment:
+      TS_AUTHKEY: ${TS_AUTHKEY:-}
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_SOCKET: /var/run/tailscale/tailscaled.sock
+      TS_USERSPACE: "true"
+      TS_SERVE_CONFIG: /config/serve.json
+    security_opt:
+      # Match x-local-backend so Fedora SELinux allows fsnotify watch on /config.
+      - label=disable
+    volumes:
+      - tailscale_state:/var/lib/tailscale
+      - ./tailscale:/config:ro
+    depends_on:
+      frontend:
+        condition: service_started
+    restart: unless-stopped
+
 volumes:
   aryama_media:
   aryama_private_uploads:
+  tailscale_state:

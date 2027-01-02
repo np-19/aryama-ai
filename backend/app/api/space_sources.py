@@ -8,6 +8,7 @@ from sqlalchemy import select, desc, text
 from app.db.database import get_db
 from app.db.models import Document, User, SpaceSource, ExternalConnection
 from app.api.auth import get_current_user
+from app.core.jobs import retry_file_index
 from app.services.attachment_cleanup import clean_queued_attachments, queue_attachment_cleanup
 from app.services.github_client import parse_github_repo_input
 from app.services.source_queue import queue_source
@@ -323,6 +324,31 @@ async def sync_space_source_endpoint(
     except ValueError:
         raise HTTPException(400, "Invalid source ID")
 
-    src = await _editable_source(db, sid, space.id, current_user.id)
+    src = await db.scalar(
+        select(SpaceSource).where(
+            SpaceSource.id == sid,
+            SpaceSource.space_id == space.id,
+            SpaceSource.user_id == current_user.id,
+        ).with_for_update()
+    )
+    if not src:
+        raise HTTPException(404, "Source not found in this space")
+
+    if src.kind == "file":
+        if src.status != "error":
+            raise HTTPException(400, "Only failed file uploads can be re-indexed.")
+        next_cfg = dict(src.config or {})
+        next_cfg.pop("index_progress", None)
+        src.config = next_cfg
+        src.status = "queued"
+        src.error_message = None
+        await db.commit()
+        await db.refresh(src)
+        await retry_file_index(str(src.id), str(current_user.id))
+        return JSONResponse(status_code=202, content=_serialize_source(src))
+
+    if src.status == "disconnected":
+        raise HTTPException(409, "Reconnect GitHub before syncing this repository.")
+
     await queue_source(db, src)
     return JSONResponse(status_code=202, content=_serialize_source(src))

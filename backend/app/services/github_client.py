@@ -165,6 +165,11 @@ class GitHubClient:
     async def get_authenticated_user(self, user_token: str) -> Dict[str, Any]:
         return await self._api_request("/user", token=user_token)
 
+    async def list_owned_repositories(self, token: str, page: int) -> List[Dict[str, Any]]:
+        return await self._api_request(
+            f"/user/repos?affiliation=owner&sort=pushed&per_page=50&page={page}", token=token,
+        )
+
     async def list_user_installations(self, user_token: str) -> List[Dict[str, Any]]:
         res = await self._api_request("/user/installations?per_page=100", token=user_token)
         installations = res.get("installations")

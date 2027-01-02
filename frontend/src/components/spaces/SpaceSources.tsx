@@ -95,7 +95,7 @@ export const SpaceSources = ({ space, files, sources, hidden }: SpaceSourcesProp
   const fileDocById = new Map(files.map((f) => [f.id, f]));
   const effectiveSources: SpaceSource[] = sources ?? [];
 
-  const { uploadQueue, isUploading, handleUpload, dismissUpload } = useSpaceUploads(space, sources);
+  const { uploadQueue, isUploading, handleUpload, retryUpload, dismissUpload } = useSpaceUploads(space, sources);
 
   const confirmRemove = () => {
     if (!removeTarget) return;
@@ -235,14 +235,27 @@ export const SpaceSources = ({ space, files, sources, hidden }: SpaceSourcesProp
                         {item.status === 'accepted' && 'Queued for indexing'}
                         {item.status === 'done' && 'Added'}
                         {item.status === 'error' && (
-                          <Button
-                            variant="danger"
-                            size="mini"
-                            mono
-                            onClick={() => dismissUpload(item.id)}
-                          >
-                            Failed · Dismiss
-                          </Button>
+                          <span className="inline-flex items-center gap-1.5">
+                            {item.file && (
+                              <Button
+                                variant="outline"
+                                size="mini"
+                                mono
+                                disabled={isUploading}
+                                onClick={() => void retryUpload(item.id)}
+                              >
+                                Retry
+                              </Button>
+                            )}
+                            <Button
+                              variant="danger"
+                              size="mini"
+                              mono
+                              onClick={() => dismissUpload(item.id)}
+                            >
+                              Dismiss
+                            </Button>
+                          </span>
                         )}
                       </span>
                     </div>
@@ -354,18 +367,22 @@ export const SpaceSources = ({ space, files, sources, hidden }: SpaceSourcesProp
                               <Pencil />
                             </IconButton>
                           )}
-                          {(src.kind === 'url' || src.kind === 'github_repo') && (
+                          {(src.kind === 'url' || src.kind === 'github_repo' || (src.kind === 'file' && src.status === 'error')) && (
                             <IconButton
                               size="sm"
                               disabled={isBusy || src.status === 'disconnected' || syncSource.isPending}
                               onClick={() =>
                                 syncSource.mutate(src.id, {
-                                  onSuccess: () => toast.success(`Syncing ${src.title}…`),
-                                  onError: (err) => toast.error(err.message || 'Could not start sync.'),
+                                  onSuccess: () => toast.success(
+                                    src.kind === 'file' ? `Retrying indexing for ${src.title}…` : `Syncing ${src.title}…`,
+                                  ),
+                                  onError: (err) => toast.error(
+                                    err.message || (src.kind === 'file' ? 'Could not retry indexing.' : 'Could not start sync.'),
+                                  ),
                                 })
                               }
-                              title="Re-sync source"
-                              label={`Re-sync ${src.title}`}
+                              title={src.kind === 'file' ? 'Retry indexing' : 'Re-sync source'}
+                              label={src.kind === 'file' ? `Retry indexing ${src.title}` : `Re-sync ${src.title}`}
                             >
                               <RefreshCw className={cn(isBusy && 'animate-spin motion-reduce:animate-none')} />
                             </IconButton>
@@ -406,7 +423,8 @@ export const SpaceSources = ({ space, files, sources, hidden }: SpaceSourcesProp
         onClose={() => setRemoveTarget(null)}
         onConfirm={confirmRemove}
         busy={deleteSource.isPending || deleteFile.isPending}
-        title={`Remove ${removeTarget?.title}?`}
+        title="Remove source?"
+        subject={removeTarget?.title}
         description="Chats in this Space will no longer be able to search or cite this source."
         confirmLabel="Remove source"
       />

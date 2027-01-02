@@ -155,6 +155,16 @@ describe('toolBlocks helpers', () => {
 });
 
 describe('StepsBlock', () => {
+  it('shows missing and partial evidence on completed calls', () => {
+    const [search, , fetch] = realTools();
+    render(<StepsBlock tools={[
+      { ...search, result: [{ evidence: 'unrelated' }] },
+      { ...fetch, result: { warning: 'Listing incomplete' } }
+    ]} />);
+    expect(screen.getByText(/No matching sources/)).toBeInTheDocument();
+    expect(screen.getByText(/Partial evidence/)).toBeInTheDocument();
+  });
+
   it('renders one line per visible tool from a real run, collapsed once done', async () => {
     const user = userEvent.setup();
     const { container } = render(<StepsBlock tools={[clock, ...realTools()]} />);

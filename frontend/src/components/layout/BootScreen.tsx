@@ -14,12 +14,12 @@ export const BootScreen = () => (
     </aside>
     <div className="boot-screen-content" aria-hidden="true">
       <div className="boot-screen-topbar">
-        <span className="ui-loading-shape boot-screen-title" />
-        <span className="ui-loading-shape boot-screen-search" />
+        <span className="ui-loading-shape boot-screen-menu md:hidden" />
       </div>
       <div className="boot-screen-main">
         <div className="boot-screen-workbench">
           <div className="boot-screen-head">
+            <span className="ui-loading-shape boot-screen-heading" />
             <span className="ui-loading-shape boot-screen-subtitle" />
           </div>
           <div className="boot-screen-panel">

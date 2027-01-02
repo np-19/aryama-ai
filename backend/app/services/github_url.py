@@ -5,6 +5,7 @@ import re
 from typing import Any, Dict, List, Literal, Optional
 from urllib.parse import quote, unquote, urlsplit
 import httpx
+from lxml import html
 
 MAX_REPO_FILE_BYTES = 1024 * 1024
 
@@ -200,6 +201,36 @@ def _format_excerpt(raw_text: str, line_start: Optional[int], line_end: Optional
     return f"{out}\n\n[Showing lines {s}-{e} of {len(lines)} total lines]" if e < len(lines) else out
 
 
+async def _profile_repository_pages(login: str, client: httpx.AsyncClient, warning: str) -> Dict[str, Any]:
+    """Read GitHub's public repository tab when the API refuses a listing."""
+    links = {}
+    more = True
+    for page in range(1, 5):
+        try:
+            response = await client.get(f"https://github.com/{login}?page={page}&tab=repositories")
+            if response.status_code != 200 or not response.content.strip():
+                break
+            tree = html.fromstring(response.content)
+        except (httpx.HTTPError, ValueError):
+            break
+        before = len(links)
+        for anchor in tree.xpath('//a[contains(@itemprop,"codeRepository")]'):
+            path = anchor.get("href", "")
+            if not re.fullmatch(rf"/{re.escape(login)}/[A-Za-z0-9_.-]+", path, re.I):
+                continue
+            links[path] = f"https://github.com{path}"
+        if len(links) == before:
+            break
+        more = bool(tree.xpath('//a[@rel="next"]'))
+        if not more:
+            break
+    result = {"engine": "github-html", "title": f"{login} · GitHub", "warning": warning,
+              "truncated": more}
+    if not links:
+        return {**result, "error": "Could not verify public repositories. Do not infer projects from search hits."}
+    return {**result, "content": f"@{login} — {len(links)} public repositories found.\n" + "\n".join(links.values())}
+
+
 async def fetch_github_profile(url: str, client: httpx.AsyncClient) -> Optional[Dict[str, Any]]:
     """Read a profile's public projects without using connected account credentials."""
     parsed = urlsplit(url)
@@ -211,11 +242,29 @@ async def fetch_github_profile(url: str, client: httpx.AsyncClient) -> Optional[
     if login.lower() in {"login", "settings", "search", "explore", "topics", "trending", "marketplace",
                          "features", "pricing", "about", "orgs", "users", "notifications", "dashboard"}:
         return None
-    status, repos = await _gh_get(
-        client, f"https://api.github.com/users/{login}/repos?type=owner&sort=pushed&per_page=100", None,
-    )
-    if status != 200 or not isinstance(repos, list):
-        return {"error": f"GitHub repository listing returned HTTP {status}."}
+    try:
+        response = await client.get(
+            f"https://api.github.com/users/{login}/repos?type=owner&sort=pushed&per_page=100",
+            headers=_headers(None),
+        )
+        if response.status_code != 200:
+            warning = f"GitHub repository listing returned HTTP {response.status_code}."
+            try:
+                payload = response.json()
+            except ValueError:
+                payload = {}
+            reason = str(payload.get("message") or "")[:240] if isinstance(payload, dict) else ""
+            diagnostics = {key: response.headers[key] for key in (
+                "x-ratelimit-remaining", "x-ratelimit-reset", "retry-after", "x-github-request-id",
+            ) if key in response.headers}
+            fallback = await _profile_repository_pages(login, client, warning)
+            fallback["provider_error"] = {"status": response.status_code, "reason": reason, **diagnostics}
+            return fallback
+        repos = response.json()
+        if not isinstance(repos, list):
+            return await _profile_repository_pages(login, client, "Invalid GitHub repository listing.")
+    except (ValueError, httpx.HTTPError):
+        return await _profile_repository_pages(login, client, "GitHub API unavailable.")
     lines = [f"@{login} — {len(repos)} public repositories, most recently pushed first (limit 100)."]
     for repo in repos:
         flags = [key for key in ("fork", "archived") if repo.get(key)]

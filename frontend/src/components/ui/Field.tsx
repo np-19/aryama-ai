@@ -101,6 +101,9 @@ export const Checkbox = forwardRef<HTMLInputElement, CheckboxProps>(function Che
   { children, className, ...props },
   ref
 ) {
+  if (children == null) {
+    return <input ref={ref} type="checkbox" className={cn('ui-checkbox', className)} {...props} />;
+  }
   return (
     <label className={cn('ui-checkbox-label inline-flex items-center gap-2', className)}>
       <input ref={ref} type="checkbox" className="ui-checkbox" {...props} />

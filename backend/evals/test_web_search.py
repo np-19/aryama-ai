@@ -332,3 +332,43 @@ def test_site_search_rejects_unrelated_fallback_hits():
     with patch("app.tools.web_search.settings.SERPER_API_KEY", "test"), \
          patch("app.tools.web_search._search_serper", return_value=hits):
         assert search_web("site:github.com/np-19") == hits[-1:]
+
+
+@pytest.mark.asyncio
+async def test_github_forbidden_reads_repository_pages():
+    from app.services.github_url import fetch_github_profile
+
+    def respond(request):
+        if request.url.host == "api.github.com":
+            return httpx.Response(403, json={"message": "API rate limit exceeded"}, headers={"X-RateLimit-Remaining": "0"})
+        page = request.url.params["page"]
+        body = f'<a itemprop="name codeRepository" href="/np-19/project-{page}">Project</a>'
+        if page == "1":
+            body += '<a rel="next">next</a>'
+        return httpx.Response(200, html=body)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        result = await fetch_github_profile("https://github.com/np-19/", client)
+    assert "project-1" in result["content"] and "project-2" in result["content"]
+    assert result["provider_error"]["x-ratelimit-remaining"] == "0"
+    assert result["provider_error"]["reason"] == "API rate limit exceeded"
+    assert "403" in result["warning"] and not result["truncated"]
+
+
+def test_profile_followup_uses_resolved_url():
+    from app.tools.web_search import source_followup
+    url = "https://github.com/np-19/"
+    history = [{"role": "model", "meta": {"tools": [{"name": "fetch_web_page", "result": {"final_url": url}}]}}]
+    assert source_followup("nope looks properly all projects", history) == [url]
+    assert source_followup("don't open projects", history) == []
+
+
+def test_source_scope_rejects_similar_names_and_unrelated_hosts():
+    from app.tools.web_search import source_search_results
+    root = "https://example.org/person"
+    other = [{"url": root + "2"}, {"url": "https://other.org/person"}, {"direct_answer": "unverified"}]
+    child = {"url": root + "/work"}
+    assert source_search_results(other, [root])[0]["evidence"] == "unrelated"
+    assert source_search_results(other + [child], [root]) == [child]
+    assert source_search_results([], [root])[0]["evidence"] == "empty"
+    assert source_search_results(other, []) == other
